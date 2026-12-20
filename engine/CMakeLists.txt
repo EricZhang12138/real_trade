@@ -15,6 +15,7 @@ add_compile_options(-Wall -Wextra)
 add_library(tp_core
   src/book.cpp
   src/log.cpp
+  src/match_core.cpp
   src/engine.cpp
   src/config.cpp
 )
