@@ -1,0 +1,88 @@
+"""Form and run matches, persist results, update ratings.
+
+A round shuffles the ACTIVE strategies (those the owner chose to compete; seeded)
+into matches of K players + the
+house bots, runs each on a fresh seed, stores the result + log, and rates it.
+In prod a cron/queue drives schedule_round(); in dev it's called directly.
+"""
+import random
+
+from tradingplayground import default_config
+
+from . import scoring
+from .config import (LOGS_DIR, MATCH_STEPS, PLAYERS_PER_MATCH, RECENT_TRADES_K,
+                     STEP_BUDGET_MS, STRATEGIES_DIR)
+from .models import ACTIVE, Match, Participant, Strategy
+from .worker import run_one_match
+
+
+def strategy_file(st):
+    p = STRATEGIES_DIR / f"strategy_{st.id}_v{st.version}.py"
+    if not p.exists():
+        p.write_text(st.code)
+    return str(p)
+
+
+def build_match_config(seed, steps=None):
+    """A match's MatchConfig with the arena's season market-rules applied.
+
+    Single place the arena imposes its settings on the engine defaults — add
+    future season knobs here.
+    """
+    cfg = default_config(seed)
+    cfg.num_steps = steps or MATCH_STEPS
+    cfg.recent_trades_k = RECENT_TRADES_K
+    return cfg
+
+
+def run_and_store(session, sandbox, group, match_seed, steps):
+    m = Match(seed=match_seed, steps=steps, status="running")
+    session.add(m)
+    session.flush()                                   # assign m.id
+    log_path = str(LOGS_DIR / f"match_{m.id}.jsonl")
+
+    players = [(f"{st.name} (#{st.id})", strategy_file(st)) for st in group]
+    cfg = build_match_config(match_seed, steps)
+    house = cfg.num_bots
+
+    res = run_one_match(players, cfg, sandbox, out_path=log_path, budget_ms=STEP_BUDGET_MS)
+
+    m.final_fair = res.final_fair
+    m.log_hash = str(res.log_hash)
+    m.log_path = log_path
+    m.status = "done"
+
+    seat_to_strategy = {house + k: st for k, st in enumerate(group)}
+    for o in res.outcomes:
+        st = seat_to_strategy.get(o.id)
+        session.add(Participant(
+            match_id=m.id, strategy_id=(st.id if st else None),
+            name=(f"{st.name} (#{st.id})" if st else o.name),
+            seat=o.id, position=o.position, cash=o.cash, pnl=o.pnl, rank=o.rank,
+            maker_volume=o.maker_volume, spread_earned=o.spread_earned))
+
+    scoring.apply_match(session, group, res, house)
+    session.commit()
+    return m
+
+
+def schedule_round(session, sandbox, round_seed, players_per_match=None, repeats=1, steps=None):
+    players_per_match = players_per_match or PLAYERS_PER_MATCH
+    steps = steps or MATCH_STEPS
+    strats = session.query(Strategy).filter_by(status=ACTIVE).all()
+    if not strats:
+        return []
+
+    rnd = random.Random(round_seed)                   # seeded matchmaking (random seating)
+    created, idx = [], 0
+    for _ in range(repeats):
+        order = strats[:]
+        rnd.shuffle(order)
+        for i in range(0, len(order), players_per_match):
+            group = order[i:i + players_per_match]
+            if not group:
+                continue
+            match_seed = (round_seed * 1_000_003 + idx) & ((1 << 62) - 1)
+            idx += 1
+            created.append(run_and_store(session, sandbox, group, match_seed, steps))
+    return created

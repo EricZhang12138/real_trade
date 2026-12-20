@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>“Spread earned” — three ways to score a market maker</title>
+<style>
+  :root{
+    --ink:#1f2937; --muted:#6b7280; --faint:#9ca3af;
+    --border:#cbd5e1; --border-strong:#94a3b8; --surface:#ffffff; --wash:#f1f5f9;
+    --good:#15803d; --good-bg:#ecfdf3; --good-br:#86efac;
+    --warn:#b45309; --warn-bg:#fffbeb; --warn-br:#fcd34d;
+    --bad:#b91c1c;  --bad-bg:#fef2f2;  --bad-br:#fecaca;
+  }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink); background:#f4f5f7; line-height:1.55; -webkit-font-smoothing:antialiased}
+  .wrap{max-width:900px; margin:0 auto; padding:32px 22px 60px}
+  h1{font-size:23px; margin:0 0 8px; letter-spacing:-.015em; font-weight:650}
+  .sub{color:var(--muted); margin:0 0 18px; font-size:15px; max-width:70ch}
+  b{font-weight:650}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .num{font-variant-numeric:tabular-nums}
+
+  .card{background:var(--surface); border:1px solid #e5e7eb; border-radius:14px; padding:18px 20px; margin:14px 0;
+    box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  .card h2{font-size:15px; margin:0 0 10px; font-weight:650}
+  .plain{font-size:13.5px; color:var(--muted); margin:0 0 4px}
+
+  /* glossary */
+  .gloss{display:grid; grid-template-columns:1fr 1fr; gap:4px 26px; font-size:13px; color:var(--muted); margin:2px 0 4px}
+  .gloss div b{color:var(--ink)}
+  @media(max-width:640px){.gloss{grid-template-columns:1fr}}
+
+  /* scenario strip */
+  .scene{background:var(--wash); border:1px solid #e5e7eb; border-radius:12px; padding:14px 18px; font-size:14.5px}
+  .scene .mono{background:#fff; border:1px solid var(--border); border-radius:5px; padding:1px 6px; font-size:13px}
+
+  /* the price line */
+  svg{display:block; width:100%; height:auto}
+  .axis{stroke:var(--border-strong); stroke-width:1.5}
+  .tick{stroke:var(--border); stroke-width:1}
+  .ticktx{fill:var(--faint); font-size:11px}
+  .mk-line{stroke-width:2}
+  .mk-lab{font-size:12px; font-weight:600}
+  .mk-sub{font-size:11px; fill:var(--muted)}
+
+  /* three score cards */
+  .grid{display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:4px}
+  @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  .opt{border:1.5px solid var(--border); border-radius:14px; padding:16px; background:#fff; position:relative}
+  .opt.good{border-color:var(--good-br); background:var(--good-bg)}
+  .opt.warn{border-color:var(--warn-br); background:var(--warn-bg)}
+  .opt.bad{border-color:var(--bad-br); background:var(--bad-bg)}
+  .opt .tag{font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--faint)}
+  .opt.good .tag{color:var(--good)} .opt.warn .tag{color:var(--warn)} .opt.bad .tag{color:var(--bad)}
+  .opt h3{font-size:15px; margin:3px 0 6px; font-weight:650}
+  .opt .desc{font-size:13px; color:var(--muted); margin:0 0 12px; min-height:52px}
+  .score{font-size:30px; font-weight:700; letter-spacing:-.02em}
+  .score .u{font-size:13px; font-weight:500; color:var(--muted); margin-left:4px}
+  .formula{font-size:12px; color:var(--faint); margin-top:2px}
+  .verdict{font-size:12.5px; margin-top:12px; padding-top:10px; border-top:1px dashed var(--border); min-height:34px}
+  .opt.good .verdict{color:var(--good)} .opt.warn .verdict{color:var(--warn)} .opt.bad .verdict{color:var(--bad)}
+
+  .ctrl{display:flex; align-items:center; gap:10px; margin:10px 0 2px; font-size:13px; color:var(--muted); flex-wrap:wrap}
+  input[type=range]{accent-color:var(--border-strong); flex:1; min-width:140px}
+  .pill{font:inherit; font-size:12px; font-weight:600; color:var(--ink); background:#fff; border:1px solid var(--border);
+    border-radius:999px; padding:3px 11px; cursor:pointer}
+  .pill:hover{background:var(--wash)}
+  .pill.on{background:var(--border-strong); color:#fff; border-color:var(--border-strong)}
+
+  .final{background:#0f172a; color:#e2e8f0; border-radius:14px; padding:18px 22px; margin-top:18px; font-size:14.5px; line-height:1.6}
+  .final b{color:#fff}
+  .final .good{color:#86efac; font-weight:650}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>“Spread earned” — three ways to score a market maker</h1>
+  <p class="sub">The market-making leaderboard needs one number that rewards <b>providing good liquidity</b> — and nothing else.
+     Here are the three candidate definitions, each run on the <b>same single trade</b>. Drag the sliders and watch which number stays honest.</p>
+
+  <div class="card">
+    <div class="plain" style="margin-bottom:8px"><b>Plain-words glossary</b> (so the rest reads easily):</div>
+    <div class="gloss">
+      <div><b>Market maker</b> — posts a buy price and a sell price, then waits; earns the gap between them.</div>
+      <div><b>Resting / maker fill</b> — your quote was just sitting there and someone traded against it.</div>
+      <div><b>Fair value</b> — what the thing is actually worth. In our simulator the engine knows this exactly.</div>
+      <div><b>Mid-price</b> — halfway between the best on-screen buy and sell. A rough guess at worth — and a noisy one.</div>
+    </div>
+  </div>
+
+  <div class="scene">
+    <b>One trade to score.</b> Alice is market-making. Her resting <b>BUY</b> quote sits at <span class="mono">99</span>.
+    A seller hits it, so Alice <b>buys 10 units at 99</b>. The thing is truly worth <span class="mono">100</span>.
+    She bought a dollar under fair value — that’s the kind of skill the board should reward.
+  </div>
+
+  <!-- the price picture -->
+  <div class="card">
+    <h2>At the instant she gets filled</h2>
+    <svg viewBox="0 0 860 150" role="img" aria-label="price line">
+      <!-- axis -->
+      <line class="axis" x1="60" y1="96" x2="800" y2="96"/>
+      <g id="ticks"></g>
+
+      <!-- fill marker (fixed · 99) -->
+      <g>
+        <line class="mk-line" x1="356" y1="62" x2="356" y2="110" stroke="#1f2937"/>
+        <circle cx="356" cy="96" r="5" fill="#1f2937"/>
+        <text class="mk-lab" x="348" y="52" text-anchor="end" fill="#1f2937">Alice bought · 99</text>
+      </g>
+      <!-- fair marker (fixed · 100) -->
+      <g>
+        <line class="mk-line" x1="430" y1="56" x2="430" y2="110" stroke="#15803d" stroke-dasharray="4 3"/>
+        <text class="mk-lab" x="438" y="50" text-anchor="start" fill="#15803d">True worth · 100</text>
+        <text class="mk-sub" x="438" y="64" text-anchor="start">engine knows this exactly</text>
+      </g>
+      <!-- mid marker (slider) -->
+      <g id="mMid">
+        <line class="mk-line" x1="430" y1="96" x2="430" y2="122" stroke="#b45309"/>
+        <text class="mk-sub" id="midLab" x="430" y="138" text-anchor="middle" fill="#b45309" font-weight="600">Mid · 100</text>
+      </g>
+    </svg>
+    <div class="ctrl">
+      <span>Nudge the on-screen mid:</span>
+      <input id="midSlider" type="range" min="97" max="103" step="0.5" value="100">
+      <button class="pill" id="midReset">reset to 100</button>
+    </div>
+  </div>
+
+  <!-- three options -->
+  <div class="grid">
+    <div class="opt good">
+      <div class="tag">Option 1 · recommended</div>
+      <h3>vs. fair value</h3>
+      <div class="desc">Did she buy below (or sell above) what it’s <b>really</b> worth? Measured against the engine’s true value.</div>
+      <div class="score num" id="s1">+10<span class="u">pts</span></div>
+      <div class="formula mono">(100 − 99) × 10</div>
+      <div class="verdict" id="v1">Rock solid. Nothing you can wiggle changes it — only quoting tighter does.</div>
+    </div>
+
+    <div class="opt warn">
+      <div class="tag">Option 2</div>
+      <h3>vs. book mid</h3>
+      <div class="desc">Same idea, but measured against the <b>on-screen mid</b> instead of true worth.</div>
+      <div class="score num" id="s2">+10<span class="u">pts</span></div>
+      <div class="formula mono" id="f2">(100 − 99) × 10</div>
+      <div class="verdict" id="v2">Matches the honest edge right now.</div>
+    </div>
+
+    <div class="opt bad">
+      <div class="tag">Option 3</div>
+      <h3>realized P&amp;L</h3>
+      <div class="desc">Forget worth — just tally the money as the market moves. She now holds <b>10 units @ 99</b>.</div>
+      <div class="score num" id="s3">+10<span class="u">pts</span></div>
+      <div class="formula mono" id="f3">(100 − 99) × 10</div>
+      <div class="ctrl" style="margin-top:10px">
+        <span>Let the market drift:</span>
+        <input id="markSlider" type="range" min="95" max="105" step="0.5" value="100">
+      </div>
+      <div class="verdict" id="v3">Looks fine — until the price moves.</div>
+    </div>
+  </div>
+
+  <div class="final">
+    <b>The takeaway in one line:</b> a good score shouldn’t move when you wiggle things that <b>aren’t skill</b>.
+    Nudge the mid and <b>Option 2</b> drifts. Let the market move and <b>Option 3</b> swings on pure luck — she quoted perfectly either way.
+    Only <span class="good">Option 1 (vs. fair value)</span> stays put. The engine already knows true worth, so it’s exact and impossible to game.
+    <br><br>
+    <b>Decision:</b> <span class="good">rank on Option 1.</span> Keep Option 2 as a non-ranking sanity column if you want an on-screen cross-check. Skip Option 3 for this board — it belongs on a trading P&amp;L board, not a liquidity one.
+  </div>
+</div>
+
+<script>
+  const FILL = 99, FAIR = 100, QTY = 10;
+  const px = p => 60 + (p - 95) * 74;   // 95..105 -> 60..800
+
+  // ticks
+  const ticks = document.getElementById('ticks');
+  for (let p = 95; p <= 105; p++){
+    const x = px(p);
+    ticks.insertAdjacentHTML('beforeend',
+      `<line class="tick" x1="${x}" y1="92" x2="${x}" y2="100"/>` +
+      `<text class="ticktx" x="${x}" y="114" text-anchor="middle">${p}</text>`);
+  }
+
+  // place fixed markers
+  const moveX = (id, x) => { const g = document.getElementById(id); g.querySelectorAll('line,text,circle').forEach(el => {
+    if (el.tagName === 'line'){ el.setAttribute('x1', x); el.setAttribute('x2', x); }
+    else if (el.tagName === 'circle'){ el.setAttribute('cx', x); }
+    else { el.setAttribute('x', x); }
+  }); };
+
+  const fmt = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(v % 1 ? 1 : 0);
+
+  const s2 = document.getElementById('s2'), f2 = document.getElementById('f2'), v2 = document.getElementById('v2');
+  const midSlider = document.getElementById('midSlider'), midLab = document.getElementById('midLab');
+  function renderMid(){
+    const mid = parseFloat(midSlider.value);
+    moveX('mMid', px(mid));
+    midLab.textContent = 'Mid · ' + mid;
+    const score = (mid - FILL) * QTY;
+    s2.innerHTML = fmt(score) + '<span class="u">pts</span>';
+    f2.textContent = `(${mid} − 99) × 10`;
+    v2.textContent = Math.abs(mid - FAIR) < 0.01
+      ? 'Matches the honest edge right now.'
+      : '⚠ Score moved — but Alice quoted no better. The mid is noisy, and she can even nudge it herself.';
+  }
+  midSlider.addEventListener('input', renderMid);
+  document.getElementById('midReset').addEventListener('click', () => { midSlider.value = 100; renderMid(); });
+
+  const s3 = document.getElementById('s3'), f3 = document.getElementById('f3'), v3 = document.getElementById('v3');
+  const markSlider = document.getElementById('markSlider');
+  function renderMark(){
+    const mark = parseFloat(markSlider.value);
+    const pnl = (mark - FILL) * QTY;
+    s3.innerHTML = fmt(pnl) + '<span class="u">pts</span>';
+    f3.textContent = `(${mark} − 99) × 10`;
+    v3.textContent = Math.abs(mark - FILL) < 0.01
+      ? 'At break-even for now.'
+      : (pnl > 0
+          ? '⚠ She looks great — but that’s the market rising, not better quoting. Pure luck.'
+          : '⚠ She looks bad — yet she quoted perfectly. This punishes her for the market falling.');
+  }
+  markSlider.addEventListener('input', renderMark);
+
+  renderMid(); renderMark();
+</script>
+</body>
+</html>

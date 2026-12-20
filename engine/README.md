@@ -1,0 +1,47 @@
+# tp-engine — Trading Playground core simulator (Milestone 1)
+
+A deterministic, seeded matching engine + market simulation + house bots in C++20.
+Design: [`../docs/core-simulator-design.md`](../docs/core-simulator-design.md).
+
+**M1 goal:** a match replays identically from its seed and the engine tests pass. ✅
+
+## Build & test
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/tp_tests                       # or: ctest --test-dir build --output-on-failure
+```
+
+## Run a match
+
+```sh
+./build/run_match --seed 42 --steps 2000 --out match.jsonl
+```
+
+Prints final standings + the `log_hash` (the replay fingerprint). With `--out`, writes
+the canonical integers-only JSONL log (header + one record per step), which doubles as
+the research dataset.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `include/tp/types.hpp` | domain types + fixed-point helpers (`round_div`, `clamp_i`) |
+| `include/tp/rng.hpp` | xoshiro256\*\* PRNG, named sub-streams, integer noise |
+| `include/tp/market.hpp` | bounded mean-reverting fair price |
+| `include/tp/book.hpp` · `src/book.cpp` | price-time-priority order book |
+| `include/tp/engine.hpp` · `src/engine.cpp` | step loop, matching, position limits, settlement |
+| `include/tp/agent.hpp` | `Observation`/`Action`/`Agent` (plain serializable data) |
+| `include/tp/bots.hpp` | quoting MM + noise traders |
+| `include/tp/log.hpp` · `src/log.cpp` | canonical log + replay hash |
+| `apps/run_match.cpp` | CLI |
+| `tests/` | rng, book, market, engine (matching + invariants), determinism/golden |
+
+## Determinism notes (why replays are bit-exact)
+
+- Integers / fixed-point only on the replay path — no floating point feeds an outcome.
+- One specified PRNG with our own distribution sampling (`std::*_distribution` is not
+  portable); randomness comes from named independent sub-streams off the master seed.
+- Ordered containers only; single-threaded matching.
+- The golden test pins a known-good hash; cross-OS equality is a CI check (not yet wired).

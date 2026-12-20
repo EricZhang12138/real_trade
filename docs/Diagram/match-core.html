@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match core — architecture</title>
+<style>
+  :root{
+    --ink:#1f2937; --muted:#6b7280; --faint:#9ca3af;
+    --line:#9aa3af; --border:#cbd5e1; --border-strong:#94a3b8;
+    --anchor:#334155; --surface:#ffffff; --surface-2:#f8fafc; --wash:#f1f5f9;
+  }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink); background:#f4f5f7; line-height:1.5; -webkit-font-smoothing:antialiased}
+  .wrap{max-width:960px; margin:0 auto; padding:34px 22px 56px}
+  h1{font-size:22px; margin:0 0 6px; letter-spacing:-.015em; font-weight:650}
+  .sub{color:var(--muted); margin:0 0 18px; font-size:14px; max-width:78ch}
+  .sub code{background:#eef0f3; padding:1px 6px; border-radius:5px; font-size:12.5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+  .panel{background:var(--surface); border:1px solid #e5e7eb; border-radius:14px; padding:6px 6px 2px}
+  svg{display:block; width:100%; height:auto}
+  svg text{fill:var(--ink)}
+  .lbl{font-size:10px; font-weight:700; fill:var(--faint); letter-spacing:.11em}
+  .title{font-size:12.5px; font-weight:650}
+  .cap{font-size:10px; fill:var(--muted)}
+  .mono{font-family:ui-monospace,Menlo,monospace; font-size:9.5px; fill:var(--muted)}
+  .edgelbl{font-size:9.5px; font-weight:600; fill:var(--muted); letter-spacing:.02em}
+
+  .box{fill:var(--surface); stroke:var(--border); stroke-width:1.4; filter:url(#sh)}
+  .box-strong{fill:var(--surface-2); stroke:var(--border-strong); stroke-width:1.5; filter:url(#sh)}
+  .chip{fill:#fff; stroke:#e2e8f0; stroke-width:1.2}
+  .container{fill:none; stroke:var(--border); stroke-width:1.4}
+  .orch{fill:transparent; stroke:var(--border-strong); stroke-width:1.6}
+  .untrust{fill:#fafbfc; stroke:var(--border-strong); stroke-width:1.4; stroke-dasharray:6 5}
+  .untrust.plain{fill:#fcfcfd; stroke:var(--border); stroke-dasharray:none}
+  .store{fill:var(--surface-2); stroke:var(--border); stroke-width:1.3; filter:url(#sh)}
+  .boundary{stroke:var(--border-strong); stroke-width:1.3; stroke-dasharray:4 5}
+
+  .edge{fill:none; stroke:var(--line); stroke-width:1.4; marker-end:url(#arw)}
+  .edge.bi{marker-start:url(#arw)}
+  .edge.dash{stroke-dasharray:5 4; stroke:var(--faint)}
+  .chan{fill:none; stroke:#dbe1e8; stroke-width:5; stroke-linecap:round}
+  .rail{fill:none; stroke:var(--line); stroke-width:1.4}
+
+  g[data-info]{cursor:pointer}
+  g[data-info]:hover .box, g[data-info]:hover .box-strong, g[data-info]:hover .chip{stroke:var(--anchor); stroke-width:2}
+  .pulse{animation:pulse .5s ease}
+  @keyframes pulse{0%{stroke:var(--border-strong)}40%{stroke:#1f2937; stroke-width:2.6}100%{stroke:var(--border-strong)}}
+
+  .pkt text{font-size:9px; font-weight:700; font-family:ui-monospace,Menlo,monospace}
+  .pkt.obs rect{fill:var(--anchor); stroke:none}
+  .pkt.obs text{fill:#fff}
+  .pkt.act rect{fill:#fff; stroke:var(--anchor); stroke-width:1.3}
+  .pkt.act text{fill:var(--anchor)}
+
+  .forfeit .box{fill:#f1f5f9; stroke:var(--faint); stroke-dasharray:4 4}
+  .forfeit .title, .forfeit .cap{fill:var(--faint)}
+
+  .controls{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:16px 0 10px}
+  button{font:inherit; font-size:13px; font-weight:550; color:var(--ink); background:#fff;
+    border:1px solid var(--border-strong); border-radius:8px; padding:7px 13px; cursor:pointer;
+    transition:background .12s, border-color .12s}
+  button:hover{background:var(--wash)}
+  button:disabled{opacity:.45; cursor:default}
+  button.on{background:var(--anchor); color:#fff; border-color:var(--anchor)}
+  button.primary{background:var(--anchor); color:#fff; border-color:var(--anchor)}
+  button.primary:hover{background:#1f2937}
+  .readout{margin-top:4px; min-height:20px; font-size:13px; color:var(--ink)}
+  .readout b{font-weight:650}
+  .legend{display:flex; flex-wrap:wrap; gap:7px 16px; margin:12px 0 0; font-size:12px; color:var(--muted)}
+  .legend span{display:inline-flex; align-items:center; gap:7px}
+  .key{width:20px; height:13px; border-radius:3px; display:inline-block}
+  .k-box{background:#fff; border:1.4px solid var(--border)}
+  .k-strong{background:var(--surface-2); border:1.5px solid var(--border-strong)}
+  .k-un{background:#fafbfc; border:1.4px dashed var(--border-strong)}
+  .k-obs{background:var(--anchor)}
+  .k-act{background:#fff; border:1.3px solid var(--anchor)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Match core — service architecture</h1>
+  <p class="sub">The <b>match core</b> is one <b>trusted</b> process that drives the match; each player's untrusted code runs <b>out-of-process</b> in its own sandbox. Source: <code>arena/src/arena/worker.py</code>.</p>
+
+  <div class="panel">
+    <svg viewBox="0 0 920 540" role="img" aria-label="Match core architecture">
+      <defs>
+        <marker id="arw" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#9aa3af"/>
+        </marker>
+        <filter id="sh" x="-20%" y="-20%" width="140%" height="160%">
+          <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0f172a" flood-opacity="0.09"/>
+        </filter>
+      </defs>
+
+      <!-- containers -->
+      <rect class="container" x="24" y="56" width="556" height="462" rx="16"/>
+      <text class="lbl" x="42" y="80">MATCH CORE · TRUSTED, ONE PER MATCH</text>
+
+      <rect class="untrust" id="untrustBox" x="632" y="56" width="264" height="462" rx="16"/>
+      <text class="lbl" id="untrustTitle" x="650" y="80">UNTRUSTED · N SANDBOXES</text>
+      <text class="cap" id="isoProps" x="650" y="96">no network · read-only fs · cpu/mem/pids capped</text>
+
+      <!-- trust boundary = the single dashed edge of the untrusted zone; only obs/action JSON crosses it -->
+      <g data-info="Boundary — the dashed edge of the untrusted zone. Strategy code always runs out-of-process (only obs/action JSON crosses); it's a hardened *security* boundary only under gVisor (deploy), a process boundary only under subprocess (dev).">
+        <rect x="624" y="110" width="16" height="392" fill="transparent"/>
+        <text class="lbl" id="boundaryLabel" x="618" y="366" text-anchor="middle" transform="rotate(-90 618 366)">TRUST BOUNDARY</text>
+      </g>
+
+      <!-- channels (drawn first, behind): each carries NDJSON obs/action for one player -->
+      <path class="chan" d="M532,210 H648"/>
+      <path class="chan" d="M532,300 H648"/>
+      <path class="chan" d="M532,390 H648"/>
+      <!-- data-flow label sits on the channels, not on the boundary -->
+      <rect x="532" y="246" width="116" height="18" rx="4" fill="#ffffff"/>
+      <text class="edgelbl" x="590" y="259" text-anchor="middle">obs ⇄ action · NDJSON</text>
+
+      <!-- worker -->
+      <g data-info="Orchestrator (run_one_match) — the trusted entry point. It constructs and owns the RemoteStrategy proxies shown inside this box (in-process), spawns a sandbox per player, drives the match via the engine, and returns the result.">
+        <rect class="orch" x="336" y="104" width="206" height="348" rx="12"/>
+        <text class="title" x="352" y="126">Orchestrator</text>
+        <text class="cap" x="352" y="140">run_one_match · spawns the sandboxes</text>
+      </g>
+
+      <!-- worker -> engine -->
+      <path class="edge dash" d="M336,180 L130,180 L130,250"/>
+      <text class="edgelbl" x="140" y="173">run_match_players(proxies)</text>
+
+      <!-- worker -> sandboxes (supervise) -->
+      <path class="edge dash" d="M542,118 C584,118 606,98 630,92"/>
+      <text class="edgelbl" x="596" y="84" text-anchor="middle">spawn · close</text>
+
+      <!-- engine -->
+      <g data-info="tp_core engine (C++) — the single deterministic driver. Steps the simulated order book and calls each strategy's on_start / on_step / on_end.">
+        <rect class="box-strong" x="44" y="250" width="250" height="168" rx="12"/>
+        <text class="title" x="64" y="280">tp_core engine</text>
+        <text class="cap" x="64" y="296">C++ · deterministic driver</text>
+      </g>
+      <!-- house bots inside engine -->
+      <g data-info="House bots run in-process (trusted C++) — no sandbox, answer instantly. They fill out the market alongside the players.">
+        <rect class="chip" x="64" y="352" width="160" height="50" rx="9"/>
+        <text class="title" x="80" y="374">House bots</text>
+        <text class="cap" x="80" y="389">in-process · C++</text>
+      </g>
+
+      <!-- engine -> log -->
+      <path class="edge dash" d="M169,418 V442"/>
+      <g data-info="Match log — the canonical JSONL the engine records. Same seed replays bit-for-bit; the arena stores it per match.">
+        <rect class="store" x="44" y="448" width="250" height="52" rx="10"/>
+        <text class="title" x="64" y="472">Match log</text>
+        <text class="cap" x="64" y="487">canonical JSONL · match_&lt;id&gt;.jsonl</text>
+      </g>
+
+      <!-- engine <-> proxies : one in-process bus feeding all three proxies -->
+      <path class="rail" d="M346,210 V390"/>
+      <path class="edge" d="M346,210 H356"/>
+      <path class="edge" d="M346,300 H356"/>
+      <path class="edge" d="M346,390 H356"/>
+      <path class="edge" d="M346,334 H294"/>
+      <text class="edgelbl" x="315" y="262" text-anchor="middle" transform="rotate(-90 315 262)">on_step(obs) → orders</text>
+
+      <!-- proxies -->
+      <g class="proxy" id="px0" data-info="RemoteStrategy proxy — created and owned by the orchestrator, running in-process in the trusted match-core process. It looks like a normal strategy to the engine but computes nothing: it ships the obs to its sandbox over NDJSON and applies the orders/cancels it gets back.">
+        <rect class="box" x="356" y="174" width="176" height="72" rx="10"/>
+        <text class="title" x="372" y="206">RemoteStrategy</text>
+        <text class="cap" x="372" y="222">proxy · P1</text>
+      </g>
+      <g class="proxy" id="px1" data-info="RemoteStrategy proxy — created and owned by the orchestrator, running in-process in the trusted match-core process. It looks like a normal strategy to the engine but computes nothing: it ships the obs to its sandbox over NDJSON and applies the orders/cancels it gets back.">
+        <rect class="box" x="356" y="264" width="176" height="72" rx="10"/>
+        <text class="title" x="372" y="296">RemoteStrategy</text>
+        <text class="cap" x="372" y="312">proxy · P2</text>
+      </g>
+      <g class="proxy" id="px2" data-info="RemoteStrategy proxy — created and owned by the orchestrator, running in-process in the trusted match-core process. It looks like a normal strategy to the engine but computes nothing: it ships the obs to its sandbox over NDJSON and applies the orders/cancels it gets back.">
+        <rect class="box" x="356" y="354" width="176" height="72" rx="10"/>
+        <text class="title" x="372" y="386">RemoteStrategy</text>
+        <text class="cap" x="372" y="402">proxy · P3</text>
+      </g>
+
+      <!-- sandboxes -->
+      <g data-info="Sandbox — one per player; the strategy always runs out-of-process. Deploy (gVisor): no network, read-only fs, dropped caps, cgroup limits — a real security boundary. Dev (subprocess): best-effort rlimits + a step timeout only — NOT a security boundary.">
+        <rect class="box" x="648" y="172" width="232" height="76" rx="12"/>
+        <text class="cap sbxlabel" data-n="1" x="666" y="190">sandbox 1</text>
+        <rect class="chip" x="668" y="202" width="192" height="40" rx="8"/>
+        <text class="title" x="764" y="220" text-anchor="middle">strategy process</text>
+        <text class="cap" x="764" y="234" text-anchor="middle">untrusted Python</text>
+      </g>
+      <g data-info="Sandbox — one per player; the strategy always runs out-of-process. Deploy (gVisor): no network, read-only fs, dropped caps, cgroup limits — a real security boundary. Dev (subprocess): best-effort rlimits + a step timeout only — NOT a security boundary.">
+        <rect class="box" x="648" y="262" width="232" height="76" rx="12"/>
+        <text class="cap sbxlabel" data-n="2" x="666" y="280">sandbox 2</text>
+        <rect class="chip" x="668" y="292" width="192" height="40" rx="8"/>
+        <text class="title" x="764" y="310" text-anchor="middle">strategy process</text>
+        <text class="cap" x="764" y="324" text-anchor="middle">untrusted Python</text>
+      </g>
+      <g data-info="Sandbox — one per player. On timeout or crash, recv() throws and the proxy forfeits this player's remaining steps; the match stays deterministic for everyone else.">
+        <rect class="box" x="648" y="352" width="232" height="76" rx="12"/>
+        <text class="cap sbxlabel" data-n="3" x="666" y="370">sandbox 3</text>
+        <rect class="chip" x="668" y="382" width="192" height="40" rx="8"/>
+        <text class="title" x="764" y="400" text-anchor="middle">strategy process</text>
+        <text class="cap" x="764" y="414" text-anchor="middle">untrusted Python</text>
+      </g>
+
+      <!-- packets -->
+      <g class="pkt obs" opacity="0"><rect x="-24" y="-9" width="48" height="18" rx="6"/><text x="0" y="4" text-anchor="middle">obs →</text>
+        <animateMotion id="mo0" begin="indefinite" dur="0.8s" path="M534,201 H644"/>
+        <animate attributeName="opacity" begin="mo0.begin" dur="0.8s" values="0;1;1;0"/></g>
+      <g class="pkt act" opacity="0"><rect x="-24" y="-9" width="48" height="18" rx="6"/><text x="0" y="4" text-anchor="middle">← act</text>
+        <animateMotion id="ma0" begin="indefinite" dur="0.8s" path="M644,219 H534"/>
+        <animate attributeName="opacity" begin="ma0.begin" dur="0.8s" values="0;1;1;0"/></g>
+
+      <g class="pkt obs" opacity="0"><rect x="-24" y="-9" width="48" height="18" rx="6"/><text x="0" y="4" text-anchor="middle">obs →</text>
+        <animateMotion id="mo1" begin="indefinite" dur="0.8s" path="M534,291 H644"/>
+        <animate attributeName="opacity" begin="mo1.begin" dur="0.8s" values="0;1;1;0"/></g>
+      <g class="pkt act" opacity="0"><rect x="-24" y="-9" width="48" height="18" rx="6"/><text x="0" y="4" text-anchor="middle">← act</text>
+        <animateMotion id="ma1" begin="indefinite" dur="0.8s" path="M644,309 H534"/>
+        <animate attributeName="opacity" begin="ma1.begin" dur="0.8s" values="0;1;1;0"/></g>
+
+      <g class="pkt obs" opacity="0"><rect x="-24" y="-9" width="48" height="18" rx="6"/><text x="0" y="4" text-anchor="middle">obs →</text>
+        <animateMotion id="mo2" begin="indefinite" dur="0.8s" path="M534,381 H644"/>
+        <animate attributeName="opacity" begin="mo2.begin" dur="0.8s" values="0;1;1;0"/></g>
+      <g class="pkt act" opacity="0"><rect x="-24" y="-9" width="48" height="18" rx="6"/><text x="0" y="4" text-anchor="middle">← act</text>
+        <animateMotion id="ma2" begin="indefinite" dur="0.8s" path="M644,399 H534"/>
+        <animate attributeName="opacity" begin="ma2.begin" dur="0.8s" values="0;1;1;0"/></g>
+    </svg>
+  </div>
+
+  <div class="controls">
+    <button id="btnStep" class="primary">▶ Run a step</button>
+    <button id="btnTimeout">Inject timeout on P3</button>
+    <button id="btnBackend">Backend: subprocess (dev)</button>
+  </div>
+  <div class="readout" id="readout">Hover a component — or press <b>Run a step</b> to watch one tick cross the boundary.</div>
+
+  <div class="legend">
+    <span><i class="key k-strong"></i> trusted (orchestrator · engine · bots · proxies)</span>
+    <span><i class="key k-box"></i> proxy / sandbox</span>
+    <span><i class="key k-un"></i> untrusted zone</span>
+    <span><i class="key k-obs"></i> obs →</span>
+    <span><i class="key k-act"></i> ← action</span>
+  </div>
+</div>
+
+<script>
+  const DEFAULT = 'Hover a component — or press <b>Run a step</b> to watch one tick cross the boundary.';
+  const readout = document.getElementById('readout');
+  document.querySelectorAll('g[data-info]').forEach(g => {
+    g.addEventListener('mouseenter', () => readout.innerHTML = g.getAttribute('data-info'));
+    g.addEventListener('mouseleave', () => readout.innerHTML = DEFAULT);
+  });
+
+  const svg = document.querySelector('svg');
+  const begin = id => { const el = document.getElementById(id); if (el && el.beginElement) el.beginElement(); };
+  const pulse = el => { el.classList.add('pulse'); setTimeout(() => el.classList.remove('pulse'), 500); };
+
+  const btnStep = document.getElementById('btnStep');
+  const btnTimeout = document.getElementById('btnTimeout');
+  const btnBackend = document.getElementById('btnBackend');
+  let timeoutOn = false, dev = true;
+
+  btnTimeout.addEventListener('click', () => {
+    timeoutOn = !timeoutOn;
+    btnTimeout.classList.toggle('on', timeoutOn);
+    if (!timeoutOn) clearForfeit(2);
+  });
+  function updateBackend(){
+    btnBackend.textContent = 'Backend: ' + (dev ? 'subprocess (dev)' : 'gVisor (deploy)');
+    document.getElementById('untrustTitle').textContent = dev ? 'UNTRUSTED CODE · N CHILD PROCESSES' : 'UNTRUSTED · N SANDBOXES';
+    document.getElementById('isoProps').textContent = dev
+      ? 'rlimits + timeout · not a security boundary'
+      : 'no network · read-only fs · cpu/mem/pids capped';
+    document.getElementById('boundaryLabel').textContent = dev ? 'PROCESS BOUNDARY' : 'TRUST BOUNDARY';
+    document.getElementById('untrustBox').classList.toggle('plain', dev);
+    document.querySelectorAll('.sbxlabel').forEach(t => {
+      t.textContent = dev ? ('process ' + t.dataset.n + ' · child of orchestrator')
+                          : ('sandbox ' + t.dataset.n + ' · gVisor (deploy)');
+    });
+  }
+  btnBackend.addEventListener('click', () => { dev = !dev; updateBackend(); });
+  updateBackend();
+
+  const proxy = i => document.getElementById('px' + i);
+  const PCAP = ['P1', 'P2', 'P3'];
+  function forfeit(i){ proxy(i).classList.add('forfeit'); proxy(i).querySelector('.cap').textContent = 'proxy · ' + PCAP[i] + ' — FORFEIT'; }
+  function clearForfeit(i){ proxy(i).classList.remove('forfeit'); proxy(i).querySelector('.cap').textContent = 'proxy · ' + PCAP[i]; }
+
+  const engine = svg.querySelector('.box-strong');
+  const log = svg.querySelector('.store');
+
+  btnStep.addEventListener('click', () => {
+    btnStep.disabled = true;
+    [0,1,2].forEach(clearForfeit);
+    readout.innerHTML = '<b>Tick:</b> engine hands each proxy an observation →';
+    [0,1,2].forEach(i => begin('mo' + i));
+
+    setTimeout(() => {
+      readout.innerHTML = '<b>Tick:</b> sandboxes reply with orders ←';
+      [0,1,2].forEach(i => {
+        if (timeoutOn && i === 2) forfeit(2);
+        else begin('ma' + i);
+      });
+    }, 1000);
+
+    setTimeout(() => { pulse(engine); readout.innerHTML = '<b>Tick:</b> engine matches the orders' + (timeoutOn ? ' — P3 forfeited its remaining steps' : ''); }, 1850);
+    setTimeout(() => { pulse(log); }, 2050);
+    setTimeout(() => { btnStep.disabled = false; readout.innerHTML = DEFAULT; }, 2500);
+  });
+</script>
+</body>
+</html>

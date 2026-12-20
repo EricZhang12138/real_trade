@@ -1,0 +1,20 @@
+# build artifacts
+engine/build/
+kit/build/
+.venv/
+
+# dev-built native extension (copied into the package for local runs)
+kit/src/tradingplayground/*.so
+kit/src/tradingplayground/*.pyd
+kit/src/tradingplayground/*.dylib
+
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+.DS_Store
+
+# arena runtime data
+arena/arena_data/
+arena/build/

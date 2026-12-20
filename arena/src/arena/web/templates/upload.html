@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% block body %}
+<h1>Strategy studio</h1>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<p style="color:var(--muted);font-size:13px">
+ <b>Backtest</b> runs your code against the house bots and shows the result right here — nothing is saved.
+ <b>Validate &amp; upload</b> safety-checks it and stores it; it does <b>not</b> start competing until you
+ promote it from <a href="/mine">My strategies</a>.</p>
+
+{% if result %}
+ {% if result.ok %}
+ <div class="msg">
+  <b>Backtest</b> — {{ result.matches }} match(es) vs the house bots (field of {{ result.field }}):
+  mean pnl <b>{{ "%.0f"|format(result.mean_pnl) }}</b>
+  · median {{ "%.0f"|format(result.median_pnl) }}
+  · win rate <b>{{ "%.0f"|format(result.win_rate * 100) }}%</b>
+  · profitable {{ "%.0f"|format(result.profitable * 100) }}%
+ </div>
+ <table style="margin-bottom:16px">
+  <tr><th>seed</th><th>rank</th><th>position</th><th>pnl</th></tr>
+  {% for r in result.runs %}
+  <tr>
+   <td>{{ r.seed }}</td>
+   <td>{{ r.rank }} / {{ r.field }}</td>
+   <td>{{ r.position }}</td>
+   <td{% if r.pnl < 0 %} style="color:var(--danger)"{% endif %}>{{ r.pnl }}</td>
+  </tr>
+  {% endfor %}
+ </table>
+ {% else %}
+ <div class="err">Backtest produced no result: {{ result.error }}</div>
+ {% endif %}
+{% endif %}
+
+<form method="post" action="/upload">
+ <p>Name<br><input name="name" required value="{{ name }}"></p>
+ <p>Code<br><textarea name="code" required>{{ code }}</textarea></p>
+ <p style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+  <label style="font-size:13px;color:var(--muted)">Backtest matches
+   <input type="number" name="matches" value="5" min="1" max="20" style="width:64px;display:inline-block">
+  </label>
+  <button type="submit" formaction="/backtest" style="background:var(--accent-2)">Backtest</button>
+  <button type="submit">Validate &amp; upload</button>
+ </p>
+</form>
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block body %}
+<h1>Leaderboard</h1>
+{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
+<table>
+ <tr><th>#</th><th>Strategy</th><th>Owner</th><th>Rating</th><th>Played</th><th>Avg profit</th></tr>
+ {% for r in rows %}
+ <tr><td>{{ loop.index }}</td><td>{{ r.name }}</td><td>{{ r.email }}</td>
+     <td>{{ "%.0f"|format(r.rating) }}</td><td>{{ r.played }}</td>
+     <td>{{ "%.0f"|format(r.avg_profit) }}</td></tr>
+ {% else %}<tr><td colspan="6">No active strategies yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

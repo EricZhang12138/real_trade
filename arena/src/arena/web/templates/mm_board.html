@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block body %}
+<h1>Market-making board</h1>
+<p style="color:var(--muted);font-size:13px">Ranks liquidity provision: <b>spread earned</b> (maker edge
+ vs. the hidden fair value) and <b>volume quoted</b> (volume filled as the maker), summed across matches.</p>
+<table>
+ <tr><th>#</th><th>Strategy</th><th>Owner</th><th>Spread earned</th><th>Volume quoted</th><th>Matches</th></tr>
+ {% for r in rows %}
+ <tr><td>{{ loop.index }}</td><td>{{ r.name }}</td><td>{{ r.email }}</td>
+     <td>{{ "{:,}".format(r.spread|int) }}</td>
+     <td>{{ "{:,}".format(r.volume|int) }}</td>
+     <td>{{ r.matches }}</td></tr>
+ {% else %}<tr><td colspan="6">No market-making activity yet — run some matches.</td></tr>{% endfor %}
+</table>
+{% endblock %}

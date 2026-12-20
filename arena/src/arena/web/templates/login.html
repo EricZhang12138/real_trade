@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<h1>Sign in</h1>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<form method="post" action="/login" style="max-width:360px">
+ <p>Email<br><input name="email" type="email" required></p>
+ <p><label><input type="checkbox" name="adult" style="width:auto"> I confirm I am an adult (18+)</label></p>
+ <button type="submit">Continue</button>
+</form>
+<p style="color:var(--muted);font-size:13px">Dev login is email-only; production uses a magic-link.</p>
+{% endblock %}

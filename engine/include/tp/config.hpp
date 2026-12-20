@@ -1,0 +1,53 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+#include "tp/types.hpp"
+
+namespace tp {
+
+struct BotSpec {
+    enum class Kind : std::uint8_t { Quoter, Noise };
+    Kind        kind = Kind::Noise;
+    std::string name;
+
+    // Quoter (market maker) params
+    Qty   quote_size     = 5;
+    Price half_spread    = 30;
+    Price inventory_skew = 1;    // ticks the mid is shifted per unit of inventory
+
+    // Noise trader params
+    int arrival_pct    = 50;     // percent chance of acting each step
+    Qty max_order_size = 5;
+};
+
+// Every tunable market rule lives here (serialized into each match log header).
+// Values are illustrative M1 defaults to be tuned in the M2 playtest.
+struct MatchConfig {
+    std::uint64_t seed = 1;
+    std::int64_t  num_steps = 2000;
+
+    // Market model (fixed-point; prices in ticks)
+    Price mu   = 10000;          // long-run mean / band center
+    Price fmin = 8000;
+    Price fmax = 12000;
+    std::int64_t kappa_num = 1;  // mean-reversion rate = kappa_num / kappa_den
+    std::int64_t kappa_den = 100;
+    std::int64_t shock_sigma  = 20;
+    std::int64_t signal_sigma = 50;
+
+    // Risk
+    Qty position_limit = 100;
+
+    // Fees in basis points of notional (0 = none)
+    std::int64_t maker_fee_bps = 0;
+    std::int64_t taker_fee_bps = 0;
+
+    int recent_trades_k = 10;    // how many steps of trades an agent observes
+
+    std::vector<BotSpec> bots;
+};
+
+MatchConfig default_config(std::uint64_t seed);
+
+} // namespace tp

@@ -1,0 +1,79 @@
+#include "tp/log.hpp"
+#include <string>
+
+namespace tp {
+
+static void app_i(std::string& s, std::int64_t v) { s += std::to_string(v); }
+
+void MatchLog::mix(std::string_view s) {
+    for (unsigned char c : s) { h_ ^= c; h_ *= 0x100000001B3ULL; }
+}
+
+void MatchLog::record_step(std::int64_t step, Price fair, const BookSnapshot& book,
+                           const std::vector<Trade>& trades,
+                           const std::vector<RejectRecord>& rejects) {
+    std::string r;
+    r.reserve(128);
+    r += "{\"t\":";     app_i(r, step);
+    r += ",\"fair\":";  app_i(r, fair);
+    r += ",\"b\":[";
+    for (std::size_t i = 0; i < book.bids.size(); ++i) {
+        if (i) r += ',';
+        r += '['; app_i(r, book.bids[i].px); r += ','; app_i(r, book.bids[i].qty); r += ']';
+    }
+    r += "],\"a\":[";
+    for (std::size_t i = 0; i < book.asks.size(); ++i) {
+        if (i) r += ',';
+        r += '['; app_i(r, book.asks[i].px); r += ','; app_i(r, book.asks[i].qty); r += ']';
+    }
+    r += "],\"x\":[";
+    for (std::size_t i = 0; i < trades.size(); ++i) {
+        const Trade& t = trades[i];
+        if (i) r += ',';
+        r += '['; app_i(r, t.seq); r += ','; app_i(r, t.px); r += ','; app_i(r, t.qty);
+        r += ',';  app_i(r, t.buyer); r += ','; app_i(r, t.seller); r += ']';
+    }
+    r += "],\"r\":[";
+    for (std::size_t i = 0; i < rejects.size(); ++i) {
+        const RejectRecord& x = rejects[i];
+        if (i) r += ',';
+        r += '['; app_i(r, x.agent); r += ','; app_i(r, x.reason);
+        r += ',';  app_i(r, static_cast<std::int64_t>(x.side));
+        r += ',';  app_i(r, x.px); r += ','; app_i(r, x.qty); r += ']';
+    }
+    r += "]}";
+    mix(r);
+    if (keep_) records_.push_back(std::move(r));
+}
+
+void MatchLog::record_result(const MatchResult& result) {
+    std::string r = "{\"result\":[";
+    for (std::size_t i = 0; i < result.outcomes.size(); ++i) {
+        const AgentOutcome& o = result.outcomes[i];
+        if (i) r += ',';
+        r += '['; app_i(r, o.id); r += ','; app_i(r, o.position); r += ',';
+        app_i(r, o.cash); r += ','; app_i(r, o.pnl); r += ','; app_i(r, o.rank); r += ']';
+    }
+    r += "],\"final_fair\":"; app_i(r, result.final_fair);
+    r += ",\"volume\":";      app_i(r, result.total_volume);
+    r += '}';
+    mix(r);
+    if (keep_) records_.push_back(std::move(r));
+}
+
+std::string MatchLog::to_jsonl(const MatchConfig& cfg, const std::string& engine_version,
+                               const MatchResult& result) const {
+    std::string out;
+    out += "{\"engine\":\"" + engine_version + "\"";
+    out += ",\"seed\":"      + std::to_string(cfg.seed);
+    out += ",\"num_steps\":" + std::to_string(cfg.num_steps);
+    out += ",\"mu\":"        + std::to_string(cfg.mu);
+    out += ",\"position_limit\":" + std::to_string(cfg.position_limit);
+    out += ",\"final_fair\":"     + std::to_string(result.final_fair);
+    out += ",\"log_hash\":"  + std::to_string(h_);
+    out += "}\n";
+    for (const auto& line : records_) { out += line; out += '\n'; }
+    return out;
+}
+
+} // namespace tp

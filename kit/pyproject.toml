@@ -1,0 +1,20 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.0.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "tradingplayground"
+version = "0.1.0"
+description = "Trading Playground — strategy kit (Python strategy API + local runner)"
+readme = "GUIDE.md"
+requires-python = ">=3.9"
+license = { text = "Proprietary" }
+
+[project.scripts]
+tp-run = "tradingplayground.cli:main"
+
+[tool.scikit-build]
+minimum-version = "0.10"
+wheel.packages = ["src/tradingplayground"]
+# Keep binaries out of the sdist (the wheel gets the extension via CMake install).
+sdist.exclude = ["build", "**/*.so", "**/*.pyd", "**/*.dylib"]

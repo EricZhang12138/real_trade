@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block body %}
+<h1>My strategies</h1>
+{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
+<p style="color:var(--muted);font-size:13px">Validation proves the code runs; <b>Compete</b> is what puts it in the arena.
+ Only one strategy competes at a time — promoting one retires the previous pick.</p>
+{% if strats %}
+<table>
+ <tr><th>Name</th><th>Status</th><th>Uploaded</th><th></th></tr>
+ {% for s in strats %}
+ <tr>
+  <td class="mono">{{ s.name }}</td>
+  <td>{% if s.status == ACTIVE %}<b style="color:var(--ok)">competing</b>{% else %}{{ s.status }}{% endif %}</td>
+  <td style="color:var(--muted)">{{ s.created.strftime("%Y-%m-%d %H:%M") }}</td>
+  <td>{% if s.status != ACTIVE %}
+   <form method="post" action="/strategy/{{ s.id }}/compete" style="margin:0">
+    <button type="submit">Compete</button>
+   </form>{% else %}&mdash;{% endif %}</td>
+ </tr>
+ {% endfor %}
+</table>
+{% else %}
+<p>No strategies yet. <a href="/upload">Upload one</a>.</p>
+{% endif %}
+{% endblock %}

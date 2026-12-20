@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two ways to connect C++ ↔ Python</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#111827; background:#f3f4f6; line-height:1.5}
+  .wrap{max-width:1000px; margin:0 auto; padding:30px 20px 70px}
+  h1{font-size:23px; margin:0 0 4px; letter-spacing:-.01em}
+  .sub{color:#6b7280; margin:0 0 22px; font-size:14px}
+  .grid{display:grid; grid-template-columns:1fr 1fr; gap:20px}
+  @media(max-width:780px){ .grid{grid-template-columns:1fr} }
+  .card{background:#fff; border:1px solid #e5e7eb; border-radius:14px; padding:16px 16px 14px;
+    box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .card h2{font-size:17px; margin:0 0 2px; display:flex; align-items:center; gap:8px}
+  .card .way{font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; padding:2px 8px;
+    border-radius:20px; color:#fff}
+  .w-in{background:#1d4ed8} .w-out{background:#b45309}
+  .analogy{color:#6b7280; font-size:13px; margin:6px 0 4px}
+  svg{display:block; width:100%; height:auto}
+  svg text{font-family:inherit; fill:#111827}
+  .lbl{font-size:13px; font-weight:600}
+  .cap{font-size:11px; fill:#6b7280}
+  .mem{font-size:10.5px; fill:#9ca3af; letter-spacing:.03em}
+  .proc-cpp{fill:#dbeafe; stroke:#1d4ed8; stroke-width:2}
+  .proc-py{fill:#dcfce7; stroke:#15803d; stroke-width:2}
+  .oneproc{fill:#faf5ff; stroke:#7c3aed; stroke-width:2}
+  .seam{fill:#fef9c3; stroke:#a16207; stroke-width:1.6}
+  .tube{fill:#eef2f7; stroke:#64748b; stroke-width:1.6}
+  .sandbox{fill:none; stroke:#b91c1c; stroke-width:1.8; stroke-dasharray:7 5}
+  .flowline{fill:none; stroke:#cbd5e1; stroke-width:6; stroke-linecap:round}
+  .pkt-obj{fill:#fff; stroke:#1d4ed8; stroke-width:1.6}
+  .pkt-act{fill:#fff; stroke:#15803d; stroke-width:1.6}
+  .pkt-byte{fill:#334155; stroke:#0f172a; stroke-width:1.4}
+  .pkt-t{font-size:11px; font-weight:700; fill:#111827}
+  .pkt-tb{font-size:10px; font-weight:700; fill:#e2e8f0; font-family:ui-monospace,Menlo,monospace}
+  .tags{display:flex; flex-wrap:wrap; gap:7px; margin-top:12px}
+  .tag{font-size:12.5px; padding:3px 9px; border-radius:20px; border:1px solid}
+  .ok{background:#dcfce7; border-color:#86efac; color:#166534}
+  .warn{background:#fef3c7; border-color:#fcd34d; color:#92400e}
+  .bad{background:#fee2e2; border-color:#fca5a5; color:#991b1b}
+  .foot{margin-top:22px; color:#6b7280; font-size:12.5px; text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Two ways to make C++ and Python talk</h1>
+  <p class="sub">Every step: the C++ engine sends an <b>obs</b> → the Python strategy replies with an <b>action</b>. The only question is whether they live in one process or two. Watch the data move.</p>
+
+  <div class="grid">
+
+    <!-- ===================== IN-PROCESS ===================== -->
+    <div class="card">
+      <h2><span class="way w-in">In-process</span> bindings</h2>
+      <p class="analogy">🏠 same room · 🗣️ a live interpreter translates each call</p>
+      <svg viewBox="0 0 480 270" role="img" aria-label="In-process: one shared process">
+        <!-- one shared process -->
+        <rect class="oneproc" x="20" y="40" width="440" height="190" rx="16"/>
+        <text class="cap" x="240" y="62" text-anchor="middle">ONE PROCESS · shared memory</text>
+
+        <!-- flow guide line -->
+        <path class="flowline" d="M150,150 H330"/>
+
+        <!-- C++ box -->
+        <rect class="proc-cpp" x="48" y="92" width="150" height="104" rx="12"/>
+        <text class="lbl" x="123" y="142" text-anchor="middle">⚙️ C++ Engine</text>
+        <text class="mem" x="123" y="162" text-anchor="middle">native code</text>
+
+        <!-- binding seam -->
+        <rect class="seam" x="214" y="100" width="52" height="88" rx="8"/>
+        <text class="cap" x="240" y="90" text-anchor="middle">binding</text>
+        <text class="cap" x="240" y="146" text-anchor="middle" transform="rotate(-90 240 146)">nanobind</text>
+
+        <!-- Python box -->
+        <rect class="proc-py" x="282" y="92" width="150" height="104" rx="12"/>
+        <text class="lbl" x="357" y="142" text-anchor="middle">🐍 Python Strategy</text>
+        <text class="mem" x="357" y="162" text-anchor="middle">act(obs)</text>
+
+        <!-- moving packets: direct object calls -->
+        <g>
+          <rect class="pkt-obj" x="-19" y="-11" width="38" height="22" rx="7"/>
+          <text class="pkt-t" x="0" y="4" text-anchor="middle">obs →</text>
+          <animateMotion dur="1.5s" repeatCount="indefinite" path="M150,138 L330,138"/>
+        </g>
+        <g>
+          <rect class="pkt-act" x="-21" y="-11" width="42" height="22" rx="7"/>
+          <text class="pkt-t" x="0" y="4" text-anchor="middle">← action</text>
+          <animateMotion dur="1.5s" begin="0.75s" repeatCount="indefinite" path="M330,164 L150,164"/>
+        </g>
+
+        <text class="cap" x="240" y="216" text-anchor="middle">direct function call · stays a live object · microseconds</text>
+      </svg>
+      <div class="tags">
+        <span class="tag ok">⚡ fast</span>
+        <span class="tag ok">🧩 pip install &amp; go</span>
+        <span class="tag bad">⚠️ shared memory — Python can read the fair price</span>
+      </div>
+    </div>
+
+    <!-- ===================== OUT-OF-PROCESS ===================== -->
+    <div class="card">
+      <h2><span class="way w-out">Out-of-process</span> messaging</h2>
+      <p class="analogy">🚪🚪 separate rooms · 📝 notes under the door · 🔒 lockable</p>
+      <svg viewBox="0 0 480 270" role="img" aria-label="Out-of-process: two separate processes">
+        <!-- process A -->
+        <rect class="proc-cpp" x="24" y="78" width="162" height="120" rx="14"/>
+        <text class="lbl" x="105" y="128" text-anchor="middle">⚙️ C++ Engine</text>
+        <text class="mem" x="105" y="147" text-anchor="middle">process A · own memory</text>
+
+        <!-- sandbox around B -->
+        <rect class="sandbox" x="286" y="64" width="178" height="148" rx="16"/>
+        <text class="cap" x="375" y="58" text-anchor="middle">🔒 sandbox (no files / net / time cap)</text>
+
+        <!-- process B -->
+        <rect class="proc-py" x="298" y="78" width="154" height="120" rx="14"/>
+        <text class="lbl" x="375" y="128" text-anchor="middle">🐍 Python</text>
+        <text class="mem" x="375" y="147" text-anchor="middle">process B · own memory</text>
+
+        <!-- channel tube -->
+        <rect class="tube" x="186" y="122" width="112" height="34" rx="17"/>
+        <text class="cap" x="242" y="112" text-anchor="middle">channel · pipe / socket</text>
+        <text class="cap" x="186" y="176" text-anchor="middle">serialize</text>
+        <text class="cap" x="298" y="176" text-anchor="middle">deserialize</text>
+
+        <!-- bytes crossing: obs -> -->
+        <g>
+          <rect class="pkt-byte" x="-20" y="-10" width="40" height="20" rx="4"/>
+          <text class="pkt-tb" x="0" y="3" text-anchor="middle">10110</text>
+          <animateMotion dur="2.4s" repeatCount="indefinite" path="M105,134 L375,134"/>
+        </g>
+        <!-- bytes crossing: <- action -->
+        <g>
+          <rect class="pkt-byte" x="-20" y="-10" width="40" height="20" rx="4"/>
+          <text class="pkt-tb" x="0" y="3" text-anchor="middle">01001</text>
+          <animateMotion dur="2.4s" begin="1.2s" repeatCount="indefinite" path="M375,150 L105,150"/>
+        </g>
+
+        <text class="cap" x="242" y="238" text-anchor="middle">object → serialize to bytes → send → deserialize → object</text>
+      </svg>
+      <div class="tags">
+        <span class="tag ok">🛡️ isolated / sandboxable</span>
+        <span class="tag ok">🔁 one path, local &amp; arena</span>
+        <span class="tag warn">🐢 more plumbing, slower</span>
+      </div>
+    </div>
+
+  </div>
+
+  <p class="foot">Same clean interface underneath — <code>Observation</code> / <code>Action</code> are plain data, so either bridge just converts them (to Python objects, or to bytes).</p>
+</div>
+</body>
+</html>

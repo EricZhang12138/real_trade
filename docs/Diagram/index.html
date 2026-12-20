@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading Playground — System Architecture</title>
+<style>
+  :root{
+    --found:#475569; --cfg:#a16207; --iface:#0e7490; --mech:#1d4ed8;
+    --eng:#6d28d9; --bots:#be185d; --app:#15803d; --kit:#0d9488; --arena:#ea580c; --plan:#94a3b8;
+  }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#111827; background:#f3f4f6; line-height:1.5}
+  .wrap{max-width:1100px; margin:0 auto; padding:32px 20px 80px}
+  header h1{margin:0 0 4px; font-size:26px; letter-spacing:-.01em}
+  header .sub{color:#6b7280; margin:0 0 16px}
+  header code{background:#e5e7eb; padding:1px 6px; border-radius:5px; font-size:13px}
+  section{margin:34px 0}
+  h2{font-size:19px; margin:0 0 6px; letter-spacing:-.01em}
+  h2 .n{color:#9ca3af; font-weight:600; margin-right:8px}
+  section>p{margin:0 0 14px; color:#374151; max-width:84ch}
+  svg.diagram{display:block; width:100%; height:auto; background:#fff;
+    border:1px solid #e5e7eb; border-radius:12px; box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  svg text{font-family:inherit; fill:#111827}
+  .t{font-size:13px; font-weight:600}
+  .t2{font-size:12.5px; font-weight:600}
+  .cap{font-size:11px; fill:#6b7280}
+  .lbl{font-size:11px; fill:#374151}
+  .edge{fill:none; stroke:#64748b; stroke-width:1.7; marker-end:url(#arrow)}
+  .edge.bi{marker-start:url(#arrow)}
+  .edge.dash{stroke-dasharray:6 4; stroke:#94a3b8}
+  .corebox{fill:#faf5ff; stroke:var(--eng); stroke-width:2}
+  .kitbox{fill:#f0fdfa; stroke:var(--kit); stroke-width:2}
+  .sandboxbox{fill:#fff7ed; stroke:var(--arena); stroke-width:2}
+  .b-found{fill:#e2e8f0; stroke:var(--found)} .b-cfg{fill:#fef9c3; stroke:var(--cfg)}
+  .b-iface{fill:#cffafe; stroke:var(--iface)} .b-mech{fill:#dbeafe; stroke:var(--mech)}
+  .b-eng{fill:#ede9fe; stroke:var(--eng)} .b-bots{fill:#fce7f3; stroke:var(--bots)}
+  .b-app{fill:#dcfce7; stroke:var(--app)} .b-kit{fill:#ccfbf1; stroke:var(--kit)}
+  .b-arena{fill:#ffedd5; stroke:var(--arena)}
+  .b-plan{fill:#f8fafc; stroke:var(--plan); stroke-dasharray:6 4}
+  .store{fill:#dbeafe; stroke:var(--mech); stroke-width:1.6}
+  .store-db{fill:#ffedd5; stroke:var(--arena); stroke-width:1.6}
+  rect[class^="b-"]{stroke-width:1.6}
+  .plan-t{fill:#64748b}
+  .legend{display:flex; flex-wrap:wrap; gap:8px 18px; margin:10px 0 0; font-size:12.5px; color:#374151}
+  .legend .chip{display:inline-flex; align-items:center; gap:7px}
+  .legend .sw{width:14px; height:14px; border-radius:4px; border:1.6px solid}
+  .sw.built{background:#ede9fe; border-color:var(--eng)}
+  .sw.kit{background:#ccfbf1; border-color:var(--kit)}
+  .sw.arena{background:#ffedd5; border-color:var(--arena)}
+  .sw.plan{background:#f8fafc; border-color:var(--plan); border-style:dashed}
+  .cards{display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:14px}
+  .card{background:#fff; border:1px solid #e5e7eb; border-left:5px solid var(--c);
+    border-radius:10px; padding:13px 15px}
+  .card h3{margin:0 0 2px; font-size:14.5px}
+  .card .file{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#6b7280}
+  .card .role{margin:8px 0 7px; font-size:13px}
+  .card .kv{font-size:12.5px; color:#374151; margin:3px 0}
+  .card .kv b{color:#111827; font-weight:600}
+  .card .badge{display:inline-block; float:right; font-size:10.5px; font-weight:700; letter-spacing:.03em;
+    text-transform:uppercase; color:#fff; background:var(--c); padding:2px 7px; border-radius:20px}
+  .l-eng{--c:var(--eng)} .l-mech{--c:var(--mech)} .l-iface{--c:var(--iface)}
+  .l-found{--c:var(--found)} .l-app{--c:var(--app)} .l-kit{--c:var(--kit)} .l-arena{--c:var(--arena)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  footer{margin-top:40px; padding-top:16px; border-top:1px solid #e5e7eb; color:#6b7280; font-size:12.5px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+  </marker>
+</defs></svg>
+
+<div class="wrap">
+<header>
+  <h1>Trading Playground — System Architecture</h1>
+  <p class="sub">The deterministic core (M1), the strategy kit (M2), and the hosted arena (M3) — all built.
+     Source of truth: <code>engine/</code>, <code>kit/</code>, <code>arena/</code>, and the specs in <code>docs/</code>.</p>
+  <div class="legend">
+    <span class="chip"><span class="sw built"></span>Built · M1 engine</span>
+    <span class="chip"><span class="sw kit"></span>Built · M2 kit</span>
+    <span class="chip"><span class="sw arena"></span>Built · M3 arena</span>
+    <span class="chip"><span class="sw plan"></span>Planned · M4</span>
+    <span class="chip">→ data flow &nbsp;·&nbsp; ⇄ request / response</span>
+  </div>
+</header>
+
+<!-- ============ SYSTEM ARCHITECTURE ============ -->
+<section>
+  <h2><span class="n">1</span>System architecture</h2>
+  <p>Inputs on the left, the core in the middle, consumers on the right. Both runtimes attach at the same
+     <b>Agent</b> contract, so matches come out identical — they differ only in <i>how</i> the strategy is
+     wired. <b>Local runner (M2):</b> the strategy runs <b>in-process</b> via nanobind — a fast dev loop,
+     fine for your own trusted code. <b>Arena (M3):</b> each untrusted strategy runs as a <b>separate
+     sandboxed process</b> speaking the integer Observation/Action protocol. Both are built; a Python RNG
+     port makes the two paths reproduce each other bit-for-bit.</p>
+  <svg class="diagram" viewBox="0 0 1040 620" role="img" aria-label="System architecture">
+
+    <!-- top context: hosting environments -->
+    <text class="cap" x="300" y="30">Environments that embed the same core:</text>
+    <rect class="b-kit" x="300" y="40" width="190" height="48" rx="10"/>
+    <text class="t2" x="395" y="60" text-anchor="middle">Local runner · kit</text>
+    <text class="cap" x="395" y="77" text-anchor="middle">tp-run · Strategy API · M2</text>
+    <rect class="b-arena" x="520" y="40" width="250" height="48" rx="10"/>
+    <text class="t2" x="645" y="60" text-anchor="middle">Arena</text>
+    <text class="cap" x="645" y="77" text-anchor="middle">upload · isolation · scheduler · leaderboard · M3</text>
+    <path class="edge" d="M395,88 L450,150"/>
+    <text class="lbl" x="381" y="120" text-anchor="middle">in-process</text>
+    <path class="edge" d="M645,88 L600,150"/>
+    <text class="lbl" x="692" y="120" text-anchor="middle">sandboxed process</text>
+
+    <!-- core boundary -->
+    <rect class="corebox" x="270" y="150" width="470" height="332" rx="14"/>
+    <text class="t" x="505" y="172" text-anchor="middle">Core Simulator — deterministic C++ engine (built · M1)</text>
+    <text class="cap" x="505" y="187" text-anchor="middle">single-threaded · integer-only replay path · same seed ⇒ same match</text>
+
+    <!-- core subsystems -->
+    <rect class="b-mech" x="292" y="198" width="186" height="52" rx="10"/>
+    <text class="t2" x="385" y="221" text-anchor="middle">Market</text>
+    <text class="cap" x="385" y="238" text-anchor="middle">fair price + per-agent signal</text>
+
+    <rect class="b-mech" x="532" y="198" width="186" height="52" rx="10"/>
+    <text class="t2" x="625" y="221" text-anchor="middle">Order Book</text>
+    <text class="cap" x="625" y="238" text-anchor="middle">price-time priority matching</text>
+
+    <rect class="b-eng" x="330" y="292" width="350" height="64" rx="11"/>
+    <text class="t" x="505" y="318" text-anchor="middle">Match Engine</text>
+    <text class="cap" x="505" y="336" text-anchor="middle">step loop · position limits · settlement</text>
+
+    <rect class="b-iface" x="292" y="400" width="186" height="56" rx="10"/>
+    <text class="t2" x="385" y="423" text-anchor="middle">Participants</text>
+    <text class="cap" x="385" y="440" text-anchor="middle">Agent contract (obs → actions)</text>
+
+    <rect class="b-found" x="532" y="400" width="186" height="56" rx="10"/>
+    <text class="t2" x="625" y="423" text-anchor="middle">Seeded RNG</text>
+    <text class="cap" x="625" y="440" text-anchor="middle">named sub-streams</text>
+
+    <!-- internal flows -->
+    <path class="edge" d="M385,250 L432,292"/>
+    <text class="lbl" x="360" y="276" text-anchor="middle">fair + signal</text>
+    <path class="edge bi" d="M592,292 L612,250"/>
+    <text class="lbl" x="658" y="274" text-anchor="middle">orders ⇄ trades</text>
+    <path class="edge bi" d="M432,356 L398,400"/>
+    <text class="lbl" x="344" y="382" text-anchor="middle">obs ⇄ actions</text>
+    <path class="edge" d="M600,400 L558,356"/>
+    <text class="lbl" x="602" y="384" text-anchor="middle">seeds</text>
+
+    <!-- left: inputs / actors -->
+    <rect class="b-cfg" x="36" y="206" width="180" height="58" rx="10"/>
+    <text class="t2" x="126" y="230" text-anchor="middle">Match spec</text>
+    <text class="cap" x="126" y="247" text-anchor="middle">MatchConfig + seed</text>
+    <path class="edge" d="M216,236 L330,306"/>
+    <text class="lbl" x="266" y="258" text-anchor="middle">configures</text>
+
+    <rect class="b-bots" x="36" y="300" width="180" height="50" rx="10"/>
+    <text class="t2" x="126" y="330" text-anchor="middle">House bots (C++)</text>
+    <path class="edge" d="M216,326 L292,424"/>
+    <text class="lbl" x="243" y="362" text-anchor="middle">play</text>
+
+    <rect class="b-bots" x="36" y="388" width="180" height="58" rx="10"/>
+    <text class="t2" x="126" y="412" text-anchor="middle">Player strategy</text>
+    <text class="cap" x="126" y="429" text-anchor="middle">Python · M2 / M3</text>
+    <path class="edge" d="M216,430 L292,444"/>
+    <text class="lbl" x="250" y="464" text-anchor="middle">in-proc or sandboxed</text>
+
+    <!-- right: outputs / consumers -->
+    <path class="store" d="M760,300 v54 a62,9 0 0 0 124,0 v-54"/>
+    <ellipse class="store" cx="822" cy="300" rx="62" ry="9"/>
+    <text class="t2" x="822" y="325" text-anchor="middle">Match log</text>
+    <text class="cap" x="822" y="340" text-anchor="middle">canonical</text>
+    <path class="edge" d="M740,318 L760,320"/>
+    <text class="lbl" x="752" y="306" text-anchor="middle">records</text>
+
+    <rect class="b-app" x="904" y="224" width="130" height="48" rx="9"/>
+    <text class="t2" x="969" y="245" text-anchor="middle">Results &amp;</text>
+    <text class="t2" x="969" y="261" text-anchor="middle">standings</text>
+    <rect class="b-app" x="904" y="300" width="130" height="48" rx="9"/>
+    <text class="t2" x="969" y="321" text-anchor="middle">Deterministic</text>
+    <text class="t2" x="969" y="337" text-anchor="middle">replay</text>
+    <rect class="b-arena" x="904" y="376" width="130" height="48" rx="9"/>
+    <text class="t2" x="969" y="394" text-anchor="middle">Leaderboard +</text>
+    <text class="cap" x="969" y="410" text-anchor="middle">match pages · M3</text>
+
+    <path class="edge" d="M884,312 L904,260"/>
+    <path class="edge" d="M884,322 L904,322"/>
+    <path class="edge" d="M884,334 L904,394"/>
+  </svg>
+</section>
+
+<!-- ============ RUNTIME DATA FLOW ============ -->
+<section>
+  <h2><span class="n">2</span>Runtime data flow (one match step)</h2>
+  <p>How data moves through the core each step. The acting participant may be a C++ house bot, a Python
+     strategy in-process (local), or one in a sandboxed process (arena) — either way it only sees an
+     integer <code>Observation</code> and returns an integer <code>Action</code>, so every random draw
+     comes from a seeded sub-stream and the whole flow reproduces trade-for-trade from the seed.</p>
+  <svg class="diagram" viewBox="0 0 1000 320" role="img" aria-label="Runtime data flow">
+    <rect class="b-mech" x="30"  y="120" width="130" height="58" rx="10"/>
+    <text class="t2" x="95"  y="144" text-anchor="middle">Market</text><text class="cap" x="95" y="160" text-anchor="middle">advance</text>
+    <rect class="b-eng"  x="215" y="120" width="130" height="58" rx="10"/>
+    <text class="t2" x="280" y="144" text-anchor="middle">Engine builds</text><text class="cap" x="280" y="160" text-anchor="middle">Observation</text>
+    <rect class="b-iface" x="400" y="120" width="130" height="58" rx="10"/>
+    <text class="t2" x="465" y="144" text-anchor="middle">Agent act()</text><text class="cap" x="465" y="160" text-anchor="middle">bot · in-proc · sandboxed</text>
+    <rect class="b-mech" x="585" y="120" width="130" height="58" rx="10"/>
+    <text class="t2" x="650" y="144" text-anchor="middle">Engine match</text><text class="cap" x="650" y="160" text-anchor="middle">Order Book</text>
+    <path class="store" d="M770,120 v46 a65,8 0 0 0 130,0 v-46"/>
+    <ellipse class="store" cx="835" cy="120" rx="65" ry="8"/>
+    <text class="t2" x="835" y="146" text-anchor="middle">Match log</text><text class="cap" x="835" y="161" text-anchor="middle">record</text>
+
+    <path class="edge" d="M160,149 L215,149"/><text class="lbl" x="187" y="140" text-anchor="middle">fair+signal</text>
+    <path class="edge" d="M345,149 L400,149"/><text class="lbl" x="372" y="140" text-anchor="middle">Observation</text>
+    <path class="edge" d="M530,149 L585,149"/><text class="lbl" x="557" y="140" text-anchor="middle">Action</text>
+    <path class="edge" d="M715,149 L770,149"/><text class="lbl" x="742" y="140" text-anchor="middle">trades</text>
+
+    <path class="edge" d="M835,112 L835,70 L95,70 L95,112"/>
+    <text class="lbl" x="465" y="62" text-anchor="middle">repeat each step</text>
+
+    <rect class="b-app" x="650" y="244" width="320" height="46" rx="10"/>
+    <text class="t2" x="810" y="272" text-anchor="middle">Settlement → MatchResult + log_hash</text>
+    <path class="edge" d="M835,178 L820,244"/>
+    <text class="lbl" x="860" y="214" text-anchor="middle">after N steps</text>
+  </svg>
+</section>
+
+<!-- ============ HOSTED ARENA (M3) ============ -->
+<section>
+  <h2><span class="n">3</span>Hosted arena <span style="color:#9ca3af;font-weight:400">· M3 (new this milestone)</span></h2>
+  <p>The hosted product. Players upload a strategy through the web; it's <b>validated in the sandbox</b>,
+     then stored. A scheduler forms matches and the match worker runs the engine with house bots
+     in-process while each player runs as a <b>sandboxed process</b> — the engine never executes
+     untrusted code in its own process. Results + the canonical log flow back to the database, and the
+     web serves the leaderboard and match pages.</p>
+  <svg class="diagram" viewBox="0 0 1040 520" role="img" aria-label="Hosted arena architecture">
+
+    <!-- upload front -->
+    <rect class="b-app" x="30" y="44" width="130" height="52" rx="10"/>
+    <text class="t2" x="95" y="68" text-anchor="middle">Player</text>
+    <text class="cap" x="95" y="84" text-anchor="middle">browser</text>
+    <rect class="b-arena" x="250" y="44" width="190" height="52" rx="10"/>
+    <text class="t2" x="345" y="66" text-anchor="middle">FastAPI web / API</text>
+    <text class="cap" x="345" y="82" text-anchor="middle">accounts · upload · leaderboard · matches</text>
+    <rect class="b-arena" x="640" y="44" width="180" height="52" rx="10"/>
+    <text class="t2" x="730" y="66" text-anchor="middle">Upload validation</text>
+    <text class="cap" x="730" y="82" text-anchor="middle">runs the code in the sandbox</text>
+
+    <!-- central DB hub -->
+    <path class="store-db" d="M430,150 v54 a100,9 0 0 0 200,0 v-54"/>
+    <ellipse class="store-db" cx="530" cy="150" rx="100" ry="9"/>
+    <text class="t2" x="530" y="176" text-anchor="middle">DB — SQLite / Postgres</text>
+    <text class="cap" x="530" y="192" text-anchor="middle">users · strategies · matches · ratings</text>
+
+    <!-- execution -->
+    <rect class="b-arena" x="30" y="250" width="170" height="58" rx="10"/>
+    <text class="t2" x="115" y="274" text-anchor="middle">Scheduler</text>
+    <text class="cap" x="115" y="290" text-anchor="middle">seeded random seating · rounds</text>
+    <rect class="b-arena" x="255" y="246" width="185" height="66" rx="10"/>
+    <text class="t2" x="347" y="272" text-anchor="middle">Match worker</text>
+    <text class="cap" x="347" y="288" text-anchor="middle">trusted · RemoteStrategy proxies</text>
+    <rect class="b-eng" x="495" y="246" width="170" height="66" rx="10"/>
+    <text class="t2" x="580" y="272" text-anchor="middle">tp_core engine</text>
+    <text class="cap" x="580" y="288" text-anchor="middle">deterministic · house bots in-proc</text>
+    <path class="store" d="M720,250 v46 a80,8 0 0 0 160,0 v-46"/>
+    <ellipse class="store" cx="800" cy="250" rx="80" ry="8"/>
+    <text class="t2" x="800" y="276" text-anchor="middle">Match log</text>
+    <text class="cap" x="800" y="290" text-anchor="middle">canonical JSONL</text>
+
+    <!-- sandbox boundary -->
+    <rect class="sandboxbox" x="255" y="360" width="410" height="138" rx="12"/>
+    <text class="t2" x="460" y="382" text-anchor="middle">Sandbox — gVisor container (deploy) · subprocess (dev)</text>
+    <text class="cap" x="460" y="397" text-anchor="middle">no network · read-only fs · cgroup CPU/mem/pids</text>
+    <rect class="b-bots" x="275" y="408" width="190" height="40" rx="9"/>
+    <text class="t2" x="370" y="426" text-anchor="middle">strategy process</text>
+    <text class="cap" x="370" y="439" text-anchor="middle">untrusted Python</text>
+    <rect class="b-bots" x="275" y="452" width="190" height="40" rx="9"/>
+    <text class="t2" x="370" y="470" text-anchor="middle">strategy process</text>
+    <text class="cap" x="370" y="483" text-anchor="middle">untrusted Python</text>
+    <text class="cap" x="565" y="452" text-anchor="middle">one per player</text>
+    <text class="cap" x="565" y="466" text-anchor="middle">( × N )</text>
+
+    <!-- edges: upload path -->
+    <path class="edge bi" d="M160,70 L250,70"/><text class="lbl" x="205" y="63" text-anchor="middle">HTTP</text>
+    <path class="edge" d="M440,70 L640,70"/><text class="lbl" x="540" y="63" text-anchor="middle">on upload</text>
+    <path class="edge" d="M730,96 L560,146"/><text class="lbl" x="676" y="118" text-anchor="middle">store if valid</text>
+    <path class="edge" d="M360,96 L492,146"/><text class="lbl" x="398" y="124" text-anchor="middle">read</text>
+
+    <!-- edges: execution -->
+    <path class="edge" d="M470,188 L150,250"/><text class="lbl" x="300" y="210" text-anchor="middle">active strategies</text>
+    <path class="edge" d="M200,279 L255,279"/>
+    <path class="edge bi" d="M440,279 L495,279"/><text class="lbl" x="468" y="238" text-anchor="middle">run_match_players</text>
+    <path class="edge" d="M665,272 L720,272"/><text class="lbl" x="693" y="264" text-anchor="middle">records</text>
+    <path class="edge" d="M405,246 L520,206"/><text class="lbl" x="432" y="226" text-anchor="middle">results + ratings</text>
+    <path class="edge bi" d="M347,312 L347,360"/><text class="lbl" x="468" y="340" text-anchor="middle">obs ⇄ action (NDJSON)</text>
+  </svg>
+</section>
+
+<!-- ============ ARENA SUBSYSTEMS (M3) ============ -->
+<section>
+  <h2><span class="n">4</span>Arena subsystems <span style="color:#9ca3af;font-weight:400">· M3</span></h2>
+  <p>The hosted pieces, all reusing the engine (M1) and kit (M2) unchanged.</p>
+  <div class="cards">
+    <div class="card l-arena"><span class="badge">Bridge</span>
+      <h3>Out-of-process execution</h3>
+      <div class="file">arena/host.py · worker.py · rng.py</div>
+      <div class="role">Each player runs as a sandboxed subprocess speaking an NDJSON integer protocol; a <code>RemoteStrategy</code> proxy relays obs↔action. A pure-Python RNG port matches the C++ stream, so an out-of-process match reproduces the in-process one <b>bit-for-bit</b> (parity test, incl. an rng-using strategy).</div>
+    </div>
+    <div class="card l-arena"><span class="badge">Isolation</span>
+      <h3>Sandbox</h3>
+      <div class="file">arena/sandbox.py</div>
+      <div class="role"><b>gVisor container</b> (deploy): no network, read-only fs, dropped caps, cgroup CPU/mem/pids. <b>Subprocess</b> (dev): rlimits + timeout — not a security boundary.</div>
+      <div class="kv"><b>Before open beta:</b> Linux validation + a security review</div>
+    </div>
+    <div class="card l-arena"><span class="badge">Scheduler</span>
+      <h3>Matchmaking</h3>
+      <div class="file">arena/scheduler.py</div>
+      <div class="role">Forms matches with seeded random seating (one active strategy per player — a collusion guard), runs many seeded matches per round, persists each result + log.</div>
+    </div>
+    <div class="card l-arena"><span class="badge">Scoring</span>
+      <h3>Rating + leaderboard</h3>
+      <div class="file">arena/scoring.py</div>
+      <div class="role">Multiplayer Elo from finishing position. Leaderboard shows rating, matches played, and average profit. (Market-making board is M4.)</div>
+    </div>
+    <div class="card l-arena"><span class="badge">Web</span>
+      <h3>Accounts &amp; pages</h3>
+      <div class="file">arena/web/app.py · validation.py</div>
+      <div class="role">FastAPI + Jinja: email login, upload (sandbox-validated), leaderboard, matches, match detail (profit-over-time reconstructed from the log + log download). Dev auth; magic-link in prod.</div>
+    </div>
+    <div class="card l-arena"><span class="badge">Storage</span>
+      <h3>Data model</h3>
+      <div class="file">arena/models.py · db.py</div>
+      <div class="role">SQLAlchemy — User, Strategy, Match, Participant, Rating. SQLite in dev, Postgres in prod (same models). Logs on disk, path on the match.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CORE SUBSYSTEMS (M1) ============ -->
+<section>
+  <h2><span class="n">5</span>Core subsystems <span style="color:#9ca3af;font-weight:400">· M1</span></h2>
+  <p>The runtime pieces of the deterministic engine and what each is responsible for.</p>
+  <div class="cards">
+    <div class="card l-eng"><span class="badge">Orchestration</span>
+      <h3>Match Engine</h3>
+      <div class="file">engine.hpp · engine.cpp</div>
+      <div class="role">Runs the match: steps the market, polls participants, shuffles cross-agent order, matches, enforces position limits, settles at the final fair price.</div>
+      <div class="kv"><b>Owns:</b> per-agent position/cash/exposure, the event clock</div>
+    </div>
+    <div class="card l-mech"><span class="badge">Mechanism</span>
+      <h3>Market</h3>
+      <div class="file">market.hpp</div>
+      <div class="role">Hidden fair price as a bounded mean-reverting process; emits an independent noisy signal per agent. All fixed-point.</div>
+      <div class="kv"><b>Keeps MM &amp; signal-trading viable</b> by keeping price in a band</div>
+    </div>
+    <div class="card l-mech"><span class="badge">Mechanism</span>
+      <h3>Order Book</h3>
+      <div class="file">book.hpp · book.cpp</div>
+      <div class="role">Price-time-priority limit order book — limit/market orders, partial fills, cancels, self-trade prevention. Ordered containers only.</div>
+      <div class="kv"><b>Produces:</b> trades + book snapshots</div>
+    </div>
+    <div class="card l-iface"><span class="badge">Interface</span>
+      <h3>Participants (Agent contract)</h3>
+      <div class="file">agent.hpp · bots.hpp</div>
+      <div class="role">The boundary every player plugs into — plain serializable <code>Observation</code> → <code>Action</code>, no engine pointers. House bots and Python strategies both implement it.</div>
+      <div class="kv"><b>Built-in:</b> quoting market maker + noise traders</div>
+    </div>
+    <div class="card l-found"><span class="badge">Foundation</span>
+      <h3>Seeded RNG</h3>
+      <div class="file">rng.hpp · types.hpp</div>
+      <div class="role">The determinism source: one portable PRNG, our own integer distribution sampling, and named independent sub-streams (market, signal, agent, shuffle) off the master seed.</div>
+      <div class="kv"><b>Guarantees:</b> same seed ⇒ identical match on any OS</div>
+    </div>
+    <div class="card l-mech"><span class="badge">Output store</span>
+      <h3>Match log</h3>
+      <div class="file">log.hpp · log.cpp</div>
+      <div class="role">Canonical integers-only record of every step + result, with a rolling FNV-1a hash. One artifact serves results, exact replay, and downloadable datasets.</div>
+      <div class="kv"><b>log_hash</b> is the replay fingerprint</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ STRATEGY KIT (M2) ============ -->
+<section>
+  <h2><span class="n">6</span>Strategy kit <span style="color:#9ca3af;font-weight:400">· M2</span></h2>
+  <p>The Python layer players use: a pip-installable package that embeds the core in-process and lets you
+     write, run, and iterate on a strategy locally against the house bots.</p>
+  <div class="cards">
+    <div class="card l-kit"><span class="badge">Bridge</span>
+      <h3>nanobind binding</h3>
+      <div class="file">kit/src/bindings.cpp</div>
+      <div class="role">Exposes the C++ core to Python <b>in-process</b> (local runner). A forwarding adapter lets a plain Python object act as a <code>tp::Agent</code>; per-step exceptions are caught and rate-limited so a buggy strategy never crashes the match.</div>
+      <div class="kv"><b>Module:</b> <code>tradingplayground._core</code></div>
+      <div class="kv"><b>Arena (M3):</b> same contract, run <b>out-of-process</b> (sandboxed)</div>
+    </div>
+    <div class="card l-kit"><span class="badge">Interface</span>
+      <h3>Strategy API</h3>
+      <div class="file">tradingplayground/strategy.py</div>
+      <div class="role">Subclass <code>Strategy</code>, implement <code>on_step(obs)</code>, queue with <code>self.limit / market / cancel</code>. <code>self.rng</code> gives deterministic randomness.</div>
+      <div class="kv"><b>obs:</b> signal, position, best bid/ask/mid, book, own orders, trades</div>
+    </div>
+    <div class="card l-kit"><span class="badge">Local runner</span>
+      <h3>tp-run · run_match</h3>
+      <div class="file">cli.py · runner.py</div>
+      <div class="role">Runs your strategy vs the house bots. Prints profit / rank / standings; <code>--matches K</code> summarizes many seeds; <code>--out</code> writes the canonical log.</div>
+      <div class="kv"><b>pip install ./kit</b> — builds from source (scikit-build-core)</div>
+    </div>
+    <div class="card l-kit"><span class="badge">Kit content</span>
+      <h3>Example · guide · data</h3>
+      <div class="file">examples/ · GUIDE.md · data/</div>
+      <div class="role">A market-maker example that beats the house bots (~100% profitable), the one-page guide a tester uses alone, and a sample JSONL log with <code>data.load()</code> for offline research.</div>
+      <div class="kv"><b>Lesson baked in:</b> making earns the spread, taking pays it</div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  Self-contained (no external assets) — open <code>docs/Diagram/index.html</code> in any browser.
+  The engine (M1), strategy kit (M2), and hosted arena (M3) are built; the market-making board and hosted
+  dataset downloads (M4) are planned per the PRD.
+</footer>
+</div>
+</body>
+</html>

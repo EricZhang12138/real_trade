@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gVisor — how the sandbox works</title>
+<style>
+  :root{
+    --ink:#1f2937; --muted:#6b7280; --faint:#9ca3af;
+    --line:#9aa3af; --border:#cbd5e1; --border-strong:#94a3b8;
+    --anchor:#334155; --surface:#ffffff; --surface-2:#f8fafc; --wash:#f1f5f9;
+    --danger:#b91c1c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink); background:#f4f5f7; line-height:1.5; -webkit-font-smoothing:antialiased}
+  .wrap{max-width:900px; margin:0 auto; padding:34px 22px 56px}
+  h1{font-size:22px; margin:0 0 8px; letter-spacing:-.015em; font-weight:650}
+  .sub{color:var(--muted); margin:0 0 16px; font-size:14.5px; max-width:82ch}
+  .sub b{color:var(--ink); font-weight:600}
+  .sub code{background:#eef0f3; padding:1px 6px; border-radius:5px; font-size:12.5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .panel{background:var(--surface); border:1px solid #e5e7eb; border-radius:14px; padding:6px 6px 2px}
+  svg{display:block; width:100%; height:auto}
+  svg text{fill:var(--ink)}
+  .lbl{font-size:10px; font-weight:700; fill:var(--faint); letter-spacing:.09em}
+  .title{font-size:13.5px; font-weight:650}
+  .cap{font-size:10.5px; fill:var(--muted)}
+  .mono{font-family:ui-monospace,Menlo,monospace; font-size:10px; fill:var(--muted)}
+  .edgelbl{font-size:10.5px; font-weight:600; fill:var(--muted)}
+  .edgelbl.danger{fill:var(--danger)}
+
+  .box{fill:var(--surface); stroke:var(--border); stroke-width:1.4; filter:url(#sh)}
+  .box-strong{fill:var(--surface-2); stroke:var(--border-strong); stroke-width:1.6; filter:url(#sh)}
+  .sandbox{fill:#fafbfc; stroke:var(--border-strong); stroke-width:1.5; stroke-dasharray:6 5}
+  .hw{fill:var(--wash); stroke:var(--border); stroke-width:1.3}
+
+  .edge{fill:none; stroke:var(--line); stroke-width:1.7; marker-end:url(#arw)}
+  .edge.bi{marker-start:url(#arw)}
+  .edge.wide{stroke-width:3.4}
+  .edge.thin{stroke-width:1.2}
+  .edge.danger{stroke:var(--danger); stroke-width:3.4; marker-end:url(#arwR)}
+  .bound{stroke:var(--faint); stroke-width:1.2; stroke-dasharray:5 5}
+
+  g[data-info]{cursor:pointer}
+  g[data-info]:hover .box, g[data-info]:hover .box-strong, g[data-info]:hover .hw, g[data-info]:hover .sandbox{stroke:var(--anchor); stroke-width:2.2}
+  .dim{opacity:.2; transition:opacity .25s}
+  .pulse{animation:pulse .6s ease}
+  @keyframes pulse{0%{stroke:var(--border-strong)}35%{stroke:#1f2937; stroke-width:3}100%{stroke:var(--border-strong)}}
+
+  .tok circle{fill:var(--anchor)}
+  .tok.danger circle{fill:var(--danger)}
+
+  .controls{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:16px 0 8px}
+  button{font:inherit; font-size:13px; font-weight:550; color:var(--ink); background:#fff;
+    border:1px solid var(--border-strong); border-radius:8px; padding:7px 13px; cursor:pointer; transition:background .12s}
+  button:hover{background:var(--wash)}
+  button.primary{background:var(--anchor); color:#fff; border-color:var(--anchor)}
+  button.primary:hover{background:#1f2937}
+  .readout{margin-top:4px; min-height:20px; font-size:13px; color:var(--ink)}
+  .readout b{font-weight:650}
+  .legend{display:flex; flex-wrap:wrap; gap:7px 16px; margin:12px 0 0; font-size:12px; color:var(--muted)}
+  .legend span{display:inline-flex; align-items:center; gap:7px}
+  .key{width:22px; height:12px; border-radius:3px; display:inline-block}
+  .k-strong{background:var(--surface-2); border:1.5px solid var(--border-strong)}
+  .k-box{background:#fff; border:1.4px solid var(--border)}
+  .k-dan{background:var(--danger)}
+  .foot{margin-top:20px; color:var(--muted); font-size:12.5px}
+  .foot code{font-family:ui-monospace,Menlo,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>gVisor — how the sandbox works</h1>
+  <p class="sub"><b>gVisor (<code>runsc</code>) is a container runtime — a drop-in replacement for Docker's default <code>runc</code> — that sandboxes a container by running its own user-space kernel (the Sentry) between the app and the host kernel</b>, so the app's syscalls are intercepted and filtered instead of hitting the host directly. Toggle the mode or trace a syscall below.</p>
+
+  <div class="panel">
+    <svg viewBox="0 0 880 590" role="img" aria-label="gVisor architecture">
+      <defs>
+        <marker id="arw" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#9aa3af"/>
+        </marker>
+        <marker id="arwR" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/>
+        </marker>
+        <filter id="sh" x="-20%" y="-20%" width="140%" height="160%">
+          <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0f172a" flood-opacity="0.09"/>
+        </filter>
+      </defs>
+
+      <!-- sandbox boundary -->
+      <g data-info="Sandbox — one runsc process per container. No network by default, isolated mounts; the Sentry + Gofer form the isolation boundary.">
+        <rect id="sandbox" class="sandbox" x="56" y="54" width="768" height="338" rx="16"/>
+      </g>
+      <text id="sandboxLabel" class="lbl" x="76" y="78">SANDBOX · runsc (gVisor)</text>
+
+      <!-- Application -->
+      <g data-info="The container's application — untrusted code. Under gVisor its syscalls never reach the host directly: the Sentry traps every one.">
+        <rect class="box" id="app" x="330" y="88" width="220" height="62" rx="11"/>
+        <text class="title" x="440" y="116" text-anchor="middle">Application</text>
+        <text class="cap" x="440" y="134" text-anchor="middle">untrusted code</text>
+      </g>
+
+      <!-- gVisor-mode arrows + boundaries -->
+      <g id="gvArrows">
+        <!-- syscall boundary line -->
+        <line class="bound" x1="86" y1="188" x2="794" y2="188"/>
+        <rect x="356" y="179" width="168" height="18" rx="4" fill="#fff"/>
+        <text class="edgelbl" x="440" y="192" text-anchor="middle">system calls — all trapped</text>
+
+        <!-- App -> Sentry : WIDE (full surface in) -->
+        <path class="edge wide" d="M438,150 L300,234"/>
+        <text class="edgelbl" x="300" y="214">full syscall surface</text>
+
+        <!-- Sentry <-> Gofer : 9P -->
+        <path class="edge bi" d="M392,282 L498,282"/>
+        <rect x="412" y="264" width="66" height="17" rx="4" fill="#fff"/>
+        <text class="edgelbl" x="445" y="277" text-anchor="middle">9P / LISAFS</text>
+
+        <!-- host boundary line -->
+        <line class="bound" x1="86" y1="412" x2="794" y2="412"/>
+
+        <!-- Sentry -> Host : THIN (limited out) -->
+        <path class="edge thin" d="M258,330 L326,438"/>
+        <rect x="150" y="403" width="118" height="18" rx="4" fill="#fff"/>
+        <text class="edgelbl" x="209" y="416" text-anchor="middle">limited syscalls (seccomp)</text>
+
+        <!-- Gofer -> Host : file syscalls -->
+        <path class="edge" d="M620,330 L560,438"/>
+        <rect x="600" y="403" width="90" height="18" rx="4" fill="#fff"/>
+        <text class="edgelbl" x="645" y="416" text-anchor="middle">file syscalls</text>
+      </g>
+
+      <!-- runc-mode direct path -->
+      <g id="runcArrows" style="display:none">
+        <path class="edge danger" d="M445,150 L445,436"/>
+        <rect x="455" y="282" width="150" height="18" rx="4" fill="#fff"/>
+        <text class="edgelbl danger" x="460" y="295">direct — shared host kernel</text>
+      </g>
+
+      <!-- Sentry -->
+      <g id="gSentry" data-info="Sentry — gVisor's user-space kernel, written in memory-safe Go. It implements the Linux syscall surface itself, so the app's syscalls are served in user space instead of by the host kernel.">
+        <rect class="box-strong" id="sentry" x="120" y="236" width="272" height="94" rx="11"/>
+        <text class="title" x="256" y="276" text-anchor="middle">Sentry</text>
+        <text class="cap" x="256" y="295" text-anchor="middle">user-space kernel (Go)</text>
+        <text class="cap" x="256" y="311" text-anchor="middle">serves syscalls itself</text>
+      </g>
+
+      <!-- Gofer -->
+      <g id="gGofer" data-info="Gofer — a separate host process that brokers filesystem access. The Sentry has no direct host FS access; it asks the Gofer over the 9P/LISAFS protocol.">
+        <rect class="box" id="gofer" x="498" y="236" width="242" height="94" rx="11"/>
+        <text class="title" x="619" y="276" text-anchor="middle">Gofer</text>
+        <text class="cap" x="619" y="295" text-anchor="middle">filesystem broker</text>
+        <text class="cap" x="619" y="311" text-anchor="middle">host file I/O</text>
+      </g>
+
+      <!-- Host kernel -->
+      <g data-info="Host kernel — shared with the whole machine. Under gVisor it only ever receives a small, seccomp-filtered syscall set from the Sentry and Gofer — a tiny attack surface. Under runc it receives the app's full syscall surface directly.">
+        <rect class="box-strong" id="host" x="160" y="440" width="560" height="74" rx="11"/>
+        <text class="title" x="440" y="472" text-anchor="middle">Host kernel</text>
+        <text class="cap" x="440" y="490" text-anchor="middle">shared · receives only a filtered syscall set</text>
+      </g>
+
+      <!-- Hardware -->
+      <g data-info="Physical or virtual hardware.">
+        <rect class="hw" x="160" y="534" width="560" height="30" rx="8"/>
+        <text class="cap" x="440" y="553" text-anchor="middle">Hardware</text>
+      </g>
+
+      <!-- gVisor tokens -->
+      <g class="tok" opacity="0"><circle r="6"/><animateMotion id="tg1" begin="indefinite" dur="0.7s" path="M430,150 L280,236"/><animate attributeName="opacity" begin="tg1.begin" dur="0.7s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/><animateMotion id="tg2" begin="indefinite" dur="0.7s" path="M440,150 L290,236"/><animate attributeName="opacity" begin="tg2.begin" dur="0.7s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/><animateMotion id="tg3" begin="indefinite" dur="0.7s" path="M450,150 L300,236"/><animate attributeName="opacity" begin="tg3.begin" dur="0.7s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/><animateMotion id="tgFileA" begin="indefinite" dur="0.55s" path="M392,282 L498,282"/><animate attributeName="opacity" begin="tgFileA.begin" dur="0.55s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/><animateMotion id="tgFileB" begin="indefinite" dur="0.6s" path="M620,330 L560,438"/><animate attributeName="opacity" begin="tgFileB.begin" dur="0.6s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/><animateMotion id="tgLim" begin="indefinite" dur="0.6s" path="M258,330 L326,438"/><animate attributeName="opacity" begin="tgLim.begin" dur="0.6s" values="0;1;1;0"/></g>
+
+      <!-- runc tokens (danger, straight to host) -->
+      <g class="tok danger" opacity="0"><circle r="6"/><animateMotion id="tr1" begin="indefinite" dur="0.9s" path="M435,150 L435,436"/><animate attributeName="opacity" begin="tr1.begin" dur="0.9s" values="0;1;1;0"/></g>
+      <g class="tok danger" opacity="0"><circle r="6"/><animateMotion id="tr2" begin="indefinite" dur="0.9s" path="M445,150 L445,436"/><animate attributeName="opacity" begin="tr2.begin" dur="0.9s" values="0;1;1;0"/></g>
+      <g class="tok danger" opacity="0"><circle r="6"/><animateMotion id="tr3" begin="indefinite" dur="0.9s" path="M455,150 L455,436"/><animate attributeName="opacity" begin="tr3.begin" dur="0.9s" values="0;1;1;0"/></g>
+    </svg>
+  </div>
+
+  <div class="controls">
+    <button id="btnTrace" class="primary">▶ Trace a syscall</button>
+    <button id="btnMode">Mode: gVisor (runsc)</button>
+  </div>
+  <div class="readout" id="readout">The app's full syscall surface funnels into the <b>Sentry</b> (wide arrow in) — only a limited, filtered set reaches the host (thin arrow out). Press <b>Trace a syscall</b>.</div>
+
+  <div class="legend">
+    <span><i class="key k-strong"></i> user-space kernel / host</span>
+    <span><i class="key k-box"></i> app / gofer</span>
+    <span><i class="key k-dan"></i> syscall reaching the host kernel</span>
+  </div>
+
+  <p class="foot">In this project, gVisor is the hardened sandbox backend the arena uses in deploy (<code>TP_SANDBOX=gvisor</code>); the dev backend is a plain <code>subprocess</code>, which is <b>not</b> a security boundary.</p>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const readout = $('readout');
+  const say = html => readout.innerHTML = html;
+  const begin = id => { const el = $(id); if (el && el.beginElement) el.beginElement(); };
+  const pulse = el => { el.classList.add('pulse'); setTimeout(() => el.classList.remove('pulse'), 600); };
+  const GV_DEFAULT = 'The app\'s full syscall surface funnels into the <b>Sentry</b> (wide arrow in) — only a limited, filtered set reaches the host (thin arrow out). Press <b>Trace a syscall</b>.';
+  const RUNC_DEFAULT = '<b>runc</b>: the container shares the host kernel — the app\'s syscalls go straight through, a large attack surface. Press <b>Trace a syscall</b> to compare.';
+
+  document.querySelectorAll('g[data-info]').forEach(g => {
+    g.addEventListener('mouseenter', () => { if (!animating) say(g.getAttribute('data-info')); });
+    g.addEventListener('mouseleave', () => { if (!animating) say(mode === 'gvisor' ? GV_DEFAULT : RUNC_DEFAULT); });
+  });
+
+  let mode = 'gvisor', animating = false, timers = [];
+
+  function setMode(m){
+    mode = m;
+    const gv = m === 'gvisor';
+    $('gvArrows').style.display = gv ? '' : 'none';
+    $('runcArrows').style.display = gv ? 'none' : '';
+    $('gSentry').classList.toggle('dim', !gv);
+    $('gGofer').classList.toggle('dim', !gv);
+    $('sandboxLabel').textContent = gv ? 'SANDBOX · runsc (gVisor)' : 'CONTAINER · runc (shared kernel)';
+    $('btnMode').textContent = gv ? 'Mode: gVisor (runsc)' : 'Mode: container (runc)';
+    say(gv ? GV_DEFAULT : RUNC_DEFAULT);
+  }
+
+  function traceGvisor(){
+    animating = true;
+    timers = [
+      setTimeout(()=>{ begin('tg1'); say('① the app issues 3 syscalls — <b>every one is trapped</b> by the Sentry'); }, 0),
+      setTimeout(()=>{ begin('tg2'); }, 150),
+      setTimeout(()=>{ begin('tg3'); }, 300),
+      setTimeout(()=>{ pulse($('sentry')); say('② the <b>Sentry</b> serves most in user space; file ops go to the <b>Gofer</b> over 9P'); begin('tgFileA'); }, 950),
+      setTimeout(()=>{ pulse($('gofer')); begin('tgFileB'); }, 1500),
+      setTimeout(()=>{ begin('tgLim'); say('③ only a <b>limited, seccomp-filtered set</b> reaches the host kernel — tiny attack surface'); }, 1700),
+      setTimeout(()=>{ pulse($('host')); }, 2250),
+      setTimeout(()=>{ animating = false; say(GV_DEFAULT); }, 2900),
+    ];
+  }
+
+  function traceRunc(){
+    animating = true;
+    timers = [
+      setTimeout(()=>{ begin('tr1'); say('<b>runc</b>: the app\'s syscalls hit the shared host kernel <b>directly</b>…'); }, 0),
+      setTimeout(()=>{ begin('tr2'); }, 150),
+      setTimeout(()=>{ begin('tr3'); say('…the <b>full</b> syscall surface is exposed — one kernel bug can escape the container'); }, 300),
+      setTimeout(()=>{ pulse($('host')); }, 950),
+      setTimeout(()=>{ animating = false; say(RUNC_DEFAULT); }, 1600),
+    ];
+  }
+
+  $('btnTrace').addEventListener('click', () => { if (animating) return; mode === 'gvisor' ? traceGvisor() : traceRunc(); });
+  $('btnMode').addEventListener('click', () => { timers.forEach(clearTimeout); animating = false; setMode(mode === 'gvisor' ? 'runc' : 'gvisor'); });
+
+  setMode('gvisor');
+</script>
+</body>
+</html>

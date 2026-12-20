@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block body %}
+<h1>Datasets</h1>
+<p style="color:var(--muted);font-size:13px">Canonical logs of past matches — book snapshots, trades and
+ the (revealed) fair price, as integers-only JSONL. Same format as the kit's
+ <span class="mono">tradingplayground.data.load</span>. Public, for research.</p>
+<form action="/datasets/bundle" method="get" style="margin-bottom:14px">
+ <button type="submit">Download bundle (.tar.gz · ≤50 recent + index.json)</button>
+</form>
+<table>
+ <tr><th>Match</th><th>Seed</th><th>Steps</th><th>Size</th><th>log_hash</th><th></th></tr>
+ {% for m in matches %}
+ <tr><td>{{ m.id }}</td><td class="mono">{{ m.seed }}</td><td>{{ m.steps }}</td>
+     <td>{{ (m.size / 1024)|round(1) }} KB</td>
+     <td class="mono" style="font-size:12px">{{ m.log_hash[:12] }}…</td>
+     <td><a href="/match/{{ m.id }}/log/preview">preview</a> · <a href="/match/{{ m.id }}/log">download</a></td></tr>
+ {% else %}<tr><td colspan="6">No matches yet — run a round.</td></tr>{% endfor %}
+</table>
+{% endblock %}

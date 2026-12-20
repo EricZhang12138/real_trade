@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block body %}
+<h1>Match #{{ m.id }}</h1>
+<p class="mono" style="color:var(--muted)">seed {{ m.seed }} · {{ m.steps }} steps · final fair {{ m.final_fair }} ·
+ <a href="/match/{{ m.id }}/log/preview">preview log</a> · <a href="/match/{{ m.id }}/log">download log</a></p>
+{% if chart %}
+<svg width="100%" viewBox="0 0 {{ chart.w }} {{ chart.h }}"
+     style="background:var(--panel);border:1px solid var(--border);border-radius:8px">
+ {% for ln in chart.lines %}
+ <polyline fill="none" stroke="{{ ln.color }}" stroke-width="1.5" points="{{ ln.points }}"/>
+ {% endfor %}
+</svg>
+<p style="font-size:12px;color:var(--muted)">profit over time · y ∈ [{{ chart.lo }}, {{ chart.hi }}]
+ {% for ln in chart.lines %} · <span style="color:{{ ln.color }}">■</span> {{ ln.name }}{% endfor %}</p>
+{% endif %}
+<h3>Standings</h3>
+<table>
+ <tr><th>Rank</th><th>Name</th><th>Position</th><th>PnL</th></tr>
+ {% for p in parts %}
+ <tr><td>{{ p.rank }}</td><td>{{ p.name }}</td><td>{{ p.position }}</td><td>{{ p.pnl }}</td></tr>
+ {% endfor %}
+</table>
+{% endblock %}

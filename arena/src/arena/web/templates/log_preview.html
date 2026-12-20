@@ -1,0 +1,54 @@
+{% extends "base.html" %}{% block body %}
+<style>
+ .kv td,.kv th{font-size:13px;padding:5px 10px}
+ .kv th{width:1%;white-space:nowrap}
+ .log td,.log th{font-size:12px;padding:5px 9px;vertical-align:top;line-height:1.5}
+ .log td{font-family:ui-monospace,Menlo,monospace}
+ .log .n{text-align:right;white-space:nowrap}
+ .log .lv{color:var(--text)}
+ .log .mut{color:var(--muted)}
+ .log .dash{color:#475569}
+</style>
+<h1>Match #{{ m.id }} · log preview</h1>
+<p class="mono" style="color:var(--muted)">seed {{ m.seed }} · {{ m.steps }} steps ·
+ <a href="/match/{{ m.id }}">match page</a> ·
+ <a href="/match/{{ m.id }}/log">download full log</a></p>
+
+<p style="font-size:13px;color:var(--muted);margin-bottom:16px">Integers-only JSONL, one record per line.
+ Prices and sizes are integers; <span class="mono">fair</span> is the revealed fair value (hidden from players
+ during the match). The table below reformats the raw records — the download is the exact JSONL.</p>
+
+<table class="kv" style="max-width:720px;margin-bottom:20px">
+ <tr><th>engine</th><td class="mono">{{ header.engine }}</td>
+     <th>mu</th><td class="mono">{{ header.mu }}</td>
+     <th>position_limit</th><td class="mono">{{ header.position_limit }}</td></tr>
+ <tr><th>seed</th><td class="mono">{{ header.seed }}</td>
+     <th>num_steps</th><td class="mono">{{ header.num_steps }}</td>
+     <th>final_fair</th><td class="mono">{{ header.final_fair }}</td></tr>
+ <tr><th>log_hash</th><td class="mono" colspan="5">{{ header.log_hash }}</td></tr>
+</table>
+
+<table class="log">
+ <tr>
+  <th class="n">t</th><th class="n">fair</th>
+  <th>bids &nbsp;<span style="font-weight:400;color:var(--muted)">px×qty</span></th>
+  <th>asks &nbsp;<span style="font-weight:400;color:var(--muted)">px×qty</span></th>
+  <th>trades &nbsp;<span style="font-weight:400;color:var(--muted)">qty@px · b=buyer s=seller</span></th>
+  <th class="n">rej</th>
+ </tr>
+ {% for s in steps %}
+ <tr>
+  <td class="n">{{ s.t }}</td>
+  <td class="n">{{ s.fair }}</td>
+  <td>{% for lv in s.b %}<span class="lv">{{ lv[0] }}×{{ lv[1] }}</span>{% if not loop.last %} &nbsp; {% endif %}{% else %}<span class="dash">—</span>{% endfor %}</td>
+  <td>{% for lv in s.a %}<span class="lv">{{ lv[0] }}×{{ lv[1] }}</span>{% if not loop.last %} &nbsp; {% endif %}{% else %}<span class="dash">—</span>{% endfor %}</td>
+  <td>{% for x in s.x %}{% if loop.index <= 8 %}{{ x[2] }}@{{ x[1] }}&nbsp;<span class="mut">b{{ x[3] }} s{{ x[4] }}</span>{% if not loop.last and loop.index < 8 %} &nbsp; {% endif %}{% endif %}{% else %}<span class="dash">—</span>{% endfor %}{% if s.x|length > 8 %} <span class="mut">+{{ s.x|length - 8 }}</span>{% endif %}</td>
+  <td class="n">{% if s.r %}{{ s.r|length }}{% else %}<span class="dash">0</span>{% endif %}</td>
+ </tr>
+ {% endfor %}
+</table>
+
+<p style="font-size:12px;color:var(--muted);margin-top:12px">Showing the first {{ m.shown }} step rows of {{ m.total }} lines.
+ <a href="/match/{{ m.id }}/log">Download the full log</a> for all of it, or load it with
+ <span class="mono">tradingplayground.data.load</span>.</p>
+{% endblock %}

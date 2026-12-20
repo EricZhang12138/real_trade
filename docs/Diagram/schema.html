@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading Playground — Arena Database Schema</title>
+<style>
+  :root{ --arena:#ea580c; --mech:#1d4ed8; --eng:#6d28d9; --found:#475569; --app:#15803d; }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:#111827; background:#f3f4f6; line-height:1.5}
+  .wrap{max-width:1040px; margin:0 auto; padding:32px 20px 80px}
+  header h1{margin:0 0 4px; font-size:26px; letter-spacing:-.01em}
+  header .sub{color:#6b7280; margin:0 0 16px}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; background:#e5e7eb; padding:1px 6px; border-radius:5px; font-size:13px}
+  section{margin:30px 0}
+  h2{font-size:19px; margin:0 0 6px; letter-spacing:-.01em}
+  section>p{margin:0 0 14px; color:#374151; max-width:84ch}
+  svg.diagram{display:block; width:100%; height:auto; background:#fff;
+    border:1px solid #e5e7eb; border-radius:12px; box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  svg text{font-family:inherit; fill:#111827}
+  .tbl-title{font-size:13px; font-weight:700; fill:#fff}
+  .col{font-size:12px; fill:#1f2937}
+  .pk{font-weight:700}
+  .tag{font-size:10px; font-weight:700; letter-spacing:.03em}
+  .tag.pk{fill:#b45309} .tag.fk{fill:#0e7490} .tag.u{fill:#15803d}
+  .rel{fill:none; stroke:#64748b; stroke-width:1.8; marker-end:url(#arrow)}
+  .rel.plain{marker-end:none}
+  .card{fill:#fff; stroke:#e5e7eb; stroke-width:1.4}
+  .card.users{stroke:var(--found)} .card.strategies{stroke:var(--arena)}
+  .card.ratings{stroke:var(--app)} .card.matches{stroke:var(--mech)} .card.participants{stroke:var(--eng)}
+  .hdr.users{fill:var(--found)} .hdr.strategies{fill:var(--arena)}
+  .hdr.ratings{fill:var(--app)} .hdr.matches{fill:var(--mech)} .hdr.participants{fill:var(--eng)}
+  .card-rows{font-size:12px}
+  .legend{display:flex; flex-wrap:wrap; gap:8px 18px; margin:10px 0 0; font-size:12.5px; color:#374151}
+  .legend b{color:#111827}
+  .cap{font-size:11px; fill:#64748b}
+  ul{margin:8px 0 0; padding-left:20px; color:#374151; font-size:14px}
+  li{margin:4px 0}
+  footer{margin-top:40px; padding-top:16px; border-top:1px solid #e5e7eb; color:#6b7280; font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Arena Database Schema</h1>
+  <p class="sub">Five tables — <code>users · strategies · ratings · matches · participants</code> — defined in
+     <code>arena/models.py</code> (SQLAlchemy). SQLite in dev, Postgres in prod, same models.</p>
+  <div class="legend">
+    <span><b>PK</b> primary key</span>
+    <span><b>FK</b> foreign key</span>
+    <span><b>U</b> unique</span>
+    <span><b>→</b> one-to-many (arrow points at the “many” side)</span>
+    <span><b>1–1</b> one-to-one</span>
+  </div>
+</header>
+
+<section>
+  <h2>Entity-relationship diagram</h2>
+  <svg class="diagram" viewBox="0 0 1000 700" role="img" aria-label="Arena database ER diagram">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+      </marker>
+    </defs>
+
+    <!-- ============ relationships (drawn first, under the cards' edges) ============ -->
+    <!-- users 1 -> N strategies -->
+    <path class="rel" d="M175,142 L175,250"/>
+    <text class="cap" x="183" y="165">1</text>
+    <text class="cap" x="183" y="243">N</text>
+    <text class="cap" x="188" y="205">owns</text>
+
+    <!-- strategies 1 - 1 ratings -->
+    <path class="rel plain" d="M310,310 L360,303"/>
+    <text class="cap" x="316" y="297">1</text>
+    <text class="cap" x="345" y="293">1</text>
+    <text class="cap" x="322" y="332">has rating</text>
+
+    <!-- strategies 1 -> N (nullable) participants.strategy_id -->
+    <path class="rel" d="M250,430 L250,520 L418,520"/>
+    <text class="cap" x="258" y="455">1</text>
+    <text class="cap" x="378" y="514">0..N</text>
+    <text class="cap" x="272" y="512">plays</text>
+    <text class="cap" x="272" y="540">(null → house bots)</text>
+
+    <!-- matches 1 -> N participants.match_id -->
+    <path class="rel" d="M760,252 L760,493 L720,493"/>
+    <text class="cap" x="766" y="275">1</text>
+    <text class="cap" x="726" y="486">N</text>
+    <text class="cap" x="628" y="300">seats</text>
+
+    <!-- ============ users ============ -->
+    <rect class="card users" x="60" y="50" width="230" height="92" rx="9"/>
+    <rect class="hdr users" x="60" y="50" width="230" height="26" rx="9"/>
+    <rect class="hdr users" x="60" y="62" width="230" height="14"/>
+    <text class="tbl-title" x="72" y="68">users</text>
+    <g class="card-rows">
+      <text class="col pk" x="72" y="106">id</text>            <text class="tag pk" x="258" y="106" text-anchor="end">PK</text>
+      <text class="col"    x="72" y="128">email</text>         <text class="tag u"  x="258" y="128" text-anchor="end">U</text>
+      <text class="col"    x="72" y="150">created</text>
+    </g>
+
+    <!-- ============ strategies ============ -->
+    <rect class="card strategies" x="60" y="250" width="250" height="180" rx="9"/>
+    <rect class="hdr strategies" x="60" y="250" width="250" height="26" rx="9"/>
+    <rect class="hdr strategies" x="60" y="262" width="250" height="14"/>
+    <text class="tbl-title" x="72" y="268">strategies</text>
+    <g class="card-rows">
+      <text class="col pk" x="72" y="291">id</text>            <text class="tag pk" x="298" y="291" text-anchor="end">PK</text>
+      <text class="col"    x="72" y="313">owner_id</text>      <text class="tag fk" x="298" y="313" text-anchor="end">FK → users</text>
+      <text class="col"    x="72" y="335">name</text>
+      <text class="col"    x="72" y="357">code</text>          <text class="cap" x="298" y="357" text-anchor="end">python src</text>
+      <text class="col"    x="72" y="379">version</text>
+      <text class="col"    x="72" y="401">status</text>        <text class="cap" x="298" y="401" text-anchor="end">draft/validated/active/retired</text>
+      <text class="col"    x="72" y="423">created</text>
+    </g>
+
+    <!-- ============ ratings ============ -->
+    <rect class="card ratings" x="360" y="250" width="220" height="114" rx="9"/>
+    <rect class="hdr ratings" x="360" y="250" width="220" height="26" rx="9"/>
+    <rect class="hdr ratings" x="360" y="262" width="220" height="14"/>
+    <text class="tbl-title" x="372" y="268">ratings</text>
+    <g class="card-rows">
+      <text class="col pk" x="372" y="291">strategy_id</text>  <text class="tag fk" x="568" y="291" text-anchor="end">PK · FK</text>
+      <text class="col"    x="372" y="313">rating</text>       <text class="cap" x="568" y="313" text-anchor="end">Elo, def 1000</text>
+      <text class="col"    x="372" y="335">matches_played</text>
+      <text class="col"    x="372" y="357">avg_profit</text>
+    </g>
+
+    <!-- ============ matches ============ -->
+    <rect class="card matches" x="700" y="50" width="250" height="202" rx="9"/>
+    <rect class="hdr matches" x="700" y="50" width="250" height="26" rx="9"/>
+    <rect class="hdr matches" x="700" y="62" width="250" height="14"/>
+    <text class="tbl-title" x="712" y="68">matches</text>
+    <g class="card-rows">
+      <text class="col pk" x="712" y="91">id</text>           <text class="tag pk" x="938" y="91" text-anchor="end">PK</text>
+      <text class="col"    x="712" y="113">seed</text>
+      <text class="col"    x="712" y="135">steps</text>
+      <text class="col"    x="712" y="157">status</text>
+      <text class="col"    x="712" y="179">final_fair</text>
+      <text class="col"    x="712" y="201">log_hash</text>    <text class="cap" x="938" y="201" text-anchor="end">replay fingerprint</text>
+      <text class="col"    x="712" y="223">log_path</text>    <text class="cap" x="938" y="223" text-anchor="end">file on disk</text>
+      <text class="col"    x="712" y="245">created</text>
+    </g>
+
+    <!-- ============ participants ============ -->
+    <rect class="card participants" x="420" y="430" width="300" height="224" rx="9"/>
+    <rect class="hdr participants" x="420" y="430" width="300" height="26" rx="9"/>
+    <rect class="hdr participants" x="420" y="442" width="300" height="14"/>
+    <text class="tbl-title" x="432" y="448">participants</text>
+    <g class="card-rows">
+      <text class="col pk" x="432" y="471">id</text>           <text class="tag pk" x="708" y="471" text-anchor="end">PK</text>
+      <text class="col"    x="432" y="493">match_id</text>     <text class="tag fk" x="708" y="493" text-anchor="end">FK → matches</text>
+      <text class="col"    x="432" y="515">strategy_id</text>  <text class="tag fk" x="708" y="515" text-anchor="end">FK → strategies (nullable)</text>
+      <text class="col"    x="432" y="537">name</text>         <text class="cap" x="708" y="537" text-anchor="end">bot label if no strategy</text>
+      <text class="col"    x="432" y="559">seat</text>
+      <text class="col"    x="432" y="581">position</text>
+      <text class="col"    x="432" y="603">cash</text>
+      <text class="col"    x="432" y="625">pnl</text>
+      <text class="col"    x="432" y="647">rank</text>
+    </g>
+  </svg>
+</section>
+
+<section>
+  <h2>Relationships</h2>
+  <ul>
+    <li><b>users → strategies</b> (1-to-N): one user owns many strategies (<code>strategies.owner_id</code>).</li>
+    <li><b>strategies → ratings</b> (1-to-1): each strategy has exactly one rating row, keyed by <code>strategy_id</code>.</li>
+    <li><b>matches → participants</b> (1-to-N): one match has one participant row per seat, ordered by <code>rank</code>.</li>
+    <li><b>strategies → participants</b> (1-to-N, nullable): each seat points at the strategy that played it —
+        <code>strategy_id</code> is <b>null for house bots</b>, which have no strategy row (identified by <code>name</code>).</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Notes</h2>
+  <ul>
+    <li><b>Match logs are not in the DB</b> — only <code>matches.log_path</code> + <code>log_hash</code> are stored; the canonical
+        JSONL log is a <b>file on disk</b> (<code>arena_data/logs/match_{id}.jsonl</code>).</li>
+    <li><b>Strategy source <i>is</i> in the DB</b> — the uploaded Python lives in <code>strategies.code</code> (text).</li>
+    <li><b>Cross-DB-safe types</b> — big integers use <code>BigInteger</code>; <code>log_hash</code> is a string because a uint64
+        doesn’t fit a signed 64-bit column. Keeps the SQLite↔Postgres swap clean.</li>
+    <li><b>No migrations</b> — tables are created with <code>create_all</code> (<code>db.py</code>); a schema change like the
+        <code>status</code> column needs a DB reset or a manual <code>ALTER</code> on an existing Postgres.</li>
+  </ul>
+</section>
+
+<footer>
+  Self-contained (no external assets) — open <code>docs/Diagram/schema.html</code> in any browser.
+  Source of truth: <code>arena/src/arena/models.py</code>.
+</footer>
+</div>
+</body>
+</html>

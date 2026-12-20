@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tp_core engine — one step</title>
+<style>
+  :root{
+    --ink:#1f2937; --muted:#6b7280; --faint:#9ca3af;
+    --line:#9aa3af; --border:#cbd5e1; --border-strong:#94a3b8;
+    --anchor:#334155; --surface:#ffffff; --surface-2:#f8fafc; --wash:#f1f5f9;
+  }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink); background:#f4f5f7; line-height:1.5; -webkit-font-smoothing:antialiased}
+  .wrap{max-width:940px; margin:0 auto; padding:34px 22px 56px}
+  h1{font-size:22px; margin:0 0 6px; letter-spacing:-.015em; font-weight:650}
+  .sub{color:var(--muted); margin:0 0 16px; font-size:14px; max-width:80ch}
+  .sub code{background:#eef0f3; padding:1px 6px; border-radius:5px; font-size:12.5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .panel{background:var(--surface); border:1px solid #e5e7eb; border-radius:14px; padding:6px 6px 2px}
+  svg{display:block; width:100%; height:auto}
+  svg text{fill:var(--ink)}
+  .lbl{font-size:10px; font-weight:700; fill:var(--faint); letter-spacing:.09em}
+  .title{font-size:13px; font-weight:650}
+  .big{font-size:15px; font-weight:700}
+  .cap{font-size:10px; fill:var(--muted)}
+  .mono{font-family:ui-monospace,Menlo,monospace; font-size:9.5px; fill:var(--muted)}
+  .edgelbl{font-size:10px; font-weight:600; fill:var(--muted)}
+
+  .box{fill:var(--surface); stroke:var(--border); stroke-width:1.4; filter:url(#sh)}
+  .box-strong{fill:var(--surface-2); stroke:var(--border-strong); stroke-width:1.6; filter:url(#sh)}
+  .chip{fill:#fff; stroke:#e2e8f0; stroke-width:1.1}
+  .store{fill:var(--surface-2); stroke:var(--border); stroke-width:1.3; filter:url(#sh)}
+  .container{fill:none; stroke:var(--border-strong); stroke-width:1.5}
+  .numwrap{fill:#fff; stroke:var(--border); stroke-width:1.3}
+
+  .edge{fill:none; stroke:var(--line); stroke-width:1.5; marker-end:url(#arw)}
+  .edge.bi{marker-start:url(#arw)}
+  .edge.faint{stroke:var(--faint); stroke-width:1.2; stroke-dasharray:4 4}
+
+  g[data-info]{cursor:pointer}
+  g[data-info]:hover .box, g[data-info]:hover .box-strong, g[data-info]:hover .store{stroke:var(--anchor); stroke-width:2.2}
+  .pulse{animation:pulse .6s ease}
+  @keyframes pulse{0%{stroke:var(--border-strong)}35%{stroke:#1f2937; stroke-width:3}100%{stroke:var(--border-strong)}}
+
+  .tok circle{fill:var(--anchor)}
+  .spark{fill:none; stroke:var(--anchor); stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round}
+
+  .controls{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:16px 0 8px}
+  button{font:inherit; font-size:13px; font-weight:550; color:var(--ink); background:#fff;
+    border:1px solid var(--border-strong); border-radius:8px; padding:7px 13px; cursor:pointer; transition:background .12s}
+  button:hover{background:var(--wash)}
+  button.primary{background:var(--anchor); color:#fff; border-color:var(--anchor)}
+  button.primary:hover{background:#1f2937}
+  button.on{background:var(--anchor); color:#fff; border-color:var(--anchor)}
+  .seedbox{display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted)}
+  .seedbox input{width:66px; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--border-strong);
+    border-radius:8px; background:#fff; color:var(--ink)}
+  .stepN{font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums}
+  .readout{margin-top:4px; min-height:20px; font-size:13px; color:var(--ink)}
+  .readout b{font-weight:650}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>tp_core engine — one step of the loop</h1>
+  <p class="sub">The deterministic C++ core: single-threaded, integer-only, <b>same seed ⇒ same match</b>.
+     Press <b>Step</b> to send one tick through the loop; hover any block for detail. Source: <code>engine/src/engine.cpp</code>.</p>
+
+  <div class="panel">
+    <svg viewBox="0 0 900 540" role="img" aria-label="tp_core engine step loop">
+      <defs>
+        <marker id="arw" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#9aa3af"/>
+        </marker>
+        <filter id="sh" x="-20%" y="-20%" width="140%" height="160%">
+          <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0f172a" flood-opacity="0.09"/>
+        </filter>
+      </defs>
+
+      <!-- container -->
+      <rect class="container" x="20" y="48" width="700" height="472" rx="16"/>
+      <text class="title" x="370" y="78" text-anchor="middle">tp_core engine · Engine::step_once()</text>
+      <text class="cap" x="370" y="96" text-anchor="middle">single-threaded · integer-only replay path · same seed ⇒ same match</text>
+
+      <!-- fair price panel -->
+      <g data-info="Fair price — a hidden integer value the market advances each step (RNG stream 'market'). Each agent sees signal = fair + noise. Final PnL settles every agent at cash + position × final fair.">
+        <rect class="numwrap" x="283" y="114" width="174" height="78" rx="10"/>
+        <text class="lbl" x="296" y="133">FAIR PRICE · HIDDEN</text>
+        <text class="big" id="fairVal" x="296" y="170">1000</text>
+        <polyline class="spark" id="spark" points=""/>
+        <text class="cap" x="449" y="186" text-anchor="end">deterministic walk</text>
+      </g>
+
+      <!-- edges -->
+      <path class="edge" d="M246,200 L300,250"/>
+      <text class="edgelbl" x="248" y="236">fair + signal</text>
+      <path class="edge bi" d="M440,250 L490,200"/>
+      <text class="edgelbl" x="505" y="235">orders ⇄ trades</text>
+      <path class="edge bi" d="M300,332 L248,388"/>
+      <text class="edgelbl" x="236" y="372">obs ⇄ actions</text>
+      <path class="edge" d="M490,388 L442,334"/>
+      <text class="edgelbl" x="498" y="372">seeds</text>
+      <!-- RNG also seeds the market & the agents (named sub-streams), routed in open lanes so nothing crosses -->
+      <path class="edge faint" d="M490,425 L250,425"/>
+      <path class="edge faint" d="M520,462 L520,490 L46,490 L46,165 L72,165"/>
+      <path class="edge" d="M472,292 L758,292"/>
+      <text class="edgelbl" x="612" y="283" text-anchor="middle">records</text>
+
+      <!-- Market -->
+      <g id="nMkt" data-info="Market — advances a hidden fair price each step (RNG 'market'). Each agent's signal = fair + Gaussian noise (RNG 'signal·a'), so everyone sees a slightly different estimate.">
+        <rect class="box" x="70" y="130" width="176" height="70" rx="11"/>
+        <text class="title" x="158" y="162" text-anchor="middle">Market</text>
+        <text class="cap" x="158" y="179" text-anchor="middle">fair price + per-agent signal</text>
+      </g>
+
+      <!-- Order book -->
+      <g id="nBook" data-info="Order book — price-time priority. An incoming order matches resting ones at the resting price; self-trades drop the resting order; a limit remainder rests, a market remainder is discarded (IOC).">
+        <rect class="box" x="490" y="130" width="176" height="70" rx="11"/>
+        <text class="title" x="578" y="162" text-anchor="middle">Order book</text>
+        <text class="cap" x="578" y="179" text-anchor="middle">price-time priority matching</text>
+      </g>
+
+      <!-- Match engine (center) -->
+      <g id="nEng" data-info="Match engine — the step loop. Builds each agent's observation, collects actions, shuffles agent order (seeded, fair priority), applies cancels then orders, updates cash/position + fees, enforces position limits (rejects), records the step.">
+        <rect class="box-strong" x="270" y="250" width="200" height="84" rx="12"/>
+        <text class="title" x="370" y="286" text-anchor="middle">Match engine</text>
+        <text class="cap" x="370" y="304" text-anchor="middle">step loop · position limits · settlement</text>
+      </g>
+
+      <!-- Participants -->
+      <g id="nPart" data-info="Participants (agents) — act(obs) → orders + cancels. House bots are in-process C++; arena players arrive as proxies. Either way they satisfy the same Agent contract.">
+        <rect class="box" x="70" y="388" width="176" height="74" rx="11"/>
+        <text class="title" x="158" y="420" text-anchor="middle">Participants</text>
+        <text class="cap" x="158" y="437" text-anchor="middle">agent contract: obs → actions</text>
+      </g>
+
+      <!-- Seeded RNG -->
+      <g id="nRng" data-info="Seeded RNG — one PRNG seeded from the match seed, split into named sub-streams: market, signal·a, agent·a, match:shuffle. Independent streams mean the same seed reproduces the match bit-for-bit.">
+        <rect class="box" x="490" y="388" width="176" height="74" rx="11"/>
+        <text class="title" x="578" y="416" text-anchor="middle">Seeded RNG</text>
+        <text class="mono" x="578" y="435" text-anchor="middle">market · signal · agent · shuffle</text>
+      </g>
+
+      <!-- Match log -->
+      <g id="nLog" data-info="Match log — canonical JSONL. Records fair, book snapshot, trades and rejects per step, then the final settled result and a content hash.">
+        <rect class="store" x="760" y="258" width="104" height="68" rx="10"/>
+        <text class="title" x="812" y="288" text-anchor="middle">Match log</text>
+        <text class="cap" x="812" y="305" text-anchor="middle">canonical JSONL</text>
+      </g>
+
+      <!-- tokens -->
+      <g class="tok" opacity="0"><circle r="6"/>
+        <animateMotion id="tkRng" begin="indefinite" dur="0.6s" path="M490,388 L442,334"/>
+        <animate attributeName="opacity" begin="tkRng.begin" dur="0.6s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/>
+        <animateMotion id="tkMkt" begin="indefinite" dur="0.6s" path="M246,200 L300,250"/>
+        <animate attributeName="opacity" begin="tkMkt.begin" dur="0.6s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/>
+        <animateMotion id="tkObs" begin="indefinite" dur="0.55s" path="M300,332 L248,388"/>
+        <animate attributeName="opacity" begin="tkObs.begin" dur="0.55s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/>
+        <animateMotion id="tkAct" begin="indefinite" dur="0.55s" path="M244,386 L298,332"/>
+        <animate attributeName="opacity" begin="tkAct.begin" dur="0.55s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/>
+        <animateMotion id="tkOrd" begin="indefinite" dur="0.55s" path="M440,250 L490,200"/>
+        <animate attributeName="opacity" begin="tkOrd.begin" dur="0.55s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/>
+        <animateMotion id="tkTrd" begin="indefinite" dur="0.55s" path="M492,202 L442,252"/>
+        <animate attributeName="opacity" begin="tkTrd.begin" dur="0.55s" values="0;1;1;0"/></g>
+      <g class="tok" opacity="0"><circle r="6"/>
+        <animateMotion id="tkLog" begin="indefinite" dur="0.7s" path="M472,292 L758,292"/>
+        <animate attributeName="opacity" begin="tkLog.begin" dur="0.7s" values="0;1;1;0"/></g>
+    </svg>
+  </div>
+
+  <div class="controls">
+    <button id="btnStep" class="primary">▶ Step</button>
+    <button id="btnRun">⏵ Run</button>
+    <button id="btnReset">↺ Reset</button>
+    <span class="seedbox">seed <input id="seedIn" type="number" value="42"></span>
+    <span class="stepN" id="stepN">step 0</span>
+  </div>
+  <div class="readout" id="readout">Press <b>Step</b> to run one tick — watch the token travel: seed → fair → observe/act → match → record.</div>
+</div>
+
+<script>
+  const DEFAULT = 'Press <b>Step</b> to run one tick — watch the token travel: seed → fair → observe/act → match → record.';
+  const $ = id => document.getElementById(id);
+  const readout = $('readout'), fairVal = $('fairVal'), spark = $('spark'), stepN = $('stepN');
+  const say = html => readout.innerHTML = html;
+  const begin = id => { const el = $(id); if (el && el.beginElement) el.beginElement(); };
+  const pulse = el => { el.classList.add('pulse'); setTimeout(() => el.classList.remove('pulse'), 600); };
+
+  document.querySelectorAll('g[data-info]').forEach(g => {
+    g.addEventListener('mouseenter', () => say(g.getAttribute('data-info')));
+    g.addEventListener('mouseleave', () => { if (!animating) say(DEFAULT); });
+  });
+
+  // deterministic PRNG (mulberry32) — same seed ⇒ same walk
+  function seedRng(s){ let a = s >>> 0; return function(){ a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+  let seed = 42, step = 0, fair = 1000, hist = [1000], rng = seedRng(seed);
+  let running = false, animating = false, timers = [];
+
+  function drawSpark(){
+    const pts = hist.slice(-48);
+    if (pts.length < 2){ spark.setAttribute('points',''); return; }
+    const x0 = 360, w = 90, y0 = 150, h = 30;
+    const lo = Math.min(...pts), hi = Math.max(...pts), r = (hi - lo) || 1;
+    spark.setAttribute('points', pts.map((v,i) =>
+      (x0 + i/(pts.length-1)*w).toFixed(1) + ',' + (y0 + h - (v-lo)/r*h).toFixed(1)).join(' '));
+  }
+  function stepFair(){ fair += Math.round((rng()*2 - 1) * 3); hist.push(fair); fairVal.textContent = fair; drawSpark(); }
+
+  const nEls = ['nMkt','nBook','nEng','nPart','nRng','nLog'].reduce((o,k)=>(o[k]=$(k),o),{});
+
+  function runStep(){
+    if (animating) return;
+    animating = true;
+    timers = [
+      setTimeout(()=>{ pulse(nEls.nRng); begin('tkRng'); say('① <b>seed</b> — named RNG sub-streams: market · signal · agent · shuffle'); }, 0),
+      setTimeout(()=>{ pulse(nEls.nMkt); stepFair(); begin('tkMkt'); say('② <b>market advances</b> → fair = ' + fair + ' (each agent sees fair + noise)'); }, 650),
+      setTimeout(()=>{ pulse(nEls.nPart); begin('tkObs'); say('③ <b>observe → act</b> — each agent turns its obs into orders / cancels'); }, 1300),
+      setTimeout(()=>{ begin('tkAct'); }, 1650),
+      setTimeout(()=>{ pulse(nEls.nBook); begin('tkOrd'); say('④ <b>match</b> — seeded shuffle, then price-time priority → trades + rejects'); }, 2050),
+      setTimeout(()=>{ begin('tkTrd'); }, 2400),
+      setTimeout(()=>{ pulse(nEls.nLog); begin('tkLog'); step++; stepN.textContent = 'step ' + step; say('⑤ <b>record</b> step ' + step + ' → canonical JSONL'); }, 2800),
+      setTimeout(()=>{ animating = false; if (running) runStep(); else say(DEFAULT); }, 3500),
+    ];
+  }
+
+  function reset(){
+    timers.forEach(clearTimeout); animating = false; running = false;
+    $('btnRun').textContent = '⏵ Run'; $('btnRun').classList.remove('on');
+    seed = parseInt($('seedIn').value) || 0; rng = seedRng(seed);
+    fair = 1000; step = 0; hist = [1000];
+    fairVal.textContent = fair; stepN.textContent = 'step 0'; drawSpark(); say(DEFAULT);
+  }
+
+  $('btnStep').addEventListener('click', () => { if (!running) runStep(); });
+  $('btnRun').addEventListener('click', () => {
+    running = !running;
+    $('btnRun').textContent = running ? '⏸ Pause' : '⏵ Run';
+    $('btnRun').classList.toggle('on', running);
+    if (running && !animating) runStep();
+  });
+  $('btnReset').addEventListener('click', reset);
+  $('seedIn').addEventListener('change', reset);
+
+  reset();
+</script>
+</body>
+</html>

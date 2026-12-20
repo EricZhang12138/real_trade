@@ -1,0 +1,212 @@
+// nanobind binding: exposes the M1 C++ core to Python and lets a plain Python
+// object act as a tp::Agent via a forwarding adapter (no ownership gymnastics).
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
+
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "tp/agent.hpp"
+#include "tp/bots.hpp"
+#include "tp/config.hpp"
+#include "tp/engine.hpp"
+#include "tp/log.hpp"
+
+namespace nb = nanobind;
+using namespace tp;
+
+namespace {
+
+// Owns a reference to the Python strategy and forwards the engine's per-step
+// callbacks to it. A per-step exception is caught and becomes "no action", so a
+// buggy strategy degrades gracefully instead of crashing the match.
+struct PyStrategyAgent : Agent {
+    nb::object strat;
+    double     budget_ms;
+    long       slow_steps = 0;
+    long       err_count = 0;
+
+    PyStrategyAgent(nb::object s, double b) : strat(std::move(s)), budget_ms(b) {}
+
+    void on_match_start(const MatchConfig& c, AgentId id) override {
+        if (nb::hasattr(strat, "_on_start")) strat.attr("_on_start")(c, id);
+    }
+    Action act(const Observation& o, Rng& r) override {
+        try {
+            const auto t0 = std::chrono::steady_clock::now();
+            nb::object res = strat.attr("_act")(o, nb::cast(r, nb::rv_policy::reference));
+            if (budget_ms > 0.0) {
+                const double ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - t0).count();
+                if (ms > budget_ms) ++slow_steps;
+            }
+            return nb::cast<Action>(res);
+        } catch (const std::exception& e) {
+            if (err_count < 5)
+                std::fprintf(stderr, "[strategy error @ step %lld] %s\n",
+                             static_cast<long long>(o.step), e.what());
+            else if (err_count == 5)
+                std::fprintf(stderr, "[further strategy errors suppressed]\n");
+            ++err_count;
+            return Action{};
+        }
+    }
+    void on_match_end(const MatchResult& res) override {
+        if (nb::hasattr(strat, "_on_end")) strat.attr("_on_end")(res);
+    }
+};
+
+MatchResult run_match(nb::object strategy, MatchConfig cfg, const std::string& out_path,
+                      double budget_ms) {
+    auto bots = make_house_agents(cfg);       // house bots: MM + noise traders
+    bots.first.push_back(std::make_unique<PyStrategyAgent>(strategy, budget_ms));
+    bots.second.push_back("you");
+
+    const bool keep = !out_path.empty();
+    Engine eng(std::move(cfg), std::move(bots.first), std::move(bots.second));
+    MatchLog log(keep);
+    MatchResult res = eng.run(&log);
+    if (keep) {
+        if (std::FILE* f = std::fopen(out_path.c_str(), "w")) {
+            const std::string s = log.to_jsonl(eng.config(), "tp-engine-0.1.0", res);
+            std::fwrite(s.data(), 1, s.size(), f);
+            std::fclose(f);
+        }
+    }
+    return res;
+}
+
+MatchResult run_match_players(nb::list strategies, nb::list names, MatchConfig cfg,
+                              const std::string& out_path, double budget_ms) {
+    auto bots = make_house_agents(cfg);        // house bots first; players seated after
+    const std::size_t n = strategies.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        bots.first.push_back(std::make_unique<PyStrategyAgent>(
+            nb::cast<nb::object>(strategies[i]), budget_ms));
+        bots.second.push_back(nb::cast<std::string>(names[i]));
+    }
+    const bool keep = !out_path.empty();
+    Engine eng(std::move(cfg), std::move(bots.first), std::move(bots.second));
+    MatchLog log(keep);
+    MatchResult res = eng.run(&log);
+    if (keep) {
+        if (std::FILE* f = std::fopen(out_path.c_str(), "w")) {
+            const std::string s = log.to_jsonl(eng.config(), "tp-engine-0.1.0", res);
+            std::fwrite(s.data(), 1, s.size(), f);
+            std::fclose(f);
+        }
+    }
+    return res;
+}
+
+}  // namespace
+
+NB_MODULE(_core, m) {
+    nb::enum_<Side>(m, "Side")
+        .value("BUY", Side::Buy)
+        .value("SELL", Side::Sell);
+    nb::enum_<OrderType>(m, "OrderType")
+        .value("LIMIT", OrderType::Limit)
+        .value("MARKET", OrderType::Market);
+
+    nb::class_<Rng>(m, "Rng")
+        .def("below", &Rng::below, nb::arg("n"))
+        .def("uniform", &Rng::uniform, nb::arg("lo"), nb::arg("hi"));
+
+    nb::class_<Trade>(m, "Trade")
+        .def_ro("seq", &Trade::seq)
+        .def_ro("px", &Trade::px)
+        .def_ro("qty", &Trade::qty)
+        .def_ro("buyer", &Trade::buyer)
+        .def_ro("seller", &Trade::seller);
+
+    nb::class_<OpenOrder>(m, "OpenOrder")
+        .def_ro("id", &OpenOrder::id)
+        .def_ro("side", &OpenOrder::side)
+        .def_ro("px", &OpenOrder::px)
+        .def_ro("qty_open", &OpenOrder::qty_open);
+
+    nb::class_<Observation>(m, "Observation")
+        .def_ro("step", &Observation::step)
+        .def_ro("steps_remaining", &Observation::steps_remaining)
+        .def_ro("signal", &Observation::signal)
+        .def_ro("position", &Observation::position)
+        .def_ro("cash", &Observation::cash)
+        .def_ro("recent_trades", &Observation::recent_trades)
+        .def_ro("own_orders", &Observation::own_orders)
+        .def_prop_ro("bids", [](const Observation& o) {
+            std::vector<std::pair<Price, Qty>> v;
+            v.reserve(o.book.bids.size());
+            for (const auto& l : o.book.bids) v.emplace_back(l.px, l.qty);
+            return v; })
+        .def_prop_ro("asks", [](const Observation& o) {
+            std::vector<std::pair<Price, Qty>> v;
+            v.reserve(o.book.asks.size());
+            for (const auto& l : o.book.asks) v.emplace_back(l.px, l.qty);
+            return v; })
+        .def_prop_ro("best_bid", [](const Observation& o) -> std::optional<Price> {
+            if (o.book.bids.empty()) return std::nullopt;
+            return o.book.bids.front().px; })
+        .def_prop_ro("best_ask", [](const Observation& o) -> std::optional<Price> {
+            if (o.book.asks.empty()) return std::nullopt;
+            return o.book.asks.front().px; })
+        .def_prop_ro("mid", [](const Observation& o) -> std::optional<Price> {
+            if (o.book.bids.empty() || o.book.asks.empty()) return std::nullopt;
+            return (o.book.bids.front().px + o.book.asks.front().px) / 2; });
+
+    nb::class_<NewOrder>(m, "NewOrder")
+        .def(nb::init<Side, OrderType, Price, Qty>(),
+             nb::arg("side"), nb::arg("type"), nb::arg("px"), nb::arg("qty"))
+        .def_rw("side", &NewOrder::side)
+        .def_rw("type", &NewOrder::type)
+        .def_rw("px", &NewOrder::px)
+        .def_rw("qty", &NewOrder::qty);
+
+    nb::class_<Action>(m, "Action")
+        .def(nb::init<>())
+        .def_rw("orders", &Action::orders)
+        .def_rw("cancels", &Action::cancels);
+
+    nb::class_<AgentOutcome>(m, "AgentOutcome")
+        .def_ro("id", &AgentOutcome::id)
+        .def_ro("name", &AgentOutcome::name)
+        .def_ro("position", &AgentOutcome::position)
+        .def_ro("cash", &AgentOutcome::cash)
+        .def_ro("pnl", &AgentOutcome::pnl)
+        .def_ro("rank", &AgentOutcome::rank)
+        .def_ro("maker_volume", &AgentOutcome::maker_volume)
+        .def_ro("spread_earned", &AgentOutcome::spread_earned);
+
+    nb::class_<MatchResult>(m, "MatchResult")
+        .def_ro("final_fair", &MatchResult::final_fair)
+        .def_ro("total_volume", &MatchResult::total_volume)
+        .def_ro("outcomes", &MatchResult::outcomes)
+        .def_ro("log_hash", &MatchResult::log_hash);
+
+    nb::class_<MatchConfig>(m, "MatchConfig")
+        .def_rw("seed", &MatchConfig::seed)
+        .def_rw("num_steps", &MatchConfig::num_steps)
+        .def_rw("position_limit", &MatchConfig::position_limit)
+        .def_rw("signal_sigma", &MatchConfig::signal_sigma)
+        .def_rw("shock_sigma", &MatchConfig::shock_sigma)
+        .def_rw("mu", &MatchConfig::mu)
+        .def_rw("recent_trades_k", &MatchConfig::recent_trades_k)
+        .def_rw("maker_fee_bps", &MatchConfig::maker_fee_bps)  // bps of notional; negative = maker rebate
+        .def_rw("taker_fee_bps", &MatchConfig::taker_fee_bps)  // bps of notional charged to the aggressor
+        .def_prop_ro("num_bots", [](const MatchConfig& c) {
+            return static_cast<int>(c.bots.size()); });
+
+    m.def("default_config", &default_config, nb::arg("seed"));
+    m.def("run_match", &run_match, nb::arg("strategy"), nb::arg("config"),
+          nb::arg("out_path") = std::string(), nb::arg("budget_ms") = 0.0);
+    m.def("run_match_players", &run_match_players, nb::arg("strategies"), nb::arg("names"),
+          nb::arg("config"), nb::arg("out_path") = std::string(), nb::arg("budget_ms") = 0.0);
+}

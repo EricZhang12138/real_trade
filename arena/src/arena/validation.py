@@ -1,0 +1,46 @@
+"""Upload validation — always runs the untrusted code *in the sandbox*.
+
+Probes load + one step against a synthetic book: the strategy must load, define
+a Strategy, and return a well-formed action within the per-step budget.
+"""
+import os
+import tempfile
+
+from .config import SANDBOX_BACKEND, STEP_TIMEOUT_S
+from .sandbox import get_sandbox
+
+_SYNTHETIC_OBS = {
+    "step": 0, "steps_remaining": 9, "signal": 10000, "position": 0, "cash": 0,
+    "bids": [[9990, 5]], "asks": [[10010, 5]], "own_orders": [], "recent_trades": [],
+}
+
+
+def validate_file(path, sandbox=None):
+    sb = sandbox or get_sandbox(SANDBOX_BACKEND, step_timeout=STEP_TIMEOUT_S)
+    proc = sb.spawn(path)
+    try:
+        proc.send({"type": "start", "seed": 1, "agent_id": 0,
+                   "config": {"num_steps": 10, "position_limit": 100,
+                              "signal_sigma": 50, "mu": 10000}})
+        proc.send({"type": "step", "obs": _SYNTHETIC_OBS})
+        reply = proc.recv()
+        if not isinstance(reply, dict) or "orders" not in reply:
+            return False, "strategy did not return a valid action"
+        return True, "ok"
+    except TimeoutError:
+        return False, "strategy exceeded the per-step time limit"
+    except Exception as e:
+        return False, f"strategy failed to load or run: {e}"
+    finally:
+        proc.close()
+
+
+def validate_code(code, sandbox=None):
+    fd, path = tempfile.mkstemp(suffix=".py")
+    os.close(fd)
+    try:
+        with open(path, "w") as f:
+            f.write(code)
+        return validate_file(path, sandbox)
+    finally:
+        os.unlink(path)

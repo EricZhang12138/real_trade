@@ -1,0 +1,59 @@
+"""The strategy interface players implement."""
+from ._core import Action, NewOrder, Side, OrderType
+
+
+class Strategy:
+    """Subclass this and implement ``on_step``.
+
+    Inside ``on_step(obs)`` queue orders with the helpers below; they are applied
+    (cancels first, then orders) when the step's book is matched.
+
+      self.limit(side, px, qty)   # rest/cross a limit order (px in integer ticks)
+      self.market(side, qty)      # immediate-or-cancel market order
+      self.cancel(order_id)       # cancel one of your resting orders
+
+    Use ``self.rng`` for any randomness so your strategy stays reproducible.
+    ``self.position``, ``self.cash`` and ``self.config`` are also available.
+    """
+
+    # ---- override these -------------------------------------------------
+    def on_start(self, config):
+        pass
+
+    def on_step(self, obs):
+        raise NotImplementedError("implement on_step(self, obs)")
+
+    def on_end(self, result):
+        pass
+
+    # ---- helpers for use inside on_step ---------------------------------
+    def limit(self, side: Side, px: int, qty: int):
+        self._orders.append(NewOrder(side, OrderType.LIMIT, int(px), int(qty)))
+
+    def market(self, side: Side, qty: int):
+        self._orders.append(NewOrder(side, OrderType.MARKET, 0, int(qty)))
+
+    def cancel(self, order_id: int):
+        self._cancels.append(int(order_id))
+
+    # ---- internal: called by the C++ engine adapter --------------------
+    def _on_start(self, config, agent_id):
+        self.config = config
+        self.agent_id = agent_id
+        self.on_start(config)
+
+    def _act(self, obs, rng) -> Action:
+        self._orders = []
+        self._cancels = []
+        self.obs = obs
+        self.rng = rng
+        self.position = obs.position
+        self.cash = obs.cash
+        self.on_step(obs)
+        a = Action()
+        a.orders = self._orders
+        a.cancels = self._cancels
+        return a
+
+    def _on_end(self, result):
+        self.on_end(result)

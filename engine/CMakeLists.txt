@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.16)
+project(tp_engine CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+add_compile_options(-Wall -Wextra)
+
+# Core simulator library (Milestone 1).
+add_library(tp_core
+  src/book.cpp
+  src/log.cpp
+  src/engine.cpp
+  src/config.cpp
+)
+target_include_directories(tp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+# Apps and tests only when building the engine standalone — when the kit pulls
+# this in via add_subdirectory(), only tp_core is needed.
+if(PROJECT_IS_TOP_LEVEL)
+  # CLI: run one seeded match, optionally dump the canonical log.
+  add_executable(run_match apps/run_match.cpp)
+  target_link_libraries(run_match PRIVATE tp_core)
+
+  # Tests (zero-dependency harness in tests/tp_test.hpp).
+  enable_testing()
+  add_executable(tp_tests
+    tests/test_main.cpp
+    tests/test_rng.cpp
+    tests/test_book.cpp
+    tests/test_market.cpp
+    tests/test_engine.cpp
+    tests/test_determinism.cpp
+  )
+  target_include_directories(tp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  target_link_libraries(tp_tests PRIVATE tp_core)
+  add_test(NAME tp_tests COMMAND tp_tests)
+endif()

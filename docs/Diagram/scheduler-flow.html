@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arena scheduler — one round</title>
+<style>
+  :root{
+    --ink:#1f2937; --muted:#6b7280; --faint:#9ca3af;
+    --line:#9aa3af; --border:#cbd5e1; --border-strong:#94a3b8;
+    --anchor:#334155; --surface:#ffffff; --surface-2:#f8fafc;
+  }
+  *{box-sizing:border-box}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink); background:#f4f5f7; line-height:1.5; -webkit-font-smoothing:antialiased}
+  .wrap{max-width:860px; margin:0 auto; padding:40px 24px 64px}
+  h1{font-size:22px; margin:0 0 6px; letter-spacing:-.015em; font-weight:650}
+  .sub{color:var(--muted); margin:0 0 26px; font-size:14px; max-width:76ch}
+  .sub code{background:#eef0f3; padding:1px 6px; border-radius:5px; font-size:12.5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  svg{display:block; width:100%; height:auto; background:var(--surface);
+    border:1px solid #e5e7eb; border-radius:14px}
+  svg text{font-family:inherit; fill:var(--ink)}
+  .t{font-size:13px; font-weight:600}
+  .cap{font-size:11px; fill:var(--muted); font-weight:600; letter-spacing:.02em}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10.5px; fill:var(--muted)}
+  .loop{font-size:10.5px; font-weight:700; fill:var(--faint); letter-spacing:.09em; text-transform:uppercase}
+  .edgelbl{font-size:10.5px; font-weight:700; fill:var(--muted); letter-spacing:.04em}
+  .edge{fill:none; stroke:var(--line); stroke-width:1.5; marker-end:url(#arrow)}
+  .anchor{fill:var(--anchor); stroke:none}
+  .anchor-t{fill:#fff; font-size:13px; font-weight:600}
+  .anchor-c{fill:#cbd5e1; font-family:ui-monospace,Menlo,monospace; font-size:10.5px}
+  .node{fill:var(--surface); stroke:var(--border); stroke-width:1.4; filter:url(#sh)}
+  .dec{fill:var(--surface); stroke:var(--border-strong); stroke-width:1.4; filter:url(#sh)}
+  .ghost{fill:var(--surface); stroke:var(--border); stroke-width:1.4; stroke-dasharray:5 4}
+  .frame{fill:none; stroke:var(--border); stroke-width:1.3; stroke-dasharray:5 5}
+  .proc{fill:var(--surface-2); stroke:var(--border-strong); stroke-width:1.5; filter:url(#sh)}
+  .bar{stroke:var(--border-strong); stroke-width:1.3}
+  .step{fill:#fff; stroke:#e2e8f0; stroke-width:1.2}
+  .num{font-size:11px; font-weight:700; fill:var(--anchor)}
+  .foot{margin-top:22px; color:var(--muted); font-size:12.5px}
+  .foot code{font-family:ui-monospace,Menlo,monospace}
+  .legend{display:flex; flex-wrap:wrap; gap:7px 16px; margin:14px 0 0; font-size:12px; color:var(--muted)}
+  .legend span{display:inline-flex; align-items:center; gap:7px}
+  .key{width:22px; height:14px; border-radius:3px; display:inline-block}
+  .k-anchor{background:var(--anchor)}
+  .k-node{background:#fff; border:1.4px solid var(--border)}
+  .k-dec{background:#fff; border:1.4px solid var(--border-strong); transform:rotate(45deg); width:12px; height:12px; border-radius:2px}
+  .k-proc{background:var(--surface-2); border:1.5px solid var(--border-strong)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Arena scheduler — one round</h1>
+  <p class="sub">Control flow of <code>schedule_round()</code> in <code>arena/src/arena/scheduler.py</code>.
+     A single <b>round</b> seats every ACTIVE strategy into matches, runs each, and updates Elo.
+     Everything derives from <code>round_seed</code>, so a round replays identically.</p>
+
+  <svg viewBox="0 0 760 1150" role="img" aria-label="Scheduler round flowchart">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#9aa3af"/>
+      </marker>
+      <filter id="sh" x="-20%" y="-20%" width="140%" height="160%">
+        <feDropShadow dx="0" dy="1" stdDeviation="1.1" flood-color="#0f172a" flood-opacity="0.10"/>
+      </filter>
+    </defs>
+
+    <!-- START -->
+    <rect class="anchor" x="160" y="26" width="440" height="56" rx="28"/>
+    <text class="anchor-t" x="380" y="49" text-anchor="middle">Round triggered</text>
+    <text class="anchor-c" x="380" y="67" text-anchor="middle">schedule_round(round_seed, K=3, repeats=1)</text>
+    <path class="edge" d="M380,82 V106"/>
+
+    <!-- LOAD -->
+    <rect class="node" x="228" y="106" width="304" height="50" rx="9"/>
+    <text class="t" x="380" y="129" text-anchor="middle">Load competitors</text>
+    <text class="mono" x="380" y="146" text-anchor="middle">DB · Strategy where status = ACTIVE</text>
+    <path class="edge" d="M380,156 V178"/>
+
+    <!-- DECISION -->
+    <polygon class="dec" points="380,178 464,220 380,262 296,220"/>
+    <text class="t" x="380" y="224" text-anchor="middle">any active?</text>
+    <!-- No branch -->
+    <path class="edge" d="M464,220 H566"/>
+    <text class="edgelbl" x="512" y="212" text-anchor="middle">NO</text>
+    <rect class="ghost" x="566" y="196" width="168" height="48" rx="24"/>
+    <text class="t" x="650" y="216" text-anchor="middle">return [ ]</text>
+    <text class="cap" x="650" y="232" text-anchor="middle">nothing to run</text>
+    <!-- Yes branch -->
+    <text class="edgelbl" x="396" y="282" text-anchor="middle">YES</text>
+    <path class="edge" d="M380,262 V288"/>
+
+    <!-- SEED RNG -->
+    <rect class="node" x="190" y="288" width="380" height="50" rx="9"/>
+    <text class="t" x="380" y="311" text-anchor="middle">Seed the matchmaker</text>
+    <text class="mono" x="380" y="328" text-anchor="middle">rnd = random.Random(round_seed)</text>
+    <path class="edge" d="M380,338 V364"/>
+
+    <!-- REPEATS FRAME -->
+    <rect class="frame" x="64" y="364" width="632" height="700" rx="14"/>
+    <text class="loop" x="84" y="386">repeat × repeats — fresh reshuffle each pass</text>
+
+    <!-- SHUFFLE -->
+    <rect class="node" x="170" y="402" width="420" height="50" rx="9"/>
+    <text class="t" x="380" y="425" text-anchor="middle">Shuffle a copy of the active list</text>
+    <text class="mono" x="380" y="442" text-anchor="middle">order = active[:]; rnd.shuffle(order)   ·   seeded seating</text>
+    <path class="edge" d="M380,452 V476"/>
+
+    <!-- SPLIT -->
+    <rect class="node" x="222" y="476" width="316" height="50" rx="9"/>
+    <text class="t" x="380" y="499" text-anchor="middle">Split into groups of K players</text>
+    <text class="mono" x="380" y="516" text-anchor="middle">order[i : i+K]   ·   K + house bots per match</text>
+    <path class="edge" d="M380,526 V552"/>
+
+    <!-- GROUPS FRAME -->
+    <rect class="frame" x="96" y="552" width="568" height="480" rx="14"/>
+    <text class="loop" x="116" y="574">for each group → run_and_store() — one match</text>
+
+    <!-- SUBROUTINE BOX -->
+    <rect class="proc" x="128" y="590" width="504" height="426" rx="11"/>
+    <line class="bar" x1="146" y1="590" x2="146" y2="1016"/>
+    <line class="bar" x1="614" y1="590" x2="614" y2="1016"/>
+    <text class="cap" x="380" y="610" text-anchor="middle">run_and_store(group, match_seed)</text>
+
+    <!-- step 1 -->
+    <rect class="step" x="168" y="624" width="424" height="52" rx="8"/>
+    <text class="num" x="186" y="645">1</text>
+    <text class="t" x="206" y="645">Create match row</text>
+    <text class="mono" x="206" y="663">match_seed = round_seed·1 000 003 + idx  ·  status = running</text>
+    <path class="edge" d="M380,676 V692"/>
+    <!-- step 2 -->
+    <rect class="step" x="168" y="692" width="424" height="52" rx="8"/>
+    <text class="num" x="186" y="713">2</text>
+    <text class="t" x="206" y="713">Prepare the match</text>
+    <text class="mono" x="206" y="731">write strategy files  ·  build MatchConfig(match_seed)</text>
+    <path class="edge" d="M380,744 V760"/>
+    <!-- step 3 -->
+    <rect class="step" x="168" y="760" width="424" height="56" rx="8"/>
+    <text class="num" x="186" y="783">3</text>
+    <text class="t" x="206" y="783">Run it</text>
+    <text class="mono" x="206" y="801">run_one_match → sandbox ⇄ tp_core (+ house bots) → match_&lt;id&gt;.jsonl</text>
+    <path class="edge" d="M380,816 V832"/>
+    <!-- step 4 -->
+    <rect class="step" x="168" y="832" width="424" height="52" rx="8"/>
+    <text class="num" x="186" y="853">4</text>
+    <text class="t" x="206" y="853">Persist outcomes</text>
+    <text class="mono" x="206" y="871">Participant rows  ·  seat (house + k) ↦ strategy</text>
+    <path class="edge" d="M380,884 V900"/>
+    <!-- step 5 -->
+    <rect class="step" x="168" y="900" width="424" height="52" rx="8"/>
+    <text class="num" x="186" y="921">5</text>
+    <text class="t" x="206" y="921">Rate</text>
+    <text class="mono" x="206" y="939">scoring.apply_match → pairwise Elo (k=24), roll avg_profit</text>
+    <path class="edge" d="M380,952 V968"/>
+    <!-- step 6 -->
+    <rect class="step" x="168" y="968" width="424" height="40" rx="8"/>
+    <text class="num" x="186" y="992">6</text>
+    <text class="mono" x="380" y="992" text-anchor="middle">session.commit()</text>
+
+    <!-- OUT TO END -->
+    <path class="edge" d="M380,1064 V1090"/>
+    <rect class="anchor" x="236" y="1090" width="288" height="48" rx="24"/>
+    <text class="anchor-t" x="380" y="1119" text-anchor="middle">return created matches</text>
+  </svg>
+
+  <div class="legend">
+    <span><i class="key k-anchor"></i> start / end</span>
+    <span><i class="key k-node"></i> action</span>
+    <span><i class="key k-dec"></i> decision</span>
+    <span><i class="key k-proc"></i> subroutine</span>
+  </div>
+  <p class="foot">Determinism: the same <code>round_seed</code> and active set reproduce identical seating, per-match seeds, logs, and ratings.</p>
+</div>
+</body>
+</html>
