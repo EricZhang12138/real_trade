@@ -2,6 +2,11 @@
 
 Dec 14, 2026 · Draft for sign-off
 
+> **Superseded as the execution model by [execution-tiers-design.md](execution-tiers-design.md)** (Dec 20, 2026).
+> The step-loop in §5 now describes only **Tier L0** (the round-based game). The matching rules (§4), market
+> model (§6), determinism arithmetic (§2), agent data types (§7) and canonical log (§9) still hold across all
+> tiers. Read the tiers spec first for anything about timing, latency, transport or the async participant API.
+
 Milestone 1 of the [PRD](../PRDs/Trading%20playground%20PRD.md): matching engine, market sim, house
 bots — all seeded. **Done when:** a match replays identically from its seed and tests pass.
 All numbers are config defaults (tuned in M2). **[D#]** = decisions listed in §12.
