@@ -32,6 +32,11 @@ if(PROJECT_IS_TOP_LEVEL)
   add_executable(run_match apps/run_match.cpp)
   target_link_libraries(run_match PRIVATE tp_core)
 
+  # L2a microbench: timestamp-source overhead/resolution + cross-core skew.
+  find_package(Threads REQUIRED)
+  add_executable(bench_clock apps/bench_clock.cpp)
+  target_link_libraries(bench_clock PRIVATE tp_core Threads::Threads)
+
   # Tests (zero-dependency harness in tests/tp_test.hpp).
   enable_testing()
   add_executable(tp_tests
@@ -42,6 +47,7 @@ if(PROJECT_IS_TOP_LEVEL)
     tests/test_engine.cpp
     tests/test_determinism.cpp
     tests/test_l1.cpp
+    tests/test_clock.cpp
   )
   target_include_directories(tp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(tp_tests PRIVATE tp_core)

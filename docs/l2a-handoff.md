@@ -181,7 +181,7 @@ branch — make `phase-d-l2a` off `phase-b-l1`.
 |---|---|---|
 | OS / kernel | Ubuntu 22.04.5 LTS, `5.15.148-tegra`, **PREEMPT** (not PREEMPT_RT) | Full Linux isolation toolkit; non-RT ⇒ some scheduler/IRQ jitter (tighten later). |
 | JetPack / L4T | R36.4.4 (JetPack 6.x) | Modern userspace. |
-| Arch / CPU | **aarch64**, **6× Cortex-A78AE**, 1 thr/core, **2 clusters × 3 cores**, 115–1728 MHz | Carve a dedicated RT core + pinned participant cores. **Pin competing participants to the same cluster** (cross-cluster asymmetry would bias the race). |
+| Arch / CPU | **aarch64**, **6× Cortex-A78AE**, 1 thr/core, **2 clusters: cores 0–3 + cores 4–5** (measured in D1; `lscpu`'s "3 cores per cluster" is wrong — sysfs `cluster_id` and the ping-pong latency matrix both show 4+2), 115–1728 MHz | Carve a dedicated RT core + pinned participant cores. **Pin competing participants to the same cluster** (cross-cluster asymmetry would bias the race). Cluster 0's four cores fit sequencer + up to 3 participants; leave 4–5 for the OS. |
 | cgroup | **v2** (`cgroup2fs`) | Runtime **isolated cpuset partition** (`cpuset.cpus.partition=isolated`) — soft core isolation **without reboot**. Start here. |
 | Boot cmdline | **no** `isolcpus` / `nohz_full` | Hard tickless isolation later = edit `/boot/extlinux/extlinux.conf` `APPEND` + reboot. Deferred. |
 | Power / clocks | `nvpmodel` **25W (Super)**; governor **schedutil** | `sudo jetson_clocks` locks max freq = ARM "disable turbo" for stable timing. Consider `performance` governor too. |
@@ -250,8 +250,9 @@ D0–D2 are safe, portable foundations; D3–D5 are the real-time core proper.
   (CCNT) is an option but needs enabling (kernel module/`perf`) and is per-core.
 - **Non-RT kernel jitter:** PREEMPT (not RT) + no isolcpus yet ⇒ expect jitter until D5 isolation. Don't
   conclude "unfair" before locking clocks + isolating cores + moving IRQs.
-- **2-cluster topology:** 6 cores as 2×3 — cross-cluster memory/latency asymmetry. Keep competing
-  participants on one cluster; reserve the other for OS/housekeeping + the RT core, and measure.
+- **2-cluster topology:** measured in D1 as **4+2** (cluster 0 = cores 0–3, cluster 1 = cores 4–5), not 2×3.
+  Cacheline ping-pong: ~96 ns one-way within a cluster, ~288–352 ns across. Keep competing participants
+  (and the sequencer) on cluster 0; reserve cores 4–5 for OS/housekeeping, and measure.
 - **Feed fairness [D-L2a]:** the equal-latency MD broadcast is as important as the order path — design the
   outbound rings so every participant reads at an equal offset/time. Easy to get subtly wrong.
 - **`sudo` steps need the developer:** `nvpmodel`, `jetson_clocks`, cgroup writes, bootloader edits, reboots.
