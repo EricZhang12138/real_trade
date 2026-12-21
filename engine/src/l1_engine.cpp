@@ -16,35 +16,98 @@ L1Engine::L1Engine(MatchConfig cfg, L1Config l1,
       market_(cfg_, make_stream(cfg_.seed, "market")) {
     const int n = static_cast<int>(bots_.size());
     core_.init_agents(n);
-    for (int a = 0; a < n; ++a)
+    latency_.assign(static_cast<std::size_t>(n), l1_.default_compute_latency_ns);
+    for (int a = 0; a < n; ++a) {
+        streams_.push_back(make_stream(cfg_.seed, "agent", static_cast<std::uint64_t>(a)));
+        signal_rng_.push_back(make_stream(cfg_.seed, "signal", static_cast<std::uint64_t>(a)));
         bots_[static_cast<std::size_t>(a)]->on_match_start(cfg_, a);
+    }
 }
 
-MatchResult L1Engine::run(MatchLog* /*log*/) {
-    // B1: schedule one MarketTick per step of virtual time. (B2 will have each
-    // tick also enqueue Deliver events to wake participants.)
+// A market tick: roll recent trades, advance the continuous fair, then wake every
+// participant with the fresh data. Everyone woken at this tick sees the same book
+// snapshot; each one's emitted orders are scheduled to reach the matcher at
+// now + feed_latency + its own compute latency.
+void L1Engine::on_tick(MatchLog* log) {
+    const int n = static_cast<int>(bots_.size());
+
+    recent_.push_back(std::move(cur_trades_));
+    cur_trades_.clear();
+    while (static_cast<int>(recent_.size()) > cfg_.recent_trades_k) recent_.pop_front();
+
+    const Price fair = market_.advance();
+    core_.set_fair(fair);
+    fair_trace_.push_back(fair);
+
+    const BookSnapshot snap = core_.book().snapshot();
+    if (log) log->record_l1_tick(now_, fair, snap);
+
+    std::vector<Trade> recent;
+    for (const auto& v : recent_) recent.insert(recent.end(), v.begin(), v.end());
+
+    std::vector<Price> signal(static_cast<std::size_t>(n));
+    for (int a = 0; a < n; ++a)
+        signal[static_cast<std::size_t>(a)] =
+            fair + noise(signal_rng_[static_cast<std::size_t>(a)], cfg_.signal_sigma);
+
+    for (int a = 0; a < n; ++a) {
+        Observation obs;
+        obs.step = tick_index_;
+        obs.steps_remaining = cfg_.num_steps - tick_index_ - 1;
+        obs.book = snap;
+        obs.recent_trades = recent;
+        obs.signal = signal[static_cast<std::size_t>(a)];
+        obs.position = core_.state(a).position;
+        obs.cash = core_.state(a).cash;
+        obs.own_orders = core_.book().orders_of(a);
+
+        const Action act = bots_[static_cast<std::size_t>(a)]->act(
+            obs, streams_[static_cast<std::size_t>(a)]);
+
+        const std::int64_t ts_arr =
+            now_ + l1_.feed_latency_ns + latency_[static_cast<std::size_t>(a)];
+        // cancels before new orders, same arrival ts; the queue's enqueue-order
+        // seq keeps them in intent order when latencies tie.
+        for (OrderId cid : act.cancels)
+            q_.push(ts_arr, EvKind::Apply, a, MdKind::Signal,
+                    SeqMsg{ts_arr, 0, a, true, NewOrder{}, cid});
+        for (const NewOrder& no : act.orders)
+            q_.push(ts_arr, EvKind::Apply, a, MdKind::Signal,
+                    SeqMsg{ts_arr, 0, a, false, no, 0});
+    }
+    ++tick_index_;
+}
+
+MatchResult L1Engine::run(MatchLog* log) {
     for (std::int64_t i = 1; i <= cfg_.num_steps; ++i)
         q_.push(i * l1_.tick_interval_ns, EvKind::MarketTick);
-
     fair_trace_.reserve(static_cast<std::size_t>(cfg_.num_steps));
+
     while (!q_.empty()) {
         const Event e = q_.pop();
         now_ = e.ts;
         switch (e.kind) {
-        case EvKind::MarketTick: {
-            const Price fair = market_.advance();
-            core_.set_fair(fair);
-            fair_trace_.push_back(fair);
+        case EvKind::MarketTick:
+            on_tick(log);
+            break;
+        case EvKind::Apply: {
+            std::vector<Trade> trades;
+            std::vector<RejectRecord> rejects;
+            core_.apply(e.msg, trades, rejects);
+            for (const Trade& t : trades) cur_trades_.push_back(t);
+            if (log) {
+                const Price px = e.msg.is_cancel ? static_cast<Price>(e.msg.cancel_id) : e.msg.order.px;
+                const Qty   q  = e.msg.is_cancel ? 0 : e.msg.order.qty;
+                log->record_l1_apply(e.ts, e.seq, e.msg.agent, e.msg.is_cancel, px, q, trades, rejects);
+            }
             break;
         }
         case EvKind::Deliver:
-        case EvKind::Apply:
         case EvKind::Timer:
-            break;   // wired in B2
+            break;   // reserved for the Python event SDK (B3)
         }
     }
 
-    // Settlement at the final fair (no trading yet in B1, so outcomes are flat).
     const int n = static_cast<int>(bots_.size());
     const Price ff = market_.fair();
     MatchResult res;
@@ -70,6 +133,7 @@ MatchResult L1Engine::run(MatchLog* /*log*/) {
               });
     for (int i = 0; i < n; ++i) res.outcomes[static_cast<std::size_t>(i)].rank = i + 1;
 
+    if (log) log->record_result(res);
     for (auto& b : bots_) b->on_match_end(res);
     return res;
 }

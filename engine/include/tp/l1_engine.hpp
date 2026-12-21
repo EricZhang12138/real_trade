@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,8 +28,10 @@ class MatchLog;           // defined in tp/log.hpp
 // queue, and arrival time (not a seed shuffle) breaks priority ties. Single-
 // threaded and seed-reproducible.
 //
-// B1 scope: the discrete-event skeleton — a MarketTick loop driving the
-// continuous fair. Participants / matching are wired in B2.
+// Each MarketTick advances the continuous fair and wakes every participant with
+// the fresh market data; the orders a participant emits are scheduled to reach
+// the matcher at wake_ts + feed_latency + its compute latency. A faster
+// participant's orders therefore arrive first and win queue priority / pick-offs.
 class L1Engine {
 public:
     L1Engine(MatchConfig cfg, L1Config l1,
@@ -37,10 +40,18 @@ public:
 
     MatchResult run(MatchLog* log = nullptr);
 
+    // Declared reaction latency for one participant (the Phase-B knob; Phase C
+    // replaces it with metered compute). Lower = reacts sooner.
+    void set_latency(AgentId a, std::int64_t ns) { latency_[static_cast<std::size_t>(a)] = ns; }
+
     // White-box for tests: the fair value emitted at each MarketTick, in order.
     const std::vector<Price>& fair_trace() const { return fair_trace_; }
+    const OrderBook&          book() const { return core_.book(); }
+    const AgentState&         state(AgentId a) const { return core_.state(a); }
 
 private:
+    void on_tick(MatchLog* log);
+
     MatchConfig                         cfg_;
     L1Config                            l1_;
     std::vector<std::unique_ptr<Agent>> bots_;
@@ -48,7 +59,13 @@ private:
     MatchCore                           core_;
     Market                              market_;
     EventQueue                          q_;
-    std::int64_t                        now_ = 0;
+    std::vector<Rng>                    streams_;        // agent:<id>
+    std::vector<Rng>                    signal_rng_;     // signal:<id>
+    std::vector<std::int64_t>           latency_;        // per-agent compute latency (ns)
+    std::deque<std::vector<Trade>>      recent_;         // trades over the last recent_trades_k ticks
+    std::vector<Trade>                  cur_trades_;     // trades since the last tick roll
+    std::int64_t                        now_ = 0;        // current virtual time
+    std::int64_t                        tick_index_ = 0;
     std::vector<Price>                  fair_trace_;
 };
 

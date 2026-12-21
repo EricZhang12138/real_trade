@@ -21,6 +21,14 @@ public:
                       const std::vector<Trade>& trades, const std::vector<RejectRecord>& rejects);
     void record_result(const MatchResult& result);
 
+    // --- Tier L1 (virtual-time) records. A distinct schema from record_step, so
+    // the L0 golden hash is never affected. A tick carries the fair + book; an
+    // apply carries one sequenced message and whatever it matched/rejected. ---
+    void record_l1_tick(std::int64_t ts, Price fair, const BookSnapshot& book);
+    void record_l1_apply(std::int64_t ts, Seq seq, AgentId agent, bool is_cancel,
+                         Price px, Qty qty,
+                         const std::vector<Trade>& trades, const std::vector<RejectRecord>& rejects);
+
     std::uint64_t hash() const { return h_; }
 
     // Full JSONL (header + stored records). Requires keep_records == true.
