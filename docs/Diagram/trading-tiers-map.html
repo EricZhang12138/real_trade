@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Execution tiers — what actually differs</title>
+<title>Execution tiers — how the build works</title>
 <style>
   :root{
     --bg:#f4f7fa; --panel:#fff; --ink:#0f172a; --muted:#64748b; --line:#cbd5e1;
     --node:#ffffff; --shared:#94a3b8; --shared-fill:#eef2f7; --warn:#e11d48; --warn-fill:#fff1f4;
-    --base:#0891b2;
+    --base:#0891b2; --ok:#16a34a;
     --l0:#16a34a; --l1:#d97706; --l2a:#7c3aed; --l2b:#e11d48;
     --sh:0 1px 2px rgba(15,23,42,.06),0 8px 24px rgba(15,23,42,.08);
   }
@@ -16,7 +16,7 @@
     :root{
       --bg:#0a1120; --panel:#0f1a2c; --ink:#e6eef8; --muted:#90a2bd; --line:#27364e;
       --node:#132137; --shared:#5a6b85; --shared-fill:#121f33; --warn:#fb7185; --warn-fill:#2a1420;
-      --base:#22d3ee;
+      --base:#22d3ee; --ok:#4ade80;
       --l0:#4ade80; --l1:#fbbf24; --l2a:#a78bfa; --l2b:#fb7185;
       --sh:0 1px 2px rgba(0,0,0,.45),0 10px 30px rgba(0,0,0,.5);
     }
@@ -33,6 +33,7 @@
   .tab{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:999px;
     padding:7px 14px;font-weight:650;font-size:13px;color:var(--muted);transition:.15s;display:flex;gap:8px;align-items:center}
   .tab .d{width:10px;height:10px;border-radius:3px}
+  .tab .st{font-size:10px;font-weight:700;opacity:.8}
   .tab[aria-selected=true]{color:#fff;border-color:transparent}
   .spacer{flex:1}
   .btn{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 12px;font-size:12.5px;color:var(--ink)}
@@ -55,7 +56,6 @@
   .foot .key span{display:inline-flex;align-items:center;gap:6px}
   .foot .sw{width:11px;height:11px;border-radius:3px;display:inline-block}
 
-  /* svg classes */
   text{fill:var(--ink);font-family:inherit}
   .t-title{font-weight:700;font-size:12.5px}
   .t-note{fill:var(--muted);font-size:10px}
@@ -63,16 +63,18 @@
   .t-band{fill:var(--muted);font-size:10px;letter-spacing:.1em;font-weight:700}
   .t-anno{fill:var(--muted);font-size:10.5px;font-style:italic}
   .t-cap{font-weight:700;font-size:12px}
+  .t-stamp{font-weight:800;font-size:10.5px;letter-spacing:.06em}
   .edge{stroke:var(--line);stroke-width:1.7;fill:none}
   .edge.dash{stroke-dasharray:5 5}
   .edge.feed{stroke:var(--base);stroke-dasharray:6 5}
+  .edge.ack{stroke-dasharray:3 4}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>Execution tiers — what actually differs</h1>
-    <div class="hint">Only the <b class="sh">grey Match Core</b> is identical across all four. Everything <span id="colword">green</span> is the tier's own machinery; <b class="wn">red</b> = risk / no-seed. Pick a tier.</div>
+    <h1>Execution tiers — how the build works</h1>
+    <div class="hint">One <b class="sh">grey Match Core</b>, four drivers that differ only in <b>clock</b> + <b>transport</b>. <span id="colword">Green</span> = this tier's machinery; <b class="wn">red</b> = risk / not-seeded. Pick a tier, then ▶ step the message's journey.</div>
   </header>
 
   <div class="tabs" id="tabs"></div>
@@ -85,10 +87,10 @@
   <div class="badges" id="badges"></div>
 
   <div class="foot"><div class="key">
-    <span><span class="sw" style="background:var(--shared)"></span>shared (same bytes)</span>
+    <span><span class="sw" style="background:var(--shared)"></span>shared (same bytes in every tier)</span>
     <span><span class="sw" id="kc"></span>this tier's machinery</span>
-    <span><span class="sw" style="background:var(--warn)"></span>risk / no-seed</span>
-    <span>◀ / ▶ (or arrow keys) step through the ordering mechanism</span>
+    <span><span class="sw" style="background:var(--warn)"></span>risk / not-seeded</span>
+    <span>◀ / ▶ (or arrow keys) follow one order end-to-end</span>
   </div></div>
 </div>
 
@@ -98,99 +100,102 @@ function mk(t,a={},p){const e=document.createElementNS(SVGNS,t);for(const k in a
 function txt(x,y,s,cls,p,anchor="middle"){const t=mk("text",{x,y,"text-anchor":anchor,class:cls},p);t.textContent=s;return t;}
 function cssv(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim();}
 
-/* ---------------- per-tier specifications ---------------- */
+/* ---------------- per-tier specifications (implementation-accurate) ---------------- */
 const SPEC={
- L0:{ name:"L0 · Round", col:"--l0",
-   diff:"the baseline — reaction speed is deliberately neutralized.",
+ L0:{ name:"L0 · Round", col:"--l0", status:"✓ BUILT",
+   diff:"the baseline — everyone acts at once, dice assign priority, so speed cannot matter.",
    participants:{variant:"stack", title:"Participants", sub:"Python · polled every step",
      lanes:["strat A","strat B","strat C"]},
-   mech:{ title:"Lock-step round",
+   mech:{ title:"Lock-step round  (engine.cpp)",
      nodes:[
-       {x:300,y:112,w:210,h:58,kind:"shared",label:"Poll all at once",note:"everyone gets the SAME snapshot"},
-       {x:300,y:208,w:210,h:66,kind:"tier",label:"🎲 Shuffle — seeded",note:"random priority · speed cannot matter"},
-       {x:300,y:312,w:210,h:58,kind:"shared",label:"Apply in shuffled order"} ],
+       {x:300,y:112,w:210,h:58,kind:"shared",label:"Poll all at once",note:"everyone sees the SAME snapshot"},
+       {x:300,y:208,w:210,h:66,kind:"tier",label:"🎲 Fisher-Yates shuffle",note:"seeded · match:shuffle stream"},
+       {x:300,y:312,w:210,h:58,kind:"shared",label:"Flatten → (ts=step, seq)"} ],
      edges:[[405,170,405,208],[405,274,405,312],[510,341,700,250]],
-     annos:[{x:405,y:100,t:"tie-break = match:shuffle stream"}] },
-   feed:{label:"next-step snapshot — this step's trades seen only next step"},
-   stages:[{x:405,y:141,t:"everyone acts simultaneously"},{x:405,y:241,t:"dice pick who's first (seeded)"},
-           {x:405,y:341,t:"apply the batch"},{x:746,y:250,t:"stamp ts = step"},{x:960,y:250,t:"match"}],
-   badges:{Clock:"discrete steps",Ordering:"random (shuffle)",Transport:"in-process / pipe",
-     Determinism:"seed → hash",Fairness:"✅ speed-neutral",Language:"Python"} },
+     annos:[{x:405,y:100,t:"speed is neutralized by design"}] },
+   feed:{label:"next-step snapshot — this step's trades visible only next step"},
+   stages:[{x:124,y:250,t:"strategy returns orders + cancels"},{x:405,y:141,t:"all actions collected together"},
+           {x:405,y:241,t:"dice pick who goes first (seeded)"},{x:405,y:341,t:"batch becomes a (ts,seq) stream"},
+           {x:746,y:250,t:"sequenced into the core"},{x:962,y:273,t:"price-time match"}],
+   badges:{Clock:"virtual · step",Ordering:"seeded shuffle",Transport:"in-proc / NDJSON sandbox",
+     Determinism:"seed → golden ✅",Fairness:"✅ speed-neutral",Language:"Python"} },
 
- L1:{ name:"L1 · Modeled", col:"--l1",
-   diff:"shuffle → a <b>time-sorted event queue</b>; order's ts = wake + compute cost, so reacting faster wins.",
-   participants:{variant:"stack", title:"Participants", sub:"Python · woken by events (on_md)",
+ L1:{ name:"L1 · Modeled", col:"--l1", status:"✓ BUILT + METERED",
+   diff:"shuffle → a <b>time-sorted event queue</b>. Your code is <b>metered</b>: the work it does IS your latency.",
+   participants:{variant:"stack", title:"Participants", sub:"Python · woken by on_md(obs)",
      lanes:["strat A","strat B","strat C"]},
-   mech:{ title:"Virtual-time event loop",
+   mech:{ title:"Virtual-time event loop  (l1_engine.cpp)",
      nodes:[
-       {x:300,y:104,w:220,h:150,kind:"tier",label:"Event queue — sorted by ts",
-        rows:["t105 · ORDER ◀ A","t107 · MD ▶ B","t109 · ORDER ◀ C"]},
-       {x:300,y:286,w:220,h:58,kind:"shared",label:"Pull earliest",note:"ORDER→core · MD→wake on_md()"},
-       {x:300,y:360,w:220,h:54,kind:"tier",label:"earlier react → lower ts → priority"} ],
-     edges:[[520,165,700,250],[300,165,236,250,"dash"]],
-     annos:[{x:410,y:96,t:"ts = wake + compute cost"},{x:268,y:150,t:"MD",cls:1}] },
-   feed:{to:"queue", label:"emit + feed_latency, then the queue wakes you"},
-   stages:[{x:410,y:125,t:"MD event lands on the queue"},{x:130,y:250,t:"it wakes the strat → strat reacts"},
-           {x:410,y:150,t:"its order is queued at wake+cost"},{x:746,y:250,t:"earliest ts stamped & applied"},
-           {x:960,y:250,t:"faster reactor takes the fill"}],
-   badges:{Clock:"virtual ns",Ordering:"(ts, seq) — earlier wins",Transport:"one event queue",
-     Determinism:"seed → hash",Fairness:"✅ deterministic cost",Language:"Python"} },
+       {x:296,y:96,w:228,h:56,kind:"tier",label:"🎲 wake shuffle — l1:wake",note:"equal-cost ties stay fair"},
+       {x:296,y:164,w:228,h:62,kind:"tier",label:"⏱ opcode meter",note:"opcodes×10 ns + C-calls×50 ns"},
+       {x:296,y:240,w:228,h:124,kind:"tier",label:"Event queue — (ts, seq)",
+        rows:["t+3µs · ORDER ◀ tight A","t+48µs · ORDER ◀ wasteful B","t+1ms · next MarketTick"]},
+       {x:296,y:376,w:228,h:48,kind:"shared",label:"Pop earliest → apply"} ],
+     edges:[[410,152,410,164],[410,226,410,240],[410,364,410,376],[524,400,700,290],[296,124,240,200,"dash"]],
+     annos:[{x:410,y:86,t:"arrival ts = wake + feed + METERED cost"},{x:252,y:150,t:"on_md",cls:1}] },
+   feed:{to:"queue", label:"each MarketTick advances the seeded fair, then wakes everyone"},
+   stages:[{x:410,y:124,t:"tick: agents wake in shuffled order"},{x:124,y:250,t:"on_md runs — every bytecode is counted"},
+           {x:410,y:195,t:"work done → virtual ns (deterministic)"},{x:410,y:300,t:"order lands at wake+feed+cost"},
+           {x:746,y:250,t:"earliest (ts,seq) stamped & applied"},{x:962,y:273,t:"tighter code reaches the quote first"}],
+   badges:{Clock:"virtual ns",Ordering:"(ts, seq) arrival",Transport:"event queue",
+     Determinism:"seed → golden ✅",Fairness:"✅ metered + wake-shuffled",Language:"Python"} },
 
- L2a:{ name:"L2a · You host", col:"--l2a",
-   diff:"virtual→<b>real clock</b>, queue→<b>physical shm rings</b>, seed→<b>tape</b>, Python→<b>C++</b>.",
-   participants:{variant:"cores", title:"Participants", sub:"each on its own isolated CPU core",
-     chips:[["C++/Rust · core A","isolcpus · nohz_full"],["C++/Rust · core B","turbo off"],["C++/Rust · core C","identical HW"]]},
-   mech:{ title:"Real-time core on an isolated CPU",
+ L2a:{ name:"L2a · You host", col:"--l2a", status:"✓ BUILT · isolation pending",
+   diff:"virtual→<b>real clock</b>, queue→<b>shm rings</b>, seed→<b>tape</b>, Python→<b>C++</b>. Jetson Orin Nano, one core each.",
+   participants:{variant:"cores", title:"Participants", sub:"Jetson · pinned, one core each (cluster 0)",
+     chips:[["C++ bot · core 1","L2aBot SDK"],["C++ bot · core 2","busy-polls the feed"],["C++ bot · core 3","64 B wire msgs"]]},
+   mech:{ title:"Real-time sequencer  (l2a_engine.cpp · pinned core 0)",
      nodes:[
-       {x:300,y:104,w:220,h:46,kind:"tier",label:"SPSC ring · strat A"},
-       {x:300,y:158,w:220,h:46,kind:"tier",label:"SPSC ring · strat B"},
-       {x:300,y:212,w:220,h:46,kind:"tier",label:"SPSC ring · strat C"},
-       {x:300,y:280,w:220,h:54,kind:"shared",label:"Busy-poll · rdtsc ts at pull"},
-       {x:300,y:346,w:220,h:50,kind:"tier",label:"Equal-latency shm broadcast",note:"feed fairness — equalize or it dominates"},
-       {x:300,y:408,w:220,h:46,kind:"warn",label:"seccomp-bpf isolation (no gVisor)"} ],
-     edges:[[520,127,700,250],[520,181,700,250],[520,235,700,250]],
-     annos:[{x:410,y:96,t:"shared memory · no kernel on the hot path"}] },
-   feed:{label:"shm broadcast at equal read offset — identical cores measure CODE, not silicon"},
-   stages:[{x:410,y:127,t:"strat writes its ring buffer"},{x:410,y:307,t:"core busy-polls, rdtsc stamps arrival"},
-           {x:746,y:250,t:"stamp (ts, seq) → apply"},{x:960,y:250,t:"match"},{x:410,y:371,t:"broadcast feed equally to all"}],
-   badges:{Clock:"real · TSC",Ordering:"arrival ts (rdtsc)",Transport:"SPSC shm rings",
-     Determinism:"tape-replay (no seed)",Fairness:"✅ HW-equalized",Language:"C++ / Rust"} },
+       {x:300,y:96,w:220,h:40,kind:"tier",label:"ring ◀ bot A   (SPSC shm)"},
+       {x:300,y:144,w:220,h:40,kind:"tier",label:"ring ◀ bot B"},
+       {x:300,y:192,w:220,h:40,kind:"tier",label:"ring ◀ bot C"},
+       {x:300,y:248,w:220,h:58,kind:"tier",label:"🎲 sweep — random start+dir",note:"≤1 msg/ring/pass · pairwise ½"},
+       {x:300,y:318,w:220,h:54,kind:"shared",label:"stamp cntvct_el0 at pull",note:"32 ns tick → authoritative (ts, seq)"},
+       {x:300,y:386,w:220,h:46,kind:"tier",label:"acks ▶ oid · fills · STP"} ],
+     edges:[[410,136,410,144],[410,184,410,192],[410,232,410,248],[410,306,410,318],[520,345,700,270],
+            [300,409,228,409,"dash"]],
+     annos:[{x:410,y:86,t:"one-way ring hop ≈ 192 ns · no kernel on the hot path"}] },
+   feed:{label:"BroadcastLog — ONE copy, all read the same slot · last slot reserved for End"},
+   stages:[{x:124,y:250,t:"bot writes a 64 B OrderWire to its ring"},{x:410,y:277,t:"sweep pulls ≤1/ring — random start + direction"},
+           {x:410,y:345,t:"receipt stamped from the ARM timer at pull"},{x:746,y:250,t:"apply — first arrival takes the quote"},
+           {x:410,y:409,t:"private ack ring: your oid, fills, STP drops"},{x:540,y:540,t:"public feed: one slot, everyone reads it equally"},
+           {x:962,y:403,t:"tape = every (ts,seq,msg) → replay = identical hash"}],
+   badges:{Clock:"real · cntvct 32 ns",Ordering:"receipt (ts, seq)",Transport:"shm rings · 192 ns",
+     Determinism:"tape-replay ✅ bit-identical",Fairness:"✅ race proof 1885:2 vs +20 µs",Language:"C++ SDK"} },
 
- L2b:{ name:"L2b · They host", col:"--l2b",
-   diff:"+<b>network</b> +<b>auth/risk gateway</b>; HW &amp; network are now the <b>edge</b> (not fair); their code runs on <b>their box</b>.",
+ L2b:{ name:"L2b · They host", col:"--l2b", status:"FUTURE · Phase E",
+   diff:"+<b>network</b> +<b>auth/risk gateway</b>; HW &amp; network become the <b>edge</b> (deliberately unfair) — not built yet.",
    participants:{variant:"remote", title:"Remote clients", sub:"their machine · their network = the edge",
      chips:[["Remote A — their box","co-location"],["Remote B — their box","kernel bypass"],["Remote C — their box","tuned NIC"]]},
-   mech:{ title:"Network gateway — the trust boundary",
+   mech:{ title:"Network gateway — the trust boundary (design)",
      nodes:[
        {x:286,y:118,w:120,h:70,kind:"tier",label:"Network ☁",note:"HW+net = edge"},
        {x:430,y:92,w:230,h:330,kind:"warn",label:"Gateway",
         rows:["ingress timestamp","auth / session","rate limit","risk + kill-switch","DDoS protection"]} ],
      edges:[[236,250,286,160],[406,160,430,230],[660,250,700,250]],
-     annos:[{x:410,y:106,t:"arrival timestamped at ingress"}] },
+     annos:[{x:410,y:106,t:"same core, same tape — only the doorway changes"}] },
    feed:{label:"network multicast — NOT equalized: being closer / faster IS the advantage"},
    stages:[{x:346,y:160,t:"remote client sends over the wire"},{x:545,y:150,t:"gateway stamps ingress ts"},
-           {x:545,y:260,t:"auth · rate-limit · risk check"},{x:746,y:250,t:"into the shared core"},{x:960,y:250,t:"match"}],
+           {x:545,y:260,t:"auth · rate-limit · risk check"},{x:746,y:250,t:"into the same shared core"},{x:962,y:403,t:"same tape-replay reproducibility"}],
    badges:{Clock:"real · ingress",Ordering:"gateway ingress ts",Transport:"network (TLS / bypass)",
      Determinism:"tape-replay (no seed)",Fairness:"❌ HW is the edge",Language:"C++ / Rust"} },
 };
 const ORDER=["L0","L1","L2a","L2b"];
 
-/* ---------------- static layers ---------------- */
+/* ---------------- static shared layers ---------------- */
 const svg=document.getElementById("scene");
 const gStatic=mk("g",{},svg), gPart=mk("g",{},svg), gMech=mk("g",{},svg), gFeed=mk("g",{},svg), gFx=mk("g",{},svg);
 
-// Sequencer (shared seam) + Match Core (shared) drawn ONCE, never change
 function drawShared(){
   // sequencer bar
   mk("rect",{x:700,y:150,width:92,height:206,rx:11,fill:"var(--shared-fill)",stroke:"var(--shared)","stroke-width":1.5,"stroke-dasharray":"5 4"},gStatic);
-  txt(746,244,"Sequencer","t-title",gStatic); txt(746,262,"stamps","t-note",gStatic); txt(746,275,"(ts, seq)","t-note",gStatic);
+  txt(746,244,"Sequencer","t-title",gStatic); txt(746,262,"total order","t-note",gStatic); txt(746,275,"(ts, seq)","t-note",gStatic);
   txt(746,300,"SHARED","t-band",gStatic);
-  // core
+  // core — rows mirror MatchCore's actual pipeline
   mk("rect",{x:812,y:70,width:300,height:400,rx:13,fill:"var(--shared-fill)",stroke:"var(--shared)","stroke-width":1.6,"stroke-dasharray":"6 4"},gStatic);
-  txt(900,58,"Match Core","t-title",gStatic); txt(1010,58,"· SHARED · identical","t-band",gStatic,"start");
-  [["market (fair)",108],["book + price-time match",178],["maker / taker fees",248],["settlement",318],["tape · canonical log",388]]
+  txt(900,58,"Match Core","t-title",gStatic); txt(1010,58,"· SHARED · same bytes","t-band",gStatic,"start");
+  [["validate px·qty → reject",108],["market — seeded fair",178],["book · price-time match",248],["fees + settlement",318],["tape — FNV-1a hash",388]]
     .forEach(([l,y])=>{ mk("rect",{x:830,y,width:264,height:50,rx:8,fill:"var(--node)",stroke:"var(--line)","stroke-width":1.2},gStatic); txt(962,y+30,l,"t-title",gStatic); });
-  // apply arrow seq->core
   const d=mk("defs",{},gStatic); const m=mk("marker",{id:"ar",viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:7,markerHeight:7,orient:"auto-start-reverse"},d);
   mk("path",{d:"M0,0 L10,5 L0,10 z",fill:"var(--line)"},m);
   mk("path",{d:"M792,253 L812,253",class:"edge","marker-end":"url(#ar)"},gStatic);
@@ -198,7 +203,6 @@ function drawShared(){
 }
 drawShared();
 
-/* node + edge helpers (dynamic layers) */
 function strokeFor(kind,col){ return kind==="tier"?`var(${col})`:kind==="warn"?"var(--warn)":"var(--shared)"; }
 function fillFor(kind){ return kind==="warn"?"var(--warn-fill)":"var(--node)"; }
 function node(n,layer,col){
@@ -207,11 +211,11 @@ function node(n,layer,col){
     "stroke-dasharray":n.kind==="shared"?"5 4":""},layer);
   if(n.rows){
     txt(n.x+n.w/2,n.y+22,n.label,"t-title",layer);
-    n.rows.forEach((r,i)=> txt(n.x+14,n.y+46+i*24,r,"t-row",layer,"start"));
+    n.rows.forEach((r,i)=> txt(n.x+14,n.y+44+i*24,r,"t-row",layer,"start"));
   }else{
-    const cy=n.note?n.y+n.h/2-6:n.y+n.h/2+4;
+    const cy=n.note?n.y+n.h/2-4:n.y+n.h/2+4;
     txt(n.x+n.w/2,cy,n.label,"t-title",layer);
-    if(n.note) txt(n.x+n.w/2,n.y+n.h/2+12,n.note,"t-note",layer);
+    if(n.note) txt(n.x+n.w/2,n.y+n.h/2+14,n.note,"t-note",layer);
   }
 }
 function edge(e,layer){
@@ -219,7 +223,6 @@ function edge(e,layer){
   mk("path",{d:`M${e[0]},${e[1]} L${e[2]},${e[3]}`,class:cls,"marker-end":"url(#ar)"},layer);
 }
 
-/* participants variants */
 function drawParticipants(p,col){
   gPart.innerHTML="";
   if(p.variant==="stack"){
@@ -228,7 +231,7 @@ function drawParticipants(p,col){
     p.lanes.forEach((l,i)=>{ const y=206+i*58;
       mk("rect",{x:40,y,width:168,height:46,rx:7,fill:"var(--bg)",stroke:"var(--line)","stroke-width":1.2},gPart);
       txt(124,y+28,l,"t-title",gPart); });
-  }else{ // cores / remote: 3 separate chips
+  }else{
     p.chips.forEach((c,i)=>{ const y=150+i*86;
       mk("rect",{x:24,y,width:200,height:70,rx:11,fill:"var(--node)",stroke:`var(${col})`,"stroke-width":2.2,
         "stroke-dasharray":p.variant==="remote"?"6 4":""},gPart);
@@ -237,29 +240,34 @@ function drawParticipants(p,col){
   }
 }
 
-/* feed (return) — the shared Sequencer PUBLISHES the MD feed in every tier;
-   only the final delivery hop differs (queue for L1, bottom sweep for the rest) */
+/* feed — the shared Sequencer publishes MD in every tier; only the delivery hop differs */
 function drawFeed(f){
   gFeed.innerHTML="";
   if(f.to==="queue"){
-    // L1: the Sequencer publishes MD into the SAME event queue as orders — not straight
-    // to the strat. The queue then wakes the strat (the dashed on_md edge).
-    mk("path",{d:"M700,160 L600,160 L600,42 L490,42 L490,104",class:"edge feed","marker-end":"url(#ar)"},gFeed);
+    mk("path",{d:"M700,160 L600,160 L600,42 L410,42 L410,96",class:"edge feed","marker-end":"url(#ar)"},gFeed);
     txt(545,34,"market-data feed  ▶  "+f.label,"t-anno",gFeed);
     return;
   }
-  // L0 / L2a / L2b: published from the Sequencer, swept along the bottom to the consumer
   mk("path",{d:"M746,356 L746,540 L120,540 L120,402",class:"edge feed","marker-end":"url(#ar)"},gFeed);
-  mk("path",{d:"M120,402 L124,402",class:"edge feed","marker-end":"url(#ar)"},gFeed);
   txt(540,532,"market-data feed  ◀  "+f.label,"t-anno",gFeed,"start");
 }
 
-/* ---------------- render a tier ---------------- */
+/* status stamp — build state of the selected tier */
+function drawStamp(S,col){
+  const label=S.status, w=14+label.length*7.2;
+  const g=mk("g",{},gMech);
+  const future=/FUTURE/.test(label);
+  mk("rect",{x:24,y:34,width:w,height:26,rx:13,fill:future?"var(--warn-fill)":"var(--node)",
+    stroke:future?"var(--warn)":`var(${col})`,"stroke-width":2},g);
+  const t=txt(24+w/2,34+17,label,"t-stamp",g);
+  t.setAttribute("fill",future?"var(--warn)":`var(${col})`);
+}
+
+/* ---------------- render ---------------- */
 let stages=[], si=0, stepLbl=null;
 function render(tier){
   const S=SPEC[tier], col=S.col;
-  document.documentElement.style.setProperty("--ac",`var(${col})`);
-  document.getElementById("colword").textContent={L0:"green",L1:"amber",L2a:"violet",L2b:"rose"}[tier];
+  document.getElementById("colword").textContent={L0:"Green",L1:"Amber",L2a:"Violet",L2b:"Rose"}[tier];
   document.getElementById("kc").style.background=`var(${col})`;
   document.querySelectorAll(".tab").forEach(t=>{const s=t.dataset.id===tier;t.setAttribute("aria-selected",s);t.style.background=s?cssv(col):"";});
   document.getElementById("diff").innerHTML="<b>vs L0:</b> "+S.diff;
@@ -270,15 +278,14 @@ function render(tier){
   (S.mech.edges||[]).forEach(e=>edge(e,gMech));
   S.mech.nodes.forEach(n=>node(n,gMech,col));
   (S.mech.annos||[]).forEach(a=>txt(a.x,a.y,a.t,"t-anno",gMech));
+  drawStamp(S,col);
   drawFeed(S.feed);
 
-  // badges
   document.getElementById("badges").innerHTML=Object.entries(S.badges).map(([k,v])=>{
-    const good=/✅|seed/.test(v), bad=/❌|tape|no seed/.test(v);
+    const good=/✅/.test(v), bad=/❌/.test(v);
     return `<div class="badge ${good?'good':bad?'bad':''}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
   }).join("");
 
-  // stage stepper (manual)
   stages=S.stages; si=0; drawStage();
 }
 function drawStage(){
@@ -286,19 +293,17 @@ function drawStage(){
   gFx.innerHTML=""; if(!stages.length)return; const s=stages[si]; const col=cssv(SPEC[cur].col);
   mk("circle",{cx:s.x,cy:s.y,r:16,fill:"none",stroke:col,"stroke-width":2.5,opacity:.9},gFx);
   mk("circle",{cx:s.x,cy:s.y,r:7,fill:col},gFx);
-  // caption chip above
-  const w=Math.min(300, 12+s.t.length*6.3), bx=Math.max(8,Math.min(1200-w-8,s.x-w/2)), by=s.y-44;
+  const w=Math.min(330, 16+s.t.length*6.3), bx=Math.max(8,Math.min(1200-w-8,s.x-w/2)), by=Math.max(6,s.y-44);
   mk("rect",{x:bx,y:by,width:w,height:26,rx:7,fill:"var(--panel)",stroke:col,"stroke-width":1.5},gFx);
   txt(bx+w/2,by+17,`${si+1}. ${s.t}`,"t-cap",gFx);
-  // progress dots
-  stages.forEach((_,i)=>mk("circle",{cx:1120+i*0,cy:0,r:0},gFx)); // noop keep
 }
 
 /* tabs + controls */
 let cur="L0";
 const tabs=document.getElementById("tabs");
 ORDER.forEach(id=>{const b=document.createElement("button");b.className="tab";b.dataset.id=id;
-  b.innerHTML=`<span class="d" style="background:var(${SPEC[id].col})"></span>${SPEC[id].name}`;
+  const st=/FUTURE/.test(SPEC[id].status)?"⬜":"✅";
+  b.innerHTML=`<span class="d" style="background:var(${SPEC[id].col})"></span>${SPEC[id].name}<span class="st">${st}</span>`;
   b.onclick=()=>{cur=id;render(id);}; tabs.appendChild(b);});
 const sp=document.createElement("div");sp.className="spacer";tabs.appendChild(sp);
 const prev=document.createElement("button");prev.className="btn";prev.textContent="◀ prev";
