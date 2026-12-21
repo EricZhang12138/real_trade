@@ -1,0 +1,104 @@
+#pragma once
+#include <cstdint>
+#include "tp/types.hpp"
+
+// Tier L2a wire formats (tiers design section 5). Three message families:
+//
+//   OrderWire : participant -> sequencer, over that participant's private SPSC
+//               ring. Carries intent only — the authoritative (ts, seq) is
+//               stamped by the sequencer at ring-pull time.
+//   AckWire   : sequencer -> participant, over the private ack ring. Order
+//               accept/reject with the core-assigned OrderId (a quoter cannot
+//               cancel without it) and fills for both counterparties.
+//   MdWire    : sequencer -> everyone, over the single shared BroadcastLog.
+//               The public feed: market ticks, anonymous trades, end-of-match.
+//
+// All three are one 64-byte cache line, trivially copyable, integers only,
+// fixed-width fields (no bare enums on the wire).
+
+namespace tp {
+
+struct OrderWire {
+    std::int32_t  kind = 0;       // 0 = new order, 1 = cancel
+    std::int32_t  side = 0;       // Side (new)
+    std::int32_t  type = 0;       // OrderType (new)
+    std::int32_t  pad0 = 0;
+    Price         px = 0;         // (new; ignored for Market)
+    Qty           qty = 0;        // (new)
+    OrderId       cancel_id = 0;  // (cancel)
+    std::uint64_t tag = 0;        // participant correlation id, echoed in acks
+    char          pad1[16] = {};
+
+    static OrderWire limit(Side s, Price px, Qty qty, std::uint64_t tag) {
+        OrderWire w;
+        w.side = static_cast<std::int32_t>(s);
+        w.type = static_cast<std::int32_t>(OrderType::Limit);
+        w.px = px;
+        w.qty = qty;
+        w.tag = tag;
+        return w;
+    }
+    static OrderWire market(Side s, Qty qty, std::uint64_t tag) {
+        OrderWire w;
+        w.side = static_cast<std::int32_t>(s);
+        w.type = static_cast<std::int32_t>(OrderType::Market);
+        w.qty = qty;
+        w.tag = tag;
+        return w;
+    }
+    static OrderWire cancel(OrderId id) {
+        OrderWire w;
+        w.kind = 1;
+        w.cancel_id = id;
+        return w;
+    }
+};
+static_assert(sizeof(OrderWire) == 64);
+
+struct AckWire {
+    std::int32_t  kind = 0;    // 0 = accept, 1 = reject, 2 = fill
+    std::int32_t  reason = 0;  // reject: 1 = position limit, 2 = invalid message
+    std::int64_t  ts = 0;      // sequencer clock at the triggering apply
+    OrderId       oid = 0;     // accept: assigned id; fill: your order's id
+    std::uint64_t tag = 0;     // accept/reject: echoes OrderWire.tag (fill: 0)
+    Price         px = 0;      // fill: trade price; reject: order price
+    Qty           qty = 0;     // fill: trade qty;   reject: order qty
+    std::int32_t  side = 0;    // fill: your side of the trade (Side)
+    char          pad[12] = {};
+};
+static_assert(sizeof(AckWire) == 64);
+
+struct MdWire {
+    std::int32_t kind = 0;  // 0 = tick, 1 = trade, 2 = end
+    std::int32_t aux = 0;   // trade: taker side (Side)
+    std::int64_t ts = 0;    // sequencer clock
+    std::int64_t a = 0, b = 0, c = 0, d = 0, e = 0;
+    // tick : a = fair, b/c = best bid px/qty, d/e = best ask px/qty (0 = none)
+    // trade: a = px, b = qty
+    char pad[8] = {};
+
+    static MdWire tick(std::int64_t ts, Price fair,
+                       Price bid_px, Qty bid_qty, Price ask_px, Qty ask_qty) {
+        MdWire m;
+        m.ts = ts;
+        m.a = fair; m.b = bid_px; m.c = bid_qty; m.d = ask_px; m.e = ask_qty;
+        return m;
+    }
+    static MdWire trade(std::int64_t ts, Price px, Qty qty, Side taker) {
+        MdWire m;
+        m.kind = 1;
+        m.aux = static_cast<std::int32_t>(taker);
+        m.ts = ts;
+        m.a = px; m.b = qty;
+        return m;
+    }
+    static MdWire end(std::int64_t ts) {
+        MdWire m;
+        m.kind = 2;
+        m.ts = ts;
+        return m;
+    }
+};
+static_assert(sizeof(MdWire) == 64);
+
+} // namespace tp

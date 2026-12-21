@@ -98,6 +98,60 @@ void MatchLog::record_l1_apply(std::int64_t ts, Seq seq, AgentId agent, bool is_
     if (keep_) records_.push_back(std::move(r));
 }
 
+void MatchLog::record_l2a_tick(std::int64_t ts, Price fair, const BookSnapshot& book) {
+    std::string r;
+    r.reserve(96);
+    r += "{\"k\":\"t2\",\"ts\":"; app_i(r, ts);
+    r += ",\"fair\":";            app_i(r, fair);
+    r += ",\"b\":[";
+    for (std::size_t i = 0; i < book.bids.size(); ++i) {
+        if (i) r += ',';
+        r += '['; app_i(r, book.bids[i].px); r += ','; app_i(r, book.bids[i].qty); r += ']';
+    }
+    r += "],\"a\":[";
+    for (std::size_t i = 0; i < book.asks.size(); ++i) {
+        if (i) r += ',';
+        r += '['; app_i(r, book.asks[i].px); r += ','; app_i(r, book.asks[i].qty); r += ']';
+    }
+    r += "]}";
+    mix(r);
+    if (keep_) records_.push_back(std::move(r));
+}
+
+void MatchLog::record_l2a_apply(const SeqMsg& m,
+                                const std::vector<Trade>& trades,
+                                const std::vector<RejectRecord>& rejects) {
+    std::string r;
+    r.reserve(160);
+    r += "{\"k\":\"a2\",\"ts\":"; app_i(r, m.ts);
+    r += ",\"sq\":";  app_i(r, m.seq);
+    r += ",\"ag\":";  app_i(r, m.agent);
+    r += ",\"op\":";  app_i(r, m.is_cancel ? 0 : 1);
+    r += ",\"sd\":";  app_i(r, static_cast<std::int64_t>(m.order.side));
+    r += ",\"ot\":";  app_i(r, static_cast<std::int64_t>(m.order.type));
+    r += ",\"px\":";  app_i(r, m.order.px);
+    r += ",\"q\":";   app_i(r, m.order.qty);
+    r += ",\"cid\":"; app_i(r, m.cancel_id);
+    r += ",\"x\":[";
+    for (std::size_t i = 0; i < trades.size(); ++i) {
+        const Trade& t = trades[i];
+        if (i) r += ',';
+        r += '['; app_i(r, t.seq); r += ','; app_i(r, t.px); r += ','; app_i(r, t.qty);
+        r += ',';  app_i(r, t.buyer); r += ','; app_i(r, t.seller); r += ']';
+    }
+    r += "],\"r\":[";
+    for (std::size_t i = 0; i < rejects.size(); ++i) {
+        const RejectRecord& x = rejects[i];
+        if (i) r += ',';
+        r += '['; app_i(r, x.agent); r += ','; app_i(r, x.reason);
+        r += ',';  app_i(r, static_cast<std::int64_t>(x.side));
+        r += ',';  app_i(r, x.px); r += ','; app_i(r, x.qty); r += ']';
+    }
+    r += "]}";
+    mix(r);
+    if (keep_) records_.push_back(std::move(r));
+}
+
 void MatchLog::record_result(const MatchResult& result) {
     std::string r = "{\"result\":[";
     for (std::size_t i = 0; i < result.outcomes.size(); ++i) {

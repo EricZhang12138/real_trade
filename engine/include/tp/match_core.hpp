@@ -53,6 +53,7 @@ public:
     const AgentState& state(AgentId a) const { return agents_[static_cast<std::size_t>(a)]; }
     const OrderBook&  book() const { return book_; }
     std::int64_t      total_volume() const { return total_volume_; }
+    OrderId           next_oid() const { return next_oid_; }  // advanced <=> an id was assigned
 
 private:
     bool passes_limit(AgentId a, Side side, Qty qty) const;

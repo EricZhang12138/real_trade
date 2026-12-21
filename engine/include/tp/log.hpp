@@ -6,6 +6,7 @@
 #include "tp/types.hpp"
 #include "tp/agent.hpp"
 #include "tp/config.hpp"
+#include "tp/match_core.hpp"   // SeqMsg (the L2a apply record carries one)
 
 namespace tp {
 
@@ -28,6 +29,14 @@ public:
     void record_l1_apply(std::int64_t ts, Seq seq, AgentId agent, bool is_cancel,
                          Price px, Qty qty,
                          const std::vector<Trade>& trades, const std::vector<RejectRecord>& rejects);
+
+    // --- Tier L2a (real-time) records. Distinct keys again ("t2"/"a2"), and —
+    // unlike L1, which replays from its seed — the apply record carries the
+    // FULL message (side/type/px/qty/cancel id), because the tape is the only
+    // way to reproduce an L2a match (tiers design section 8). ---
+    void record_l2a_tick(std::int64_t ts, Price fair, const BookSnapshot& book);
+    void record_l2a_apply(const SeqMsg& m,
+                          const std::vector<Trade>& trades, const std::vector<RejectRecord>& rejects);
 
     std::uint64_t hash() const { return h_; }
 
