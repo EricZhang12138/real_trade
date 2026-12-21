@@ -48,6 +48,7 @@ public:
     const std::vector<Price>& fair_trace() const { return fair_trace_; }
     const OrderBook&          book() const { return core_.book(); }
     const AgentState&         state(AgentId a) const { return core_.state(a); }
+    const MatchConfig&        config() const { return cfg_; }
 
 private:
     void on_tick(MatchLog* log);

@@ -1,5 +1,6 @@
 """Run a strategy against the house bots, locally."""
-from ._core import run_match as _run_match, default_config
+from ._core import (run_match as _run_match, run_l1_match as _run_l1_match,
+                    L1Config, default_config)
 
 PLAYER_NAME = "you"
 
@@ -36,4 +37,22 @@ def run_match(strategy, seed=1, steps=2000, out=None, config=None, budget_ms=0.0
     if steps:
         cfg.num_steps = steps
     raw = _run_match(strat, cfg, out or "", float(budget_ms))
+    return Result(raw)
+
+
+def run_l1_match(strategy, seed=1, steps=2000, latency_ns=0, out=None,
+                 config=None, l1=None, budget_ms=0.0):
+    """Run one seeded Tier-L1 (virtual-time, modeled-latency) match.
+
+    Same house bots + your strategy, but event-driven: you are woken on each
+    market tick and the orders you queue reach the matcher after ``latency_ns``
+    (0 = the L1Config default). A lower latency reacts sooner and wins priority.
+    """
+    strat = strategy() if isinstance(strategy, type) else strategy
+    cfg = config if config is not None else default_config(seed)
+    cfg.seed = seed
+    if steps:
+        cfg.num_steps = steps
+    raw = _run_l1_match(strat, cfg, l1 if l1 is not None else L1Config(),
+                        int(latency_ns), out or "", float(budget_ms))
     return Result(raw)

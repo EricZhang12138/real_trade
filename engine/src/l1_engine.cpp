@@ -133,7 +133,7 @@ MatchResult L1Engine::run(MatchLog* log) {
               });
     for (int i = 0; i < n; ++i) res.outcomes[static_cast<std::size_t>(i)].rank = i + 1;
 
-    if (log) log->record_result(res);
+    if (log) { log->record_result(res); res.log_hash = log->hash(); }
     for (auto& b : bots_) b->on_match_end(res);
     return res;
 }

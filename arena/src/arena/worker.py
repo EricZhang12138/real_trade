@@ -61,3 +61,24 @@ def run_one_match(players, config, sandbox, out_path="", budget_ms=0.0):
     finally:
         for proc in procs:
             proc.close()
+
+
+def run_one_l1_match(players, config, sandbox, latencies=None, l1=None,
+                     out_path="", budget_ms=0.0):
+    """Tier-L1 variant of run_one_match. ``latencies`` is a per-player declared
+    compute latency (ns), aligned with ``players`` (0 / omitted = L1Config default).
+    The sandbox transport is identical to L0 — a tick wake is just a step."""
+    procs, strategies, names = [], [], []
+    for name, path in players:
+        proc = sandbox.spawn(path)
+        procs.append(proc)
+        strategies.append(RemoteStrategy(proc))
+        names.append(name)
+    lats = list(latencies) if latencies is not None else [0] * len(players)
+    try:
+        return _core.run_l1_match_players(strategies, names, lats, config,
+                                          l1 if l1 is not None else _core.L1Config(),
+                                          out_path, float(budget_ms))
+    finally:
+        for proc in procs:
+            proc.close()

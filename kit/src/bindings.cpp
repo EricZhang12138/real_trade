@@ -18,6 +18,7 @@
 #include "tp/bots.hpp"
 #include "tp/config.hpp"
 #include "tp/engine.hpp"
+#include "tp/l1_engine.hpp"
 #include "tp/log.hpp"
 
 namespace nb = nanobind;
@@ -104,6 +105,60 @@ MatchResult run_match_players(nb::list strategies, nb::list names, MatchConfig c
             std::fclose(f);
         }
     }
+    return res;
+}
+
+// Write the canonical log for a finished match, if an out path was given.
+static void maybe_write_log(const std::string& out_path, bool keep, const MatchLog& log,
+                            const MatchConfig& cfg, const MatchResult& res) {
+    if (!keep) return;
+    if (std::FILE* f = std::fopen(out_path.c_str(), "w")) {
+        const std::string s = log.to_jsonl(cfg, "tp-engine-0.1.0", res);
+        std::fwrite(s.data(), 1, s.size(), f);
+        std::fclose(f);
+    }
+}
+
+// --- Tier L1 (virtual-time, modeled latency) ---
+// Same house roster + player seating as L0, but driven by L1Engine. Each player's
+// declared compute latency (ns) is applied after the house bots (which keep the
+// L1Config default); 0 means "use the default".
+MatchResult run_l1_match(nb::object strategy, MatchConfig cfg, L1Config l1,
+                         std::int64_t latency_ns, const std::string& out_path, double budget_ms) {
+    auto bots = make_house_agents(cfg);
+    const std::size_t house = bots.first.size();
+    bots.first.push_back(std::make_unique<PyStrategyAgent>(strategy, budget_ms));
+    bots.second.push_back("you");
+
+    const bool keep = !out_path.empty();
+    L1Engine eng(std::move(cfg), l1, std::move(bots.first), std::move(bots.second));
+    if (latency_ns > 0) eng.set_latency(static_cast<AgentId>(house), latency_ns);
+    MatchLog log(keep);
+    MatchResult res = eng.run(&log);
+    maybe_write_log(out_path, keep, log, eng.config(), res);
+    return res;
+}
+
+MatchResult run_l1_match_players(nb::list strategies, nb::list names, nb::list latencies,
+                                 MatchConfig cfg, L1Config l1,
+                                 const std::string& out_path, double budget_ms) {
+    auto bots = make_house_agents(cfg);
+    const std::size_t house = bots.first.size();
+    const std::size_t n = strategies.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        bots.first.push_back(std::make_unique<PyStrategyAgent>(
+            nb::cast<nb::object>(strategies[i]), budget_ms));
+        bots.second.push_back(nb::cast<std::string>(names[i]));
+    }
+    const bool keep = !out_path.empty();
+    L1Engine eng(std::move(cfg), l1, std::move(bots.first), std::move(bots.second));
+    for (std::size_t i = 0; i < n && i < latencies.size(); ++i) {
+        const std::int64_t lat = nb::cast<std::int64_t>(latencies[i]);
+        if (lat > 0) eng.set_latency(static_cast<AgentId>(house + i), lat);
+    }
+    MatchLog log(keep);
+    MatchResult res = eng.run(&log);
+    maybe_write_log(out_path, keep, log, eng.config(), res);
     return res;
 }
 
@@ -204,9 +259,23 @@ NB_MODULE(_core, m) {
         .def_prop_ro("num_bots", [](const MatchConfig& c) {
             return static_cast<int>(c.bots.size()); });
 
+    nb::class_<L1Config>(m, "L1Config")
+        .def(nb::init<>())
+        .def_rw("tick_interval_ns", &L1Config::tick_interval_ns)
+        .def_rw("feed_latency_ns", &L1Config::feed_latency_ns)
+        .def_rw("default_compute_latency_ns", &L1Config::default_compute_latency_ns);
+
     m.def("default_config", &default_config, nb::arg("seed"));
     m.def("run_match", &run_match, nb::arg("strategy"), nb::arg("config"),
           nb::arg("out_path") = std::string(), nb::arg("budget_ms") = 0.0);
     m.def("run_match_players", &run_match_players, nb::arg("strategies"), nb::arg("names"),
           nb::arg("config"), nb::arg("out_path") = std::string(), nb::arg("budget_ms") = 0.0);
+
+    // Tier L1 (virtual-time). latency_ns / latencies are per-player declared
+    // compute latency; 0 = use the L1Config default.
+    m.def("run_l1_match", &run_l1_match, nb::arg("strategy"), nb::arg("config"), nb::arg("l1"),
+          nb::arg("latency_ns") = 0, nb::arg("out_path") = std::string(), nb::arg("budget_ms") = 0.0);
+    m.def("run_l1_match_players", &run_l1_match_players, nb::arg("strategies"), nb::arg("names"),
+          nb::arg("latencies"), nb::arg("config"), nb::arg("l1"),
+          nb::arg("out_path") = std::string(), nb::arg("budget_ms") = 0.0);
 }

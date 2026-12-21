@@ -23,6 +23,12 @@ class Strategy:
     def on_step(self, obs):
         raise NotImplementedError("implement on_step(self, obs)")
 
+    def on_md(self, obs):
+        """Market-data event (Tier L1). You are woken with fresh data and the
+        orders you queue arrive at the matcher after your latency. Defaults to
+        ``on_step`` so an L0 strategy runs on L1 unchanged."""
+        self.on_step(obs)
+
     def on_end(self, result):
         pass
 
@@ -49,7 +55,7 @@ class Strategy:
         self.rng = rng
         self.position = obs.position
         self.cash = obs.cash
-        self.on_step(obs)
+        self.on_md(obs)
         a = Action()
         a.orders = self._orders
         a.cancels = self._cancels
