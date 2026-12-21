@@ -4,6 +4,7 @@
 #include "tp/log.hpp"
 #include "tp/market.hpp"
 #include <cstdio>
+#include <memory>
 #include <utility>
 #include <vector>
 using namespace tp;
@@ -98,4 +99,62 @@ TEST_CASE("golden: L1 default_config(42) x 1000 ticks is stable") {
     run_l1_house(42, 1000, h);
     std::printf("    [golden-L1] default_config(42)x1000 hash=%llu\n", (unsigned long long)h);
     CHECK(h == GOLDEN);
+}
+
+// ---- B4: does the declared-latency knob actually bite? ----
+
+namespace {
+// Reacts to the fair move: lifts a resting ask that is now cheap vs its signal,
+// or hits a resting bid that is now rich. With signal noise off, its only edge is
+// reaching a stale quote before the maker can refresh it — i.e. pure latency.
+class SignalTaker : public Agent {
+public:
+    explicit SignalTaker(Qty size) : size_(size) {}
+    Action act(const Observation& o, Rng&) override {
+        Action a;
+        if (!o.book.asks.empty() && o.book.asks.front().px < o.signal)
+            a.orders.push_back(NewOrder{Side::Buy, OrderType::Market, 0, size_});
+        else if (!o.book.bids.empty() && o.book.bids.front().px > o.signal)
+            a.orders.push_back(NewOrder{Side::Sell, OrderType::Market, 0, size_});
+        return a;
+    }
+private:
+    Qty size_;
+};
+
+// One quoter (id 0) vs one signal-taker (id 1). Returns the taker's P&L. Signal
+// noise is off and the spread is tight, so the taker profits iff it is fast
+// enough to reach stale quotes before the maker's refresh lands.
+Cash taker_pnl(std::uint64_t seed, std::int64_t taker_latency, std::int64_t quoter_latency) {
+    MatchConfig c = default_config(seed);
+    c.num_steps = 2000;
+    c.signal_sigma = 0;        // isolate latency as the only edge
+    c.shock_sigma  = 120;      // fair moves that exceed the spread, so picks exist
+    c.position_limit = 1000;
+
+    BotSpec qs; qs.kind = BotSpec::Kind::Quoter; qs.name = "mm";
+    qs.half_spread = 10; qs.quote_size = 20; qs.inventory_skew = 1;
+
+    std::vector<std::unique_ptr<Agent>> ags;
+    std::vector<std::string> names;
+    ags.push_back(std::make_unique<QuotingBot>(qs));   names.push_back("mm");     // id 0
+    ags.push_back(std::make_unique<SignalTaker>(5));   names.push_back("taker");  // id 1
+
+    L1Engine eng(c, L1Config{}, std::move(ags), std::move(names));
+    eng.set_latency(0, quoter_latency);
+    eng.set_latency(1, taker_latency);
+    MatchResult r = eng.run();
+    for (const auto& o : r.outcomes) if (o.id == 1) return o.pnl;
+    return 0;
+}
+} // namespace
+
+TEST_CASE("latency knob bites: a faster taker picks off, a slower one pays the spread") {
+    const Cash fast = taker_pnl(2024, 100, 1000);    // taker reacts before the maker refreshes
+    const Cash slow = taker_pnl(2024, 5000, 1000);   // maker refreshes first; taker crosses fresh quotes
+    std::printf("    [latency] taker pnl  fast=%lld  slow=%lld\n",
+                (long long)fast, (long long)slow);
+    CHECK(fast > slow);                      // reacting sooner is worth money
+    CHECK(fast > 0);                         // the fast taker genuinely picks off stale quotes
+    CHECK(taker_pnl(2024, 100, 1000) == fast);   // reproducible
 }
