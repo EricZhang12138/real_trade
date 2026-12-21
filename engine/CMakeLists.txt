@@ -17,6 +17,7 @@ add_library(tp_core
   src/log.cpp
   src/match_core.cpp
   src/engine.cpp
+  src/l1_engine.cpp
   src/config.cpp
 )
 target_include_directories(tp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -37,6 +38,7 @@ if(PROJECT_IS_TOP_LEVEL)
     tests/test_market.cpp
     tests/test_engine.cpp
     tests/test_determinism.cpp
+    tests/test_l1.cpp
   )
   target_include_directories(tp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(tp_tests PRIVATE tp_core)
