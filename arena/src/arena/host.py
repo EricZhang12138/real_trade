@@ -70,6 +70,87 @@ class _Config(types.SimpleNamespace):
     pass
 
 
+class _Meter:
+    """Deterministic compute meter (Tier L1 Phase C [D-C1]): executed bytecodes
+    + a surcharge per C call, so builtins are not a free lunch. Identical
+    algorithm to the kit's OpcodeMeter (kit/src/tradingplayground/metering.py,
+    duplicated because this file ships alone into the sandbox) — this host is
+    the canonical league environment [D-C2]. sys.monitoring on >= 3.12 (the
+    settrace opcode path under-counts first calls there and leaks code-object
+    instrumentation across runs); settrace/setprofile below. Hook callbacks are
+    never themselves counted."""
+
+    _USE_MONITORING = sys.version_info >= (3, 12)
+    _registered = False
+    _active = None
+
+    def __init__(self, ns_per_opcode=10, ns_per_c_call=50):
+        self.ns_per_opcode = int(ns_per_opcode)
+        self.ns_per_c_call = int(ns_per_c_call)
+        self.opcodes = 0
+        self.c_calls = 0
+
+    @property
+    def cost_ns(self):
+        return self.opcodes * self.ns_per_opcode + self.c_calls * self.ns_per_c_call
+
+    # --- sys.monitoring path (>= 3.12) ---
+    @classmethod
+    def _on_instr(cls, code, offset):
+        m = cls._active
+        if m is not None:
+            m.opcodes += 1
+
+    @classmethod
+    def _on_call(cls, code, offset, callable_, arg0):
+        m = cls._active
+        if m is not None and not hasattr(callable_, "__code__"):
+            m.c_calls += 1
+
+    @classmethod
+    def _ensure_registered(cls):
+        if not cls._registered:
+            mon = sys.monitoring
+            mon.use_tool_id(mon.PROFILER_ID, "tp-meter")
+            mon.register_callback(mon.PROFILER_ID, mon.events.INSTRUCTION, cls._on_instr)
+            mon.register_callback(mon.PROFILER_ID, mon.events.CALL, cls._on_call)
+            cls._registered = True
+
+    # --- legacy settrace path (< 3.12) ---
+    def _trace(self, frame, event, arg):
+        if event == "call":
+            frame.f_trace_opcodes = True
+        elif event == "opcode":
+            self.opcodes += 1
+        return self._trace
+
+    def _profile(self, frame, event, arg):
+        if event == "c_call":
+            self.c_calls += 1
+
+    def measure(self, fn, *args):
+        self.opcodes = 0
+        self.c_calls = 0
+        if self._USE_MONITORING:
+            mon = sys.monitoring
+            type(self)._ensure_registered()
+            type(self)._active = self
+            mon.set_events(mon.PROFILER_ID,
+                           mon.events.INSTRUCTION | mon.events.CALL)
+            try:
+                return fn(*args)
+            finally:
+                mon.set_events(mon.PROFILER_ID, 0)
+                type(self)._active = None
+        sys.setprofile(self._profile)
+        sys.settrace(self._trace)
+        try:
+            return fn(*args)
+        finally:
+            sys.settrace(None)
+            sys.setprofile(None)
+
+
 class Strategy:
     """Pure-Python mirror of the kit Strategy — same API, no native engine."""
 
@@ -102,6 +183,12 @@ class Strategy:
         self.obs = obs
         self.position = obs.position
         self.cash = obs.cash
+        meter = getattr(self, "_meter", None)   # Phase C: set on "start"
+        if meter is not None:
+            meter.measure(self.on_md, obs)
+            reply = {"orders": self._orders, "cancels": self._cancels,
+                     "cost_ns": meter.cost_ns}
+            return reply
         self.on_md(obs)
         return {"orders": self._orders, "cancels": self._cancels}
 
@@ -138,6 +225,10 @@ def main():
         kind = msg["type"]
         if kind == "start":
             strat.rng = make_stream(msg["seed"], "agent", msg["agent_id"])
+            if "metered" in msg:                # Phase C [D-C4]: presence = on
+                m = msg["metered"] if isinstance(msg["metered"], dict) else {}
+                strat._meter = _Meter(m.get("ns_per_opcode", 10),
+                                      m.get("ns_per_c_call", 50))
             try:
                 strat.on_start(_Config(**msg.get("config", {})))
             except Exception:

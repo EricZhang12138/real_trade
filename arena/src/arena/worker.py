@@ -11,19 +11,25 @@ from .protocol import obs_to_dict, config_to_dict
 
 
 class RemoteStrategy(Strategy):
-    def __init__(self, proc):
+    def __init__(self, proc, metered=None):
         self.proc = proc
         self.failed = False
+        self.metered = metered          # Phase C [D-C4]: None, True, or knob dict
+        self._last_cost_ns = -1         # read by PyStrategyAgent after each act
 
     def on_start(self, config):
         try:
-            self.proc.send({"type": "start", "seed": int(config.seed),
-                            "agent_id": int(self.agent_id),
-                            "config": config_to_dict(config)})
+            msg = {"type": "start", "seed": int(config.seed),
+                   "agent_id": int(self.agent_id),
+                   "config": config_to_dict(config)}
+            if self.metered:
+                msg["metered"] = self.metered if isinstance(self.metered, dict) else {}
+            self.proc.send(msg)
         except Exception:
             self.failed = True
 
     def on_step(self, obs):
+        self._last_cost_ns = -1         # forfeit/crash falls back to declared
         if self.failed:
             return
         try:
@@ -32,6 +38,7 @@ class RemoteStrategy(Strategy):
         except Exception:
             self.failed = True        # timeout / crash -> forfeit remaining steps
             return
+        self._last_cost_ns = int(reply.get("cost_ns", -1))
         for side, typ, px, qty in reply.get("orders", []):
             s = Side.BUY if side == 0 else Side.SELL
             if typ == 0:
@@ -64,15 +71,20 @@ def run_one_match(players, config, sandbox, out_path="", budget_ms=0.0):
 
 
 def run_one_l1_match(players, config, sandbox, latencies=None, l1=None,
-                     out_path="", budget_ms=0.0):
+                     out_path="", budget_ms=0.0, metered=None):
     """Tier-L1 variant of run_one_match. ``latencies`` is a per-player declared
     compute latency (ns), aligned with ``players`` (0 / omitted = L1Config default).
-    The sandbox transport is identical to L0 — a tick wake is just a step."""
+    The sandbox transport is identical to L0 — a tick wake is just a step.
+
+    ``metered`` (Phase C): truthy enables in-sandbox compute metering — each
+    step reply carries a deterministic ``cost_ns`` that replaces the declared
+    latency for that event. Pass a dict to set ``ns_per_opcode``/``ns_per_c_call``.
+    """
     procs, strategies, names = [], [], []
     for name, path in players:
         proc = sandbox.spawn(path)
         procs.append(proc)
-        strategies.append(RemoteStrategy(proc))
+        strategies.append(RemoteStrategy(proc, metered=metered))
         names.append(name)
     lats = list(latencies) if latencies is not None else [0] * len(players)
     try:

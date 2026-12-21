@@ -64,8 +64,12 @@ void L1Engine::on_tick(MatchLog* log) {
         const Action act = bots_[static_cast<std::size_t>(a)]->act(
             obs, streams_[static_cast<std::size_t>(a)]);
 
-        const std::int64_t ts_arr =
-            now_ + l1_.feed_latency_ns + latency_[static_cast<std::size_t>(a)];
+        // Phase C [D-C3]: a metered agent reports this act's measured cost;
+        // unmetered agents (-1) keep their declared/default latency.
+        const std::int64_t metered = bots_[static_cast<std::size_t>(a)]->last_compute_ns();
+        const std::int64_t lat =
+            metered >= 0 ? metered : latency_[static_cast<std::size_t>(a)];
+        const std::int64_t ts_arr = now_ + l1_.feed_latency_ns + lat;
         // cancels before new orders, same arrival ts; the queue's enqueue-order
         // seq keeps them in intent order when latencies tie.
         for (OrderId cid : act.cancels)

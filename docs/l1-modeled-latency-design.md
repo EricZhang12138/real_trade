@@ -98,3 +98,24 @@ to Python and returns `(Action, cost)`.
 - True continuous Poisson noise arrivals (B keeps per-tick Bernoulli).
 - Metered compute latency (Phase C — `compute_latency_ns` becomes bytecode-counted).
 - Timer/`on_timer` semantics beyond a simple armed delay.
+
+## 10. Phase C — metered compute (addendum, Dec 21 2026)
+
+Replaces the declared `compute_latency_ns` with **measured, deterministic** compute cost **[D-L1a]**: the
+tiers-spec acceptance is *two runs → identical tape hash; tighter code → lower latency → better P&L*.
+
+| id | decision | rationale |
+|---|---|---|
+| **D-C1** | **Meter = opcode count + C-call surcharge.** `sys.settrace` opcode events count executed bytecodes across all Python frames of the strategy's `on_md`; `sys.setprofile` `c_call` events surcharge builtin/extension calls (else pushing work into C builtins is a free lunch). `cost_ns = opcodes·ns_per_opcode + c_calls·ns_per_c_call` (defaults **10 / 50**). | Deterministic for deterministic code (hardware counters are not). Uniform cost resolves the open "granularity" question for now: per-opcode-type tables are deferred until uniform costing is demonstrably gamed. CPython suppresses both hooks while a hook runs, so the meter never counts itself. |
+| **D-C2** | **Counts are environment-canonical.** The same source compiles to different bytecode paths against the native kit types vs. the arena's pure-Python shim (`host.py` `_Obs` properties execute opcodes; nanobind properties do not), so counts differ across environments *by construction*. The **sandbox host is the canonical league meter**; kit-local metering uses the identical algorithm for development. Contract: same strategy + same environment + same CPython version ⇒ identical counts ⇒ identical tape hash. | Chasing bit-equal counts across environments means mirroring every SDK type pure-Python in-proc — cost without benefit. L1 leagues run sandboxed anyway. (Record the CPython version in league metadata — deferred.) |
+| **D-C3** | **Engine seam = per-event reported cost.** `tp::Agent::last_compute_ns()` (default **−1** = unmetered); after each `act()` the L1 driver uses it when ≥ 0, else the declared/default latency. | One additive virtual; house bots stay unmetered so the L1 golden hash is untouched. The driver already orders arrivals by `(ts, seq)` — only the number fed into `ts_arr` changes. |
+| **D-C4** | **Transport = optional `cost_ns` on the step reply.** Host meters when the `start` message carries `"metered": true` (+ knobs); `RemoteStrategy` stashes `reply["cost_ns"]` as `_last_cost_ns`; `PyStrategyAgent` reads that attribute after `_act`. | Zero binding-signature churn; old hosts simply omit the field (→ −1 → declared latency). Trusted side reads the count, but the count comes from inside the sandbox — a lying host only hurts its own league standing symmetrically (same meter for everyone); hardening the meter against adversarial hosts is an arena-security item, not Phase C. |
+
+**Not in C:** per-opcode cost tables, cross-version bytecode normalization, a C-accelerated tracer (the pure-
+Python tracer is ~10–50× real-time slowdown — fine for match sizes; virtual time is unaffected), floors/caps on
+metered cost (feed_latency_ns already models the fixed path).
+
+**Done-when:** engine test — a stub agent reporting lower metered cost beats a higher one (B4 mirror through
+the metered path) and the L1 golden is unchanged; kit test — metered match is run-to-run hash-identical, and a
+wasteful-loop variant of the same strategy measurably loses; arena test — sandboxed metered match reproduces
+(same hash twice) with costs flowing through the NDJSON step reply.

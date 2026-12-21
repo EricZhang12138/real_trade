@@ -55,7 +55,12 @@ class Strategy:
         self.rng = rng
         self.position = obs.position
         self.cash = obs.cash
-        self.on_md(obs)
+        meter = getattr(self, "_meter", None)   # Phase C: set by the runner
+        if meter is not None:
+            meter.measure(self.on_md, obs)
+            self._last_cost_ns = meter.cost_ns
+        else:
+            self.on_md(obs)
         a = Action()
         a.orders = self._orders
         a.cancels = self._cancels

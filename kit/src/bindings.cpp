@@ -34,16 +34,23 @@ struct PyStrategyAgent : Agent {
     double     budget_ms;
     long       slow_steps = 0;
     long       err_count = 0;
+    std::int64_t cost_ns = -1;   // Phase C [D-C4]: last act's metered cost
 
     PyStrategyAgent(nb::object s, double b) : strat(std::move(s)), budget_ms(b) {}
 
     void on_match_start(const MatchConfig& c, AgentId id) override {
         if (nb::hasattr(strat, "_on_start")) strat.attr("_on_start")(c, id);
     }
+    // The strategy (or its sandbox proxy) stashes the metered cost of each
+    // callback as `_last_cost_ns`; -1 / absent = unmetered -> declared latency.
+    std::int64_t last_compute_ns() override { return cost_ns; }
     Action act(const Observation& o, Rng& r) override {
+        cost_ns = -1;
         try {
             const auto t0 = std::chrono::steady_clock::now();
             nb::object res = strat.attr("_act")(o, nb::cast(r, nb::rv_policy::reference));
+            if (nb::hasattr(strat, "_last_cost_ns"))
+                cost_ns = nb::cast<std::int64_t>(strat.attr("_last_cost_ns"));
             if (budget_ms > 0.0) {
                 const double ms = std::chrono::duration<double, std::milli>(
                                       std::chrono::steady_clock::now() - t0).count();

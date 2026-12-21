@@ -79,6 +79,11 @@ public:
     virtual void   on_match_start(const MatchConfig&, AgentId) {}
     virtual Action act(const Observation&, Rng&) = 0;   // Rng = this agent's own sub-stream
     virtual void   on_match_end(const MatchResult&) {}
+
+    // Tier L1 Phase C [D-C3]: the metered compute cost of the last act() in
+    // virtual ns, or -1 if this agent is unmetered (house bots, Phase-B
+    // strategies) — the driver then falls back to the declared latency.
+    virtual std::int64_t last_compute_ns() { return -1; }
 };
 
 } // namespace tp

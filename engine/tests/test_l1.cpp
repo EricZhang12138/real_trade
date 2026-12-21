@@ -158,3 +158,52 @@ TEST_CASE("latency knob bites: a faster taker picks off, a slower one pays the s
     CHECK(fast > 0);                         // the fast taker genuinely picks off stale quotes
     CHECK(taker_pnl(2024, 100, 1000) == fast);   // reproducible
 }
+
+// ---- Phase C: the metered-cost seam (last_compute_ns) ----
+
+namespace {
+// A SignalTaker that reports a metered cost instead of using the declared knob.
+class MeteredTaker : public SignalTaker {
+public:
+    MeteredTaker(Qty size, std::int64_t cost_ns) : SignalTaker(size), cost_(cost_ns) {}
+    std::int64_t last_compute_ns() override { return cost_; }
+private:
+    std::int64_t cost_;
+};
+
+// Same market as taker_pnl, but the taker's latency comes from the metered
+// path; its declared latency is set absurdly high to prove it is ignored.
+Cash metered_taker_pnl(std::uint64_t seed, std::int64_t metered_ns) {
+    MatchConfig c = default_config(seed);
+    c.num_steps = 2000;
+    c.signal_sigma = 0;
+    c.shock_sigma  = 120;
+    c.position_limit = 1000;
+
+    BotSpec qs; qs.kind = BotSpec::Kind::Quoter; qs.name = "mm";
+    qs.half_spread = 10; qs.quote_size = 20; qs.inventory_skew = 1;
+
+    std::vector<std::unique_ptr<Agent>> ags;
+    std::vector<std::string> names;
+    ags.push_back(std::make_unique<QuotingBot>(qs));                  names.push_back("mm");
+    ags.push_back(std::make_unique<MeteredTaker>(5, metered_ns));     names.push_back("taker");
+
+    L1Engine eng(c, L1Config{}, std::move(ags), std::move(names));
+    eng.set_latency(0, 1000);
+    eng.set_latency(1, 1'000'000'000);   // declared: absurd; metered must win
+    MatchResult r = eng.run();
+    for (const auto& o : r.outcomes) if (o.id == 1) return o.pnl;
+    return 0;
+}
+} // namespace
+
+TEST_CASE("metered cost overrides declared latency and bites the same way") {
+    const Cash fast = metered_taker_pnl(2024, 100);
+    const Cash slow = metered_taker_pnl(2024, 5000);
+    std::printf("    [metered] taker pnl  fast=%lld  slow=%lld\n",
+                (long long)fast, (long long)slow);
+    CHECK(fast == taker_pnl(2024, 100, 1000));   // metered path == declared path at equal ns
+    CHECK(slow == taker_pnl(2024, 5000, 1000));
+    CHECK(fast > slow);
+    CHECK(fast > 0);
+}

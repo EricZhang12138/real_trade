@@ -41,14 +41,23 @@ def run_match(strategy, seed=1, steps=2000, out=None, config=None, budget_ms=0.0
 
 
 def run_l1_match(strategy, seed=1, steps=2000, latency_ns=0, out=None,
-                 config=None, l1=None, budget_ms=0.0):
+                 config=None, l1=None, budget_ms=0.0,
+                 metered=False, ns_per_opcode=10, ns_per_c_call=50):
     """Run one seeded Tier-L1 (virtual-time, modeled-latency) match.
 
     Same house bots + your strategy, but event-driven: you are woken on each
     market tick and the orders you queue reach the matcher after ``latency_ns``
     (0 = the L1Config default). A lower latency reacts sooner and wins priority.
+
+    ``metered=True`` (Phase C) replaces the declared latency with the measured
+    cost of each ``on_md`` call — bytecodes executed plus a C-call surcharge,
+    converted at ``ns_per_opcode`` / ``ns_per_c_call``. Deterministic: same
+    code + same CPython + same environment => same cost. Tighter code wins.
     """
     strat = strategy() if isinstance(strategy, type) else strategy
+    if metered:
+        from .metering import OpcodeMeter
+        strat._meter = OpcodeMeter(ns_per_opcode, ns_per_c_call)
     cfg = config if config is not None else default_config(seed)
     cfg.seed = seed
     if steps:
