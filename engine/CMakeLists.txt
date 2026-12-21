@@ -21,6 +21,9 @@ add_library(tp_core
   src/config.cpp
 )
 target_include_directories(tp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+# The kit links tp_core into a shared nanobind module; Linux needs -fPIC for
+# that (macOS Mach-O is PIC by default, so this is a no-op there).
+set_target_properties(tp_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Apps and tests only when building the engine standalone — when the kit pulls
 # this in via add_subdirectory(), only tp_core is needed.
