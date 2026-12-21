@@ -1,0 +1,205 @@
+// D4/D5 acceptance harness: a slow quoter + two snipers race over real shm on
+// pinned cores. Every market tick moves the fair (sigma >> spread), so the
+// quoter's resting quotes go stale; both snipers fire at the stale side and
+// the sequencer's receipt order decides who gets the qty. One sniper carries a
+// declared delay — the acceptance gate is that the faster tick-to-trade wins
+// the pick-offs, and that the recorded tape replays bit-identical.
+//
+// Usage: l2a_race [--ticks N] [--interval-ns N] [--seed S]
+//                 [--quoter-delay-ns N] [--s1-delay-ns N] [--s2-delay-ns N]
+//                 [--cores seq,quoter,s1,s2]   (e.g. 0,1,2,3 on the Orin Nano)
+
+#include "tp/l2a_sdk.hpp"
+#include "tp/log.hpp"
+
+#include <algorithm>
+#include <cinttypes>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+// Re-quotes fair +/- 1 on every tick, `delay_ns` late — the stale-quote bait.
+class Quoter : public tp::L2aBot {
+public:
+    explicit Quoter(std::int64_t delay_ns) : delay_(delay_ns) {}
+
+protected:
+    void on_accept(tp::OrderId oid, std::uint64_t) override { live_.push_back(oid); }
+    void on_tick(const tp::TickMd& t) override {
+        if (delay_ > 0) busy_wait_ns(delay_);
+        for (tp::OrderId id : live_) send_cancel(id);
+        live_.clear();
+        send_limit(tp::Side::Buy, t.fair - 1, 1);
+        send_limit(tp::Side::Sell, t.fair + 1, 1);
+    }
+
+private:
+    std::int64_t delay_;
+    std::vector<tp::OrderId> live_;
+};
+
+// Fires a market order at whichever resting side the fresh fair has crossed.
+class Sniper : public tp::L2aBot {
+public:
+    explicit Sniper(std::int64_t delay_ns) : delay_(delay_ns) {}
+
+protected:
+    void on_tick(const tp::TickMd& t) override {
+        if (delay_ > 0) busy_wait_ns(delay_);
+        if (t.ask_px > 0 && t.ask_px < t.fair) send_market(tp::Side::Buy, t.ask_qty);
+        if (t.bid_px > 0 && t.bid_px > t.fair) send_market(tp::Side::Sell, t.bid_qty);
+    }
+
+private:
+    std::int64_t delay_;
+};
+
+std::int64_t arg_i64(int argc, char** argv, const char* name, std::int64_t dflt) {
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::strcmp(argv[i], name) == 0) return std::atoll(argv[i + 1]);
+    return dflt;
+}
+const char* arg_str(int argc, char** argv, const char* name, const char* dflt) {
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::strcmp(argv[i], name) == 0) return argv[i + 1];
+    return dflt;
+}
+
+struct AgentStats {
+    std::int64_t attempts = 0;  // market orders sent after a tick
+    std::int64_t wins = 0;      // ...that actually traded
+    tp::Qty qty = 0;
+    std::vector<std::int64_t> t2t;  // tick-to-trade: receipt ts - tick ts
+};
+
+std::int64_t pct(std::vector<std::int64_t>& v, double q) {
+    if (v.empty()) return 0;
+    std::sort(v.begin(), v.end());
+    return v[static_cast<std::size_t>(q * (v.size() - 1))];
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const std::int64_t ticks = arg_i64(argc, argv, "--ticks", 2'000);
+    const std::int64_t interval = arg_i64(argc, argv, "--interval-ns", 500'000);
+    const std::uint64_t seed = static_cast<std::uint64_t>(arg_i64(argc, argv, "--seed", 42));
+    const std::int64_t d_quoter = arg_i64(argc, argv, "--quoter-delay-ns", 100'000);
+    const std::int64_t d_s1 = arg_i64(argc, argv, "--s1-delay-ns", 0);
+    const std::int64_t d_s2 = arg_i64(argc, argv, "--s2-delay-ns", 20'000);
+    int cores[4] = {-1, -1, -1, -1};
+    if (const char* cs = arg_str(argc, argv, "--cores", nullptr)) {
+        std::sscanf(cs, "%d,%d,%d,%d", &cores[0], &cores[1], &cores[2], &cores[3]);
+    }
+
+    tp::MatchConfig cfg = tp::default_config(seed);
+    cfg.position_limit = 1'000'000;  // the race, not risk management, is under test
+    tp::L2aConfig l2;
+    l2.shm_prefix = "/tp_race";
+    l2.tick_interval_ns = interval;
+    l2.num_ticks = ticks;
+    l2.drain_ns = 10'000'000;
+    const std::vector<std::string> names = {"quoter", "sniper-fast", "sniper-slow"};
+
+    tp::L2aEngine eng(cfg, l2, names);
+    if (!eng.valid()) {
+        std::fprintf(stderr, "shm setup failed\n");
+        return 1;
+    }
+
+    const std::int64_t delays[3] = {d_quoter, d_s1, d_s2};
+    pid_t kids[3];
+    for (int i = 0; i < 3; ++i) {
+        kids[i] = fork();
+        if (kids[i] == 0) {
+            if (cores[i + 1] >= 0) tp::pin_this_thread(cores[i + 1]);
+            if (i == 0) {
+                Quoter q(delays[0]);
+                if (q.connect(l2, 0)) q.run();
+            } else {
+                Sniper s(delays[i]);
+                if (s.connect(l2, i)) s.run();
+            }
+            _exit(0);
+        }
+    }
+
+    if (cores[0] >= 0) tp::pin_this_thread(cores[0]);
+    tp::MatchLog live_log;
+    tp::L2aTape tape;
+    const tp::MatchResult res = eng.run(&live_log, &tape);
+    for (pid_t k : kids) waitpid(k, nullptr, 0);
+
+    // Instrumented re-run of the tape: attribute each post-tick market order
+    // to its agent and measure receipt-vs-tick latency.
+    AgentStats stats[3];
+    {
+        tp::MatchCore core(cfg);
+        core.init_agents(3);
+        std::int64_t last_tick = -1;
+        std::vector<tp::Trade> tr;
+        std::vector<tp::RejectRecord> rj;
+        for (const tp::L2aTapeEvent& e : tape.events) {
+            if (e.is_tick) {
+                core.set_fair(e.fair);
+                last_tick = e.ts;
+                continue;
+            }
+            tr.clear();
+            rj.clear();
+            core.apply(e.msg, tr, rj);
+            if (!e.msg.is_cancel && e.msg.order.type == tp::OrderType::Market && last_tick >= 0) {
+                AgentStats& s = stats[e.msg.agent];
+                ++s.attempts;
+                s.t2t.push_back(e.msg.ts - last_tick);
+                if (!tr.empty()) {
+                    ++s.wins;
+                    for (const tp::Trade& t : tr) s.qty += t.qty;
+                }
+            }
+        }
+    }
+
+    std::printf("match       : %" PRId64 " ticks x %" PRId64 " ns, seed %" PRIu64 "\n",
+                ticks, interval, seed);
+    std::printf("delays (ns) : quoter %" PRId64 "  s1 %" PRId64 "  s2 %" PRId64 "\n",
+                d_quoter, d_s1, d_s2);
+    std::printf("volume      : %" PRId64 "\n\n", res.total_volume);
+    std::printf("%-12s %9s %7s %7s %12s %12s %14s\n", "agent", "attempts", "wins",
+                "qty", "t2t p50 ns", "t2t p99 ns", "pnl");
+    for (int a = 1; a < 3; ++a) {  // snipers
+        AgentStats& s = stats[a];
+        tp::Cash pnl = 0;
+        for (const auto& o : res.outcomes)
+            if (o.id == a) pnl = o.pnl;
+        std::printf("%-12s %9" PRId64 " %7" PRId64 " %7" PRId64 " %12" PRId64 " %12" PRId64
+                    " %14" PRId64 "\n",
+                    names[static_cast<std::size_t>(a)].c_str(), s.attempts, s.wins, s.qty,
+                    pct(s.t2t, 0.5), pct(s.t2t, 0.99), pnl);
+    }
+    for (const auto& o : res.outcomes)
+        if (o.id == 0)
+            std::printf("%-12s %9s %7s %7" PRId64 " %12s %12s %14" PRId64 "\n", "quoter", "-",
+                        "-", o.maker_volume, "-", "-", o.pnl);
+
+    // Acceptance: the tape replays bit-identical.
+    tp::MatchLog replay_log;
+    tp::l2a_replay(cfg, names, tape, &replay_log);
+    const bool replay_ok = replay_log.hash() == live_log.hash();
+    std::printf("\ntape        : %zu events, hash %" PRIu64 ", replay %s\n", tape.events.size(),
+                live_log.hash(), replay_ok ? "IDENTICAL" : "MISMATCH");
+
+    const bool faster_won = stats[1].wins > stats[2].wins;
+    std::printf("race        : fast sniper wins %" PRId64 "/%" PRId64 " vs slow %" PRId64
+                "/%" PRId64 " -> %s\n",
+                stats[1].wins, stats[1].attempts, stats[2].wins, stats[2].attempts,
+                faster_won ? "FASTER WINS" : "UNEXPECTED");
+    return (replay_ok && faster_won) ? 0 : 1;
+}

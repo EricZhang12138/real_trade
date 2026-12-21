@@ -176,8 +176,16 @@ MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
     std::int64_t next_tick = t0 + l2_.tick_interval_ns;
     std::int64_t ticks_done = 0;
     std::int64_t end_ns = (l2_.num_ticks == 0) ? t0 + l2_.drain_ns : INT64_MAX;
-    int sweep_start = 0;
     OrderWire w;
+    // Sweep-order arbitration. Plain rotation is NOT pairwise fair: with n
+    // rings, ring i precedes ring j in (n-(j-i)) of the n phases, so when two
+    // messages are present in the same sweep (arrivals finer than the sweep
+    // quantum), the lower index wins 2:1 at n=3 — measured exactly that on the
+    // nano. A uniform random start AND direction makes every pair's
+    // precedence (n-(j-i))/n forward and (j-i)/n backward: exactly 1/2 on
+    // average. xorshift64 seeded off the clock; this arbitration is live-only
+    // (the tape records the resulting order, replay never re-draws it).
+    std::uint64_t arb = static_cast<std::uint64_t>(t0) | 1u;
 
     while (true) {
         const std::int64_t now = clk_.now_ns();
@@ -189,12 +197,14 @@ MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
         }
         if (now >= end_ns) break;
         // One message per ring per sweep (round-robin: a flooder gains
-        // nothing), rotating the start so no slot owns a structural edge.
+        // nothing), randomized start + direction per sweep (see above).
+        arb ^= arb << 13; arb ^= arb >> 7; arb ^= arb << 17;
+        const int start = n_ > 0 ? static_cast<int>(arb % static_cast<std::uint64_t>(n_)) : 0;
+        const int dir = (arb >> 32) & 1 ? 1 : n_ - 1; // +1 or -1 mod n
         for (int k = 0; k < n_; ++k) {
-            const int a = (sweep_start + k) % n_;
+            const int a = (start + k * dir) % n_;
             if (in_[static_cast<std::size_t>(a)].try_pop(w)) apply_msg(log, tape, a, w);
         }
-        if (n_ > 0) sweep_start = (sweep_start + 1) % n_;
     }
 
     md_.push(MdWire::end(clk_.now_ns()));

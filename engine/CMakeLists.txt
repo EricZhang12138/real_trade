@@ -41,6 +41,10 @@ if(PROJECT_IS_TOP_LEVEL)
   add_executable(bench_ring apps/bench_ring.cpp)
   target_link_libraries(bench_ring PRIVATE tp_core)
 
+  # L2a acceptance harness: quoter + two snipers race on pinned cores.
+  add_executable(l2a_race apps/l2a_race.cpp)
+  target_link_libraries(l2a_race PRIVATE tp_core)
+
   # Tests (zero-dependency harness in tests/tp_test.hpp).
   enable_testing()
   add_executable(tp_tests

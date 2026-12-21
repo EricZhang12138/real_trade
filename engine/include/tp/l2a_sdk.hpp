@@ -1,0 +1,137 @@
+#pragma once
+#include <cstdint>
+#include "tp/clock.hpp"
+#include "tp/l2a_engine.hpp"
+
+#if defined(__linux__)
+#include <sched.h>
+#endif
+
+// Participant-side SDK for Tier L2a (Phase D4). A bot is a process: pin it,
+// connect it, run it — the loop busy-polls the public feed and the private ack
+// ring and dispatches to the overrides below. This is the reference C++ SDK
+// the tiers design promises (section 5: C++/Rust clients; Python allowed but
+// uncompetitive); the wire structs underneath (tp/l2a_wire.hpp) are the
+// protocol a Rust client would speak too.
+
+namespace tp {
+
+inline bool pin_this_thread(int core) {
+#if defined(__linux__)
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(core, &set);
+    return sched_setaffinity(0, sizeof(set), &set) == 0;
+#else
+    (void)core;
+    return false;
+#endif
+}
+
+struct TickMd {
+    std::int64_t ts = 0;
+    Price fair = 0;
+    Price bid_px = 0;  // best levels as of the tick (0 = empty side)
+    Qty   bid_qty = 0;
+    Price ask_px = 0;
+    Qty   ask_qty = 0;
+};
+struct TradeMd {
+    std::int64_t ts = 0;
+    Price px = 0;
+    Qty qty = 0;
+    Side taker = Side::Buy;
+};
+struct FillMd {
+    std::int64_t ts = 0;
+    OrderId oid = 0;  // your order
+    Price px = 0;
+    Qty qty = 0;
+    Side side = Side::Buy;  // your side of the trade
+};
+
+class L2aBot {
+public:
+    virtual ~L2aBot() = default;
+
+    bool connect(const L2aConfig& l2, int participant) {
+        c_ = L2aClient::connect(l2, participant);
+        id_ = participant;
+        return c_.valid();
+    }
+
+    // Busy-poll until the end-of-match MD. Acks drain before each feed event,
+    // so on_tick always sees the freshest private state.
+    void run() {
+        MdWire md;
+        for (;;) {
+            drain_acks();
+            if (!c_.poll_md(md)) continue;
+            if (md.kind == 2) break;
+            if (md.kind == 0) {
+                TickMd t;
+                t.ts = md.ts;
+                t.fair = md.a;
+                t.bid_px = md.b; t.bid_qty = md.c;
+                t.ask_px = md.d; t.ask_qty = md.e;
+                on_tick(t);
+            } else if (md.kind == 1) {
+                TradeMd t;
+                t.ts = md.ts;
+                t.px = md.a; t.qty = md.b;
+                t.taker = static_cast<Side>(md.aux);
+                on_trade(t);
+            }
+        }
+        drain_acks();
+        on_end();
+    }
+
+protected:
+    virtual void on_tick(const TickMd&) {}
+    virtual void on_trade(const TradeMd&) {}
+    virtual void on_accept(OrderId /*oid*/, std::uint64_t /*tag*/) {}
+    virtual void on_reject(int /*reason*/, std::uint64_t /*tag*/) {}
+    virtual void on_fill(const FillMd&) {}
+    virtual void on_end() {}
+
+    bool send_limit(Side s, Price px, Qty qty, std::uint64_t tag = 0) {
+        return c_.send(OrderWire::limit(s, px, qty, tag));
+    }
+    bool send_market(Side s, Qty qty, std::uint64_t tag = 0) {
+        return c_.send(OrderWire::market(s, qty, tag));
+    }
+    bool send_cancel(OrderId id) { return c_.send(OrderWire::cancel(id)); }
+
+    int id() const { return id_; }
+
+    // Spin for a declared handicap (experiments / fairness tests). Real bots
+    // simply have no reason to call this.
+    static void busy_wait_ns(std::int64_t ns) {
+        HwClock clk;
+        const std::int64_t until = clk.now_ns() + ns;
+        while (clk.now_ns() < until) {}
+    }
+
+private:
+    void drain_acks() {
+        AckWire a;
+        while (c_.poll_ack(a)) {
+            if (a.kind == 0) on_accept(a.oid, a.tag);
+            else if (a.kind == 1) on_reject(a.reason, a.tag);
+            else {
+                FillMd f;
+                f.ts = a.ts;
+                f.oid = a.oid;
+                f.px = a.px; f.qty = a.qty;
+                f.side = static_cast<Side>(a.side);
+                on_fill(f);
+            }
+        }
+    }
+
+    L2aClient c_;
+    int id_ = -1;
+};
+
+} // namespace tp

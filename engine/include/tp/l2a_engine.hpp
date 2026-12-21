@@ -56,8 +56,9 @@ struct L2aTape {
 //
 // The sequencer never blocks on a participant: full ack rings drop acks, the
 // broadcast log never waits for readers, and an idle ring just costs one
-// cache-line peek per sweep. Sweep order rotates each pass so no slot owns a
-// structural head start.
+// cache-line peek per sweep. Sweep order is drawn per pass (random start and
+// direction) so same-sweep arrivals resolve pairwise 50/50 — plain rotation
+// does not (see run()).
 class L2aEngine {
 public:
     // Creates the shm regions; participants may attach as soon as this
