@@ -46,8 +46,13 @@ public:
     void set_fair(Price f) { cur_fair_ = f; }         // current fair, for maker metrics
 
     // Apply one sequenced message, appending any resulting trades/rejects.
+    // stp_cancels (optional) receives the ids of the caller's own resting
+    // orders dropped by self-trade prevention — L0/L1 agents see own_orders
+    // every tick and self-heal, but an L2a participant tracks its book via
+    // acks and must be TOLD (its order vanished with no fill and no cancel).
     void apply(const SeqMsg& m,
-               std::vector<Trade>& trades, std::vector<RejectRecord>& rejects);
+               std::vector<Trade>& trades, std::vector<RejectRecord>& rejects,
+               std::vector<OrderId>* stp_cancels = nullptr);
 
     // White-box accessors for the driver / tests / tooling.
     const AgentState& state(AgentId a) const { return agents_[static_cast<std::size_t>(a)]; }
@@ -58,7 +63,8 @@ public:
 private:
     bool passes_limit(AgentId a, Side side, Qty qty) const;
     void submit(AgentId a, const NewOrder& no,
-                std::vector<Trade>& trades, std::vector<RejectRecord>& rejects);
+                std::vector<Trade>& trades, std::vector<RejectRecord>& rejects,
+                std::vector<OrderId>* stp_cancels);
     void do_cancel(AgentId a, OrderId id);
     void apply_fill(AgentId buyer, AgentId seller, Price px, Qty qty,
                     AgentId taker, AgentId maker);

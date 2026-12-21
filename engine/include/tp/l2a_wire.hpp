@@ -56,8 +56,9 @@ struct OrderWire {
 static_assert(sizeof(OrderWire) == 64);
 
 struct AckWire {
-    std::int32_t  kind = 0;    // 0 = accept, 1 = reject, 2 = fill
-    std::int32_t  reason = 0;  // reject: 1 = position limit, 2 = invalid message
+    std::int32_t  kind = 0;    // 0 = accept, 1 = reject, 2 = fill,
+                               // 3 = canceled by self-trade prevention (oid set)
+    std::int32_t  reason = 0;  // reject: 1 = position limit, 2 = invalid message/price
     std::int64_t  ts = 0;      // sequencer clock at the triggering apply
     OrderId       oid = 0;     // accept: assigned id; fill: your order's id
     std::uint64_t tag = 0;     // accept/reject: echoes OrderWire.tag (fill: 0)

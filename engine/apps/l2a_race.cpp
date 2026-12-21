@@ -32,6 +32,9 @@ public:
 
 protected:
     void on_accept(tp::OrderId oid, std::uint64_t) override { live_.push_back(oid); }
+    void on_canceled(std::int64_t, tp::OrderId oid) override {   // STP dropped it
+        live_.erase(std::remove(live_.begin(), live_.end(), oid), live_.end());
+    }
     void on_tick(const tp::TickMd& t) override {
         if (delay_ > 0) busy_wait_ns(delay_);
         for (tp::OrderId id : live_) send_cancel(id);
@@ -88,7 +91,8 @@ std::int64_t pct(std::vector<std::int64_t>& v, double q) {
 } // namespace
 
 int main(int argc, char** argv) {
-    const std::int64_t ticks = arg_i64(argc, argv, "--ticks", 2'000);
+    const std::int64_t ticks =
+        std::max<std::int64_t>(1, arg_i64(argc, argv, "--ticks", 2'000));
     const std::int64_t interval = arg_i64(argc, argv, "--interval-ns", 500'000);
     const std::uint64_t seed = static_cast<std::uint64_t>(arg_i64(argc, argv, "--seed", 42));
     const std::int64_t d_quoter = arg_i64(argc, argv, "--quoter-delay-ns", 100'000);
@@ -118,6 +122,10 @@ int main(int argc, char** argv) {
     pid_t kids[3];
     for (int i = 0; i < 3; ++i) {
         kids[i] = fork();
+        if (kids[i] < 0) {
+            std::fprintf(stderr, "fork failed\n");
+            return 1;
+        }
         if (kids[i] == 0) {
             if (cores[i + 1] >= 0) tp::pin_this_thread(cores[i + 1]);
             if (i == 0) {

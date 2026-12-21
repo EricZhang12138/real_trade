@@ -27,7 +27,10 @@ class SpscRing {
                   "ring slots are raw shared memory");
 
     struct Header {
-        std::uint64_t magic = 0;
+        // magic is atomic and written LAST with release / read with acquire:
+        // a plain store could become visible before `capacity` on ARM, and an
+        // early attacher would then mask indices with (capacity-1) == ~0.
+        std::atomic<std::uint64_t> magic{0};
         std::uint64_t capacity = 0; // power of two
         alignas(kCacheLine) std::atomic<std::uint64_t> tail{0}; // next write
         alignas(kCacheLine) std::atomic<std::uint64_t> head{0}; // next read
@@ -44,12 +47,13 @@ public:
     }
 
     // Owner side: placement-initialize the header in `mem` (bytes_for() big).
-    // Must complete before the other side calls attach(); the shm creator
-    // sets up all rings before the participant process is told the name.
+    // A non-power-of-two capacity yields an INVALID ring on both sides (a
+    // non-bijective index mask would silently corrupt slots for the creator).
     static SpscRing create(void* mem, std::size_t capacity) {
         auto* h = new (mem) Header{};
+        if (capacity < 2 || (capacity & (capacity - 1)) != 0) return SpscRing();
         h->capacity = capacity;
-        h->magic = (capacity >= 2 && (capacity & (capacity - 1)) == 0) ? kMagic : 0;
+        h->magic.store(kMagic, std::memory_order_release);
         return SpscRing(h);
     }
 
@@ -57,7 +61,7 @@ public:
     // ring (valid() == false) if the header doesn't look initialized.
     static SpscRing attach(void* mem) {
         auto* h = static_cast<Header*>(mem);
-        return h->magic == kMagic ? SpscRing(h) : SpscRing();
+        return h->magic.load(std::memory_order_acquire) == kMagic ? SpscRing(h) : SpscRing();
     }
 
     bool valid() const { return h_ != nullptr; }
@@ -88,7 +92,15 @@ public:
     }
 
 private:
-    explicit SpscRing(Header* h) : h_(h) {}
+    // Caches start from the LIVE counters, not zero: a handle constructed
+    // against a mid-stream ring (reattach after a crash) must keep the
+    // invariants cached_head_ <= head and head <= cached_tail_ <= tail — a
+    // zero cached_tail_ would skip the emptiness check and read unpublished
+    // slots. For a fresh ring both are zero, so this costs nothing.
+    explicit SpscRing(Header* h)
+        : h_(h),
+          cached_head_(h->head.load(std::memory_order_relaxed)),
+          cached_tail_(h->tail.load(std::memory_order_relaxed)) {}
     T* slots() { return reinterpret_cast<T*>(reinterpret_cast<char*>(h_) + sizeof(Header)); }
 
     Header* h_ = nullptr;

@@ -39,6 +39,15 @@ struct MatchConfig {
     // Risk
     Qty position_limit = 100;
 
+    // Order validation (reject reason 2 outside these). Bounds chosen so every
+    // downstream product — notional = px*qty, notional*fee_bps, exposure sums,
+    // spread_earned accumulation — provably fits int64 even for adversarial
+    // int64 input, and so the position-limit sum in passes_limit cannot wrap.
+    // px bounds apply to Limit orders only (Market ignores px).
+    Price px_min = 1;
+    Price px_max = 1'000'000;
+    Qty   qty_max = 1'000'000;
+
     // Fees in basis points of notional (0 = none)
     std::int64_t maker_fee_bps = 0;
     std::int64_t taker_fee_bps = 0;

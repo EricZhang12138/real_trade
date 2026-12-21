@@ -61,12 +61,22 @@ public:
     }
 
     // Busy-poll until the end-of-match MD. Acks drain before each feed event,
-    // so on_tick always sees the freshest private state.
-    void run() {
+    // so on_tick always sees the freshest private state. Returns true on a
+    // clean End; false if idle_timeout_ns (> 0) passed with no feed progress —
+    // the liveness escape for a crashed sequencer, without which a bot would
+    // busy-burn its pinned core forever (End can never arrive).
+    bool run(std::int64_t idle_timeout_ns = 0) {
         MdWire md;
+        HwClock clk;
+        std::int64_t last_progress = clk.now_ns();
         for (;;) {
             drain_acks();
-            if (!c_.poll_md(md)) continue;
+            if (!c_.poll_md(md)) {
+                if (idle_timeout_ns > 0 && clk.now_ns() - last_progress > idle_timeout_ns)
+                    return false;
+                continue;
+            }
+            last_progress = clk.now_ns();
             if (md.kind == 2) break;
             if (md.kind == 0) {
                 TickMd t;
@@ -85,6 +95,7 @@ public:
         }
         drain_acks();
         on_end();
+        return true;
     }
 
 protected:
@@ -93,6 +104,9 @@ protected:
     virtual void on_accept(OrderId /*oid*/, std::uint64_t /*tag*/) {}
     virtual void on_reject(int /*reason*/, std::uint64_t /*tag*/) {}
     virtual void on_fill(const FillMd&) {}
+    // Your resting order was removed by self-trade prevention (no fill, no
+    // cancel of yours) — drop it from any live-order tracking.
+    virtual void on_canceled(std::int64_t /*ts*/, OrderId /*oid*/) {}
     virtual void on_end() {}
 
     bool send_limit(Side s, Price px, Qty qty, std::uint64_t tag = 0) {
@@ -119,6 +133,7 @@ private:
         while (c_.poll_ack(a)) {
             if (a.kind == 0) on_accept(a.oid, a.tag);
             else if (a.kind == 1) on_reject(a.reason, a.tag);
+            else if (a.kind == 3) on_canceled(a.ts, a.oid);
             else {
                 FillMd f;
                 f.ts = a.ts;

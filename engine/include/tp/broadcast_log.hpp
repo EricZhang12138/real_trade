@@ -27,10 +27,13 @@ class BroadcastLog {
                   "log slots are raw shared memory");
 
     struct Header {
-        std::uint64_t magic = 0;
+        // Written last with release / read with acquire — see spsc_ring.hpp.
+        std::atomic<std::uint64_t> magic{0};
         std::uint64_t capacity = 0;
         alignas(64) std::atomic<std::uint64_t> count{0}; // published slots
     };
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+                  "cross-process logs need address-free lock-free atomics");
     static constexpr std::uint64_t kMagic = 0x74705F6263617374ULL; // "tp_bcast"
 
 public:
@@ -41,13 +44,15 @@ public:
     }
     static BroadcastLog create(void* mem, std::size_t capacity) {
         auto* h = new (mem) Header{};
+        if (capacity == 0) return BroadcastLog();
         h->capacity = capacity;
-        h->magic = kMagic;
+        h->magic.store(kMagic, std::memory_order_release);
         return BroadcastLog(h);
     }
     static BroadcastLog attach(void* mem) {
         auto* h = static_cast<Header*>(mem);
-        return h->magic == kMagic ? BroadcastLog(h) : BroadcastLog();
+        return h->magic.load(std::memory_order_acquire) == kMagic ? BroadcastLog(h)
+                                                                  : BroadcastLog();
     }
 
     bool valid() const { return h_ != nullptr; }

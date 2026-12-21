@@ -111,10 +111,15 @@ int main(int argc, char** argv) {
     auto ba = tp::SpscRing<Msg>::create(static_cast<char*>(region.data()) + ring_bytes, kCap);
 
     const pid_t child = fork();
+    if (child < 0) {
+        std::fprintf(stderr, "fork failed\n");
+        return 1;
+    }
     if (child == 0) {
-        // Opens its own mapping by name — the real cross-process path. The
-        // inherited `region` must stay alive here: resetting it would unlink
-        // the name (the fork copied owner_ == true) before the open.
+        // The fork copied owner_ == true; disown so the child's exit (success
+        // OR failure) can never unlink the name out from under the parent. It
+        // then opens its own mapping by name — the real cross-process path.
+        region.disown();
         return run_echoer(kName, 2 * ring_bytes, ring_bytes, core_b);
     }
 

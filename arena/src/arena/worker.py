@@ -38,7 +38,10 @@ class RemoteStrategy(Strategy):
         except Exception:
             self.failed = True        # timeout / crash -> forfeit remaining steps
             return
-        self._last_cost_ns = int(reply.get("cost_ns", -1))
+        # Tolerate a corrupt/hostile reply: anything but a sane int means
+        # "unmetered" (-1) rather than an exception that drops the step.
+        c = reply.get("cost_ns", -1)
+        self._last_cost_ns = c if isinstance(c, int) and 0 <= c < 2**62 else -1
         for side, typ, px, qty in reply.get("orders", []):
             s = Side.BUY if side == 0 else Side.SELL
             if typ == 0:

@@ -32,8 +32,18 @@ void MatchCore::apply_fill(AgentId buyer, AgentId seller, Price px, Qty qty,
 }
 
 void MatchCore::submit(AgentId a, const NewOrder& no,
-                       std::vector<Trade>& trades, std::vector<RejectRecord>& rejects) {
-    if (no.qty <= 0) return;
+                       std::vector<Trade>& trades, std::vector<RejectRecord>& rejects,
+                       std::vector<OrderId>* stp_cancels) {
+    // Validation BEFORE passes_limit: with unbounded qty the limit sum itself
+    // wraps (signed overflow = UB, and the wrapped sum passes the check), and
+    // unbounded px overflows notional/fees/spread_earned downstream. A px of
+    // zero or less would also let fees mint cash (negative notional). Reason 2.
+    const bool bad_px = no.type == OrderType::Limit &&
+                        (no.px < cfg_.px_min || no.px > cfg_.px_max);
+    if (no.qty <= 0 || no.qty > cfg_.qty_max || bad_px) {
+        rejects.push_back(RejectRecord{a, 2, no.side, no.px, no.qty});
+        return;
+    }
     if (!passes_limit(a, no.side, no.qty)) {
         rejects.push_back(RejectRecord{a, 1, no.side, no.px, no.qty});
         return;
@@ -56,6 +66,7 @@ void MatchCore::submit(AgentId a, const NewOrder& no,
         }
         Order& maker = book_.best_order(consume);
         if (maker.owner == a) {                       // self-trade prevention: drop resting
+            if (stp_cancels) stp_cancels->push_back(maker.id);
             dec_exposure(maker.owner, maker.side, maker.qty_open);
             book_.remove_best(consume);
             continue;
@@ -94,9 +105,13 @@ void MatchCore::do_cancel(AgentId a, OrderId id) {
 }
 
 void MatchCore::apply(const SeqMsg& m,
-                      std::vector<Trade>& trades, std::vector<RejectRecord>& rejects) {
+                      std::vector<Trade>& trades, std::vector<RejectRecord>& rejects,
+                      std::vector<OrderId>* stp_cancels) {
+    // The L2a replay path reconstructs SeqMsgs from an external tape — a
+    // corrupt/forged agent id must not become an out-of-bounds write.
+    if (m.agent < 0 || static_cast<std::size_t>(m.agent) >= agents_.size()) return;
     if (m.is_cancel) do_cancel(m.agent, m.cancel_id);
-    else             submit(m.agent, m.order, trades, rejects);
+    else             submit(m.agent, m.order, trades, rejects, stp_cancels);
 }
 
 } // namespace tp

@@ -67,9 +67,24 @@ L2aEngine::L2aEngine(MatchConfig cfg, L2aConfig l2, std::vector<std::string> nam
         in_.push_back(SpscRing<OrderWire>::create(r.data(), l2_.order_ring_cap));
         ack_.push_back(SpscRing<AckWire>::create(static_cast<char*>(r.data()) + ord_bytes,
                                                  l2_.ack_ring_cap));
+        if (!in_.back().valid() || !ack_.back().valid()) return; // bad ring capacity
         p_regions_.push_back(std::move(r));
     }
+    // Every tick broadcasts one MD event and the final slot is reserved for
+    // End — an md_capacity that cannot even hold the ticks is a config error.
+    if (static_cast<std::int64_t>(l2_.md_capacity) < l2_.num_ticks + 1) return;
     valid_ = true;
+}
+
+// Reserve the last slot for End-of-match: if the log fills mid-match the feed
+// degrades (md_dropped_ counts it, the tape is unaffected), but End always
+// lands — otherwise every participant would busy-spin forever waiting for it.
+void L2aEngine::push_md(const MdWire& m) {
+    if (md_.size() + 1 < md_.capacity()) {
+        md_.push(m);
+    } else {
+        ++md_dropped_;
+    }
 }
 
 // A market tick: advance the seeded fair, broadcast it (with the best levels)
@@ -85,7 +100,7 @@ void L2aEngine::emit_tick(MatchLog* log, L2aTape* tape, std::int64_t now) {
     Qty bq = 0, aq = 0;
     if (!snap.bids.empty()) { bpx = snap.bids[0].px; bq = snap.bids[0].qty; }
     if (!snap.asks.empty()) { apx = snap.asks[0].px; aq = snap.asks[0].qty; }
-    md_.push(MdWire::tick(now, fair, bpx, bq, apx, aq));
+    push_md(MdWire::tick(now, fair, bpx, bq, apx, aq));
 
     if (log) log->record_l2a_tick(now, fair, snap);
     if (tape) {
@@ -132,7 +147,8 @@ void L2aEngine::apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& 
     const OrderId oid_before = core_.next_oid();
     trades_.clear();
     rejects_.clear();
-    core_.apply(m, trades_, rejects_);
+    stp_.clear();
+    core_.apply(m, trades_, rejects_, &stp_);
     if (log) log->record_l2a_apply(m, trades_, rejects_);
     if (tape) {
         L2aTapeEvent e;
@@ -154,9 +170,16 @@ void L2aEngine::apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& 
             ack_[ai].try_push(k);
         }
     }
+    // Self-trade prevention silently removed these resting orders of OURS —
+    // tell the participant (kind 3), or its book tracking desyncs for good.
+    for (const OrderId dropped : stp_) {
+        AckWire k;
+        k.kind = 3; k.ts = ts; k.oid = dropped;
+        ack_[ai].try_push(k);
+    }
     for (const Trade& t : trades_) {
         const Side taker_side = (t.buyer == a) ? Side::Buy : Side::Sell;
-        md_.push(MdWire::trade(ts, t.px, t.qty, taker_side));
+        push_md(MdWire::trade(ts, t.px, t.qty, taker_side));
 
         AckWire tf; // taker (the applied agent)
         tf.kind = 2; tf.ts = ts; tf.oid = t.taker; tf.px = t.px; tf.qty = t.qty;
@@ -172,10 +195,12 @@ void L2aEngine::apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& 
 }
 
 MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
+    if (!valid_) return build_result(core_, names_, market_.fair(), log);
     const std::int64_t t0 = clk_.now_ns();
     std::int64_t next_tick = t0 + l2_.tick_interval_ns;
     std::int64_t ticks_done = 0;
-    std::int64_t end_ns = (l2_.num_ticks == 0) ? t0 + l2_.drain_ns : INT64_MAX;
+    // <= 0: a negative num_ticks must not mean "run forever with no End".
+    std::int64_t end_ns = (l2_.num_ticks <= 0) ? t0 + l2_.drain_ns : INT64_MAX;
     OrderWire w;
     // Sweep-order arbitration. Plain rotation is NOT pairwise fair: with n
     // rings, ring i precedes ring j in (n-(j-i)) of the n phases, so when two
@@ -200,14 +225,18 @@ MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
         // nothing), randomized start + direction per sweep (see above).
         arb ^= arb << 13; arb ^= arb >> 7; arb ^= arb << 17;
         const int start = n_ > 0 ? static_cast<int>(arb % static_cast<std::uint64_t>(n_)) : 0;
-        const int dir = (arb >> 32) & 1 ? 1 : n_ - 1; // +1 or -1 mod n
+        // Second draw for direction: a bit of the same word is not independent
+        // of (word % n) for non-power-of-2 n, so pairwise 1/2 would be off by
+        // ~2^-32. Immaterial, but a second step makes the proof exact.
+        arb ^= arb << 13; arb ^= arb >> 7; arb ^= arb << 17;
+        const int dir = (arb & 1) ? 1 : n_ - 1; // +1 or -1 mod n
         for (int k = 0; k < n_; ++k) {
             const int a = (start + k * dir) % n_;
             if (in_[static_cast<std::size_t>(a)].try_pop(w)) apply_msg(log, tape, a, w);
         }
     }
 
-    md_.push(MdWire::end(clk_.now_ns()));
+    md_.push(MdWire::end(clk_.now_ns()));   // uses the reserved slot; always lands
     return build_result(core_, names_, market_.fair(), log);
 }
 

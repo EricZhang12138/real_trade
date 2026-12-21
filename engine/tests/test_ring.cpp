@@ -18,11 +18,36 @@ struct Slot {
 };
 } // namespace
 
-TEST_CASE("ring: rejects non-power-of-two capacity") {
+TEST_CASE("ring: rejects non-power-of-two capacity on BOTH sides") {
     std::vector<char> mem(tp::SpscRing<Slot>::bytes_for(24));
     tp::SpscRing<Slot> ring = tp::SpscRing<Slot>::create(mem.data(), 24);
+    CHECK(!ring.valid());   // the creator must not get a corrupting mask
     CHECK(!tp::SpscRing<Slot>::attach(mem.data()).valid());
-    (void)ring;
+}
+
+TEST_CASE("ring: a handle attached mid-stream stays consistent") {
+    // Reattach after a crash: fresh handles must initialize their cached
+    // counters from the live header, or the emptiness check is skipped and
+    // unpublished slots get read.
+    constexpr std::size_t kCap = 8;
+    std::vector<char> mem(tp::SpscRing<Slot>::bytes_for(kCap));
+    auto prod = tp::SpscRing<Slot>::create(mem.data(), kCap);
+    auto cons = tp::SpscRing<Slot>::attach(mem.data());
+    REQUIRE(cons.valid());
+    Slot s{};
+    for (std::uint64_t i = 0; i < 5; ++i) CHECK(prod.try_push({i, i}));
+    for (std::uint64_t i = 0; i < 5; ++i) REQUIRE(cons.try_pop(s));
+
+    auto cons2 = tp::SpscRing<Slot>::attach(mem.data()); // "restarted" consumer
+    REQUIRE(cons2.valid());
+    CHECK(!cons2.try_pop(s));                 // ring is drained: must be empty
+    CHECK(prod.try_push({99, 99}));
+    REQUIRE(cons2.try_pop(s));
+    CHECK(s.seq == 99);
+
+    auto prod2 = tp::SpscRing<Slot>::attach(mem.data()); // "restarted" producer
+    for (std::uint64_t i = 0; i < kCap; ++i) CHECK(prod2.try_push({i, i}));
+    CHECK(!prod2.try_push({100, 100}));       // correctly reports full
 }
 
 TEST_CASE("ring: FIFO order, full and empty behavior") {

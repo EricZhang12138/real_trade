@@ -178,3 +178,59 @@ TEST_CASE("l2a: gateway rejects invalid messages without touching the tape") {
     CHECK(reject_reason.load() == 2); // gateway-invalid
     for (const auto& e : tape.events) CHECK(e.is_tick); // nothing reached the core
 }
+
+// ---- bug-review 2026-12-21: adversarial input + STP reporting ----
+
+TEST_CASE("core: adversarial px/qty/agent are rejected (no overflow, no OOB)") {
+    tp::MatchConfig cfg = tp::default_config(1);
+    tp::MatchCore core(cfg);
+    core.init_agents(2);
+    std::vector<tp::Trade> tr;
+    std::vector<tp::RejectRecord> rj;
+    // qty = INT64_MAX used to wrap the passes_limit sum (UB) and BYPASS the
+    // position limit entirely; it must be a reason-2 reject before that sum.
+    core.apply(tp::SeqMsg{1, 1, 0, false,
+                          {tp::Side::Buy, tp::OrderType::Limit, 10'000, INT64_MAX}, 0},
+               tr, rj);
+    REQUIRE(rj.size() == 1);
+    CHECK(rj[0].reason == 2);
+    // Limit px outside [px_min, px_max]: px <= 0 would mint cash via fees on a
+    // negative notional; huge px overflows notional/fees downstream.
+    core.apply(tp::SeqMsg{2, 2, 0, false,
+                          {tp::Side::Sell, tp::OrderType::Limit, 0, 5}, 0}, tr, rj);
+    core.apply(tp::SeqMsg{3, 3, 0, false,
+                          {tp::Side::Sell, tp::OrderType::Limit, 2'000'000, 5}, 0}, tr, rj);
+    REQUIRE(rj.size() == 3);
+    CHECK(rj[1].reason == 2);
+    CHECK(rj[2].reason == 2);
+    // Forged agent ids (the replay path feeds external tapes): ignored, no OOB.
+    core.apply(tp::SeqMsg{4, 4, 99, false,
+                          {tp::Side::Buy, tp::OrderType::Limit, 10'000, 1}, 0}, tr, rj);
+    core.apply(tp::SeqMsg{5, 5, -1, true, tp::NewOrder{}, 7}, tr, rj);
+    CHECK(rj.size() == 3);                     // nothing new, and no crash
+    CHECK(core.book().snapshot().bids.empty()); // nothing ever rested
+}
+
+TEST_CASE("core: self-trade prevention reports the dropped resting order") {
+    tp::MatchConfig cfg = tp::default_config(1);
+    tp::MatchCore core(cfg);
+    core.init_agents(1);
+    std::vector<tp::Trade> tr;
+    std::vector<tp::RejectRecord> rj;
+    std::vector<tp::OrderId> stp;
+    core.apply(tp::SeqMsg{1, 1, 0, false,
+                          {tp::Side::Buy, tp::OrderType::Limit, 10'000, 5}, 0},
+               tr, rj, &stp);
+    CHECK(stp.empty());
+    // Crossing its own bid: STP drops the resting order and reports its id —
+    // no trade, exposure released, and the incoming sell rests.
+    core.apply(tp::SeqMsg{2, 2, 0, false,
+                          {tp::Side::Sell, tp::OrderType::Limit, 10'000, 5}, 0},
+               tr, rj, &stp);
+    REQUIRE(stp.size() == 1);
+    CHECK(stp[0] == 1);                        // the first oid assigned
+    CHECK(tr.empty());
+    CHECK(core.state(0).open_buy == 0);
+    CHECK(core.state(0).open_sell == 5);
+    CHECK(core.book().snapshot().asks.size() == 1);
+}

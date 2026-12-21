@@ -60,6 +60,7 @@ class Strategy:
             meter.measure(self.on_md, obs)
             self._last_cost_ns = meter.cost_ns
         else:
+            self._last_cost_ns = -1   # never leak a stale metered cost
             self.on_md(obs)
         a = Action()
         a.orders = self._orders

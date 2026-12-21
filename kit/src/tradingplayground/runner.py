@@ -58,6 +58,8 @@ def run_l1_match(strategy, seed=1, steps=2000, latency_ns=0, out=None,
     if metered:
         from .metering import OpcodeMeter
         strat._meter = OpcodeMeter(ns_per_opcode, ns_per_c_call)
+    else:
+        strat._meter = None   # a reused object must not stay armed
     cfg = config if config is not None else default_config(seed)
     cfg.seed = seed
     if steps:

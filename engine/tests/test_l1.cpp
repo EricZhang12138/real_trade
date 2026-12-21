@@ -94,7 +94,11 @@ TEST_CASE("L1 match replays to an identical tape hash") {
 }
 
 TEST_CASE("golden: L1 default_config(42) x 1000 ticks is stable") {
-    constexpr std::uint64_t GOLDEN = 6125148274394895430ULL;   // captured 2026-12-21, Apple clang 17
+    // Re-pinned 2026-12-21 (was 6125148274394895430): the bug-review pass made
+    // the per-tick wake order seed-shuffled ("l1:wake" stream) so equal-latency
+    // ties stop resolving in agent-index order — that changes enqueue order and
+    // therefore the tape. Apple clang 17; must match gcc 11 on aarch64.
+    constexpr std::uint64_t GOLDEN = 1743517881195225904ULL;
     std::uint64_t h = 0;
     run_l1_house(42, 1000, h);
     std::printf("    [golden-L1] default_config(42)x1000 hash=%llu\n", (unsigned long long)h);

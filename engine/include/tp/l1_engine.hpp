@@ -41,8 +41,12 @@ public:
     MatchResult run(MatchLog* log = nullptr);
 
     // Declared reaction latency for one participant (the Phase-B knob; Phase C
-    // replaces it with metered compute). Lower = reacts sooner.
-    void set_latency(AgentId a, std::int64_t ns) { latency_[static_cast<std::size_t>(a)] = ns; }
+    // replaces it with metered compute). Lower = reacts sooner. Clamped to
+    // >= 0: a negative value would schedule arrivals in the past and jump the
+    // whole queue.
+    void set_latency(AgentId a, std::int64_t ns) {
+        latency_[static_cast<std::size_t>(a)] = ns < 0 ? 0 : ns;
+    }
 
     // White-box for tests: the fair value emitted at each MarketTick, in order.
     const std::vector<Price>& fair_trace() const { return fair_trace_; }
@@ -62,6 +66,7 @@ private:
     EventQueue                          q_;
     std::vector<Rng>                    streams_;        // agent:<id>
     std::vector<Rng>                    signal_rng_;     // signal:<id>
+    Rng                                 wake_rng_;       // l1:wake (per-tick wake shuffle)
     std::vector<std::int64_t>           latency_;        // per-agent compute latency (ns)
     std::deque<std::vector<Trade>>      recent_;         // trades over the last recent_trades_k ticks
     std::vector<Trade>                  cur_trades_;     // trades since the last tick roll

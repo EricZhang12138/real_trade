@@ -16,6 +16,7 @@ L1Engine::L1Engine(MatchConfig cfg, L1Config l1,
       market_(cfg_, make_stream(cfg_.seed, "market")) {
     const int n = static_cast<int>(bots_.size());
     core_.init_agents(n);
+    wake_rng_ = make_stream(cfg_.seed, "l1:wake");
     latency_.assign(static_cast<std::size_t>(n), l1_.default_compute_latency_ns);
     for (int a = 0; a < n; ++a) {
         streams_.push_back(make_stream(cfg_.seed, "agent", static_cast<std::uint64_t>(a)));
@@ -50,7 +51,18 @@ void L1Engine::on_tick(MatchLog* log) {
         signal[static_cast<std::size_t>(a)] =
             fair + noise(signal_rng_[static_cast<std::size_t>(a)], cfg_.signal_sigma);
 
-    for (int a = 0; a < n; ++a) {
+    // Wake order is seed-shuffled per tick: equal-latency arrivals tie on
+    // (ts, enqueue-seq), so a fixed index order would hand agent 0 every
+    // pick-off/queue race against an equal-latency rival — the exact bias
+    // L0's per-step shuffle exists to kill. Fisher-Yates on its own stream.
+    std::vector<int> wake(static_cast<std::size_t>(n));
+    for (int a = 0; a < n; ++a) wake[static_cast<std::size_t>(a)] = a;
+    for (int i = n - 1; i > 0; --i) {
+        const int j = static_cast<int>(wake_rng_.below(static_cast<std::uint64_t>(i + 1)));
+        std::swap(wake[static_cast<std::size_t>(i)], wake[static_cast<std::size_t>(j)]);
+    }
+
+    for (const int a : wake) {
         Observation obs;
         obs.step = tick_index_;
         obs.steps_remaining = cfg_.num_steps - tick_index_ - 1;

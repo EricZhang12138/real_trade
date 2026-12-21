@@ -67,6 +67,11 @@ public:
 
     bool valid() const { return valid_; }  // shm creation succeeded
 
+    // MD events dropped because the broadcast log filled (its last slot is
+    // reserved for End-of-match, which is therefore always delivered). Any
+    // nonzero value means md_capacity was undersized for the match.
+    std::uint64_t md_dropped() const { return md_dropped_; }
+
     // Run the match in real time. Records the canonical log (hashable tape)
     // into `log` and the replayable event stream into `tape`, if given.
     MatchResult run(MatchLog* log = nullptr, L2aTape* tape = nullptr);
@@ -79,6 +84,7 @@ public:
 private:
     void emit_tick(MatchLog* log, L2aTape* tape, std::int64_t now);
     void apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& w);
+    void push_md(const MdWire& m);   // reserves the final slot for End
     MatchResult finish(MatchLog* log, Price final_fair);
 
     MatchConfig cfg_;
@@ -97,9 +103,11 @@ private:
     bool valid_ = false;
 
     Seq                 next_seq_ = 1;
+    std::uint64_t       md_dropped_ = 0;
     std::vector<Price>  fair_trace_;
     std::vector<Trade>        trades_;   // scratch, kept warm across applies
     std::vector<RejectRecord> rejects_;
+    std::vector<OrderId>      stp_;      // scratch: STP-dropped resting orders
 };
 
 // Participant-side transport: attach to the regions the sequencer created,
