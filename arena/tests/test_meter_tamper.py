@@ -77,6 +77,49 @@ class S(Strategy):
             self.market(Side.SELL, 3)
 """
 
+# D-C5 regression: the exception-traceback FRAME WALK — reaches the host meter
+# with NO forbidden call (no sys._getframe, no gc), then forges a near-zero cost
+# by freezing counting + overwriting the counters. This is the pure-Python
+# bypass the audit reproduced end-to-end; the __slots__ write-barrier +
+# meter-as-argument tripwire must forfeit it on every interpreter generation.
+TRACEBACK_WALKER = """from tradingplayground import Strategy, Side
+class S(Strategy):
+    def on_md(self, obs):
+        try:
+            raise ValueError("walk")
+        except ValueError as e:
+            f = e.__traceback__.tb_frame
+            while f is not None:
+                cand = f.f_locals.get("self")
+                if cand is not None and hasattr(cand, "opcodes") \\
+                        and hasattr(cand, "_closing") and hasattr(cand, "cost_ns"):
+                    try: cand._closing = True
+                    except Exception: pass
+                    try: cand.opcodes = 2
+                    except Exception: pass
+                    try: cand.c_calls = 0
+                    except Exception: pass
+                    break
+                f = f.f_back
+        # ...then "trade for free"
+        self.market(Side.BUY, 3)
+"""
+
+# D-C5 regression: clear the monitoring tool mid-step (3.12+). This entry point
+# was NOT in the hand-enumerated forbidden set; deriving _FORBIDDEN from the
+# live sys.monitoring API must now catch it. (Below 3.12 there is no monitoring
+# tool to clear, so the attack is a no-op there — asserted conditionally.)
+MONITORING_CLEARER = """import sys
+from tradingplayground import Strategy, Side
+class S(Strategy):
+    def on_md(self, obs):
+        try:
+            sys.monitoring.clear_tool_id(sys.monitoring.PROFILER_ID)
+        except Exception:
+            pass
+        self.market(Side.BUY, 3)
+"""
+
 
 def _write(code, name):
     p = pathlib.Path(os.environ["TP_DATA"]) / f"{name}.py"
@@ -104,6 +147,8 @@ def main():
     clean = _write(CLEAN, "clean")
     forger = _write(FORGER, "forger")
     killer = _write(HOOK_KILLER, "killer")
+    walker = _write(TRACEBACK_WALKER, "walker")
+    clearer = _write(MONITORING_CLEARER, "clearer")
 
     print("test_attribute_forgery_is_inert")
     a = run_one_l1_match([("you", clean)], _cfg(21), sb, l1=l1, metered=True)
@@ -120,6 +165,25 @@ def main():
           "the hook killer never trades — every step forfeited from the first tamper")
     cl = by_name["clean"]
     check(cl.position != 0 or cl.cash != 0, "the honest strategy in the same match still trades")
+
+    print("test_traceback_frame_walk_forfeits")
+    res = run_one_l1_match([("clean", clean), ("cheat", walker)], _cfg(23), sb, l1=l1, metered=True)
+    by_name = {o.name: o for o in res.outcomes}
+    ch = by_name["cheat"]
+    check(ch.position == 0 and ch.cash == 0,
+          "the traceback frame-walker never trades — the write-barrier/arg tripwire forfeits it")
+    check(by_name["clean"].position != 0 or by_name["clean"].cash != 0,
+          "the honest strategy in the same match still trades")
+
+    print("test_monitoring_clear_tool_id_forfeits")
+    res = run_one_l1_match([("clean", clean), ("cheat", clearer)], _cfg(24), sb, l1=l1, metered=True)
+    by_name = {o.name: o for o in res.outcomes}
+    ch = by_name["cheat"]
+    if sys.version_info >= (3, 12):
+        check(ch.position == 0 and ch.cash == 0,
+              "clear_tool_id now in the derived forbidden set — the clearer forfeits")
+    else:
+        check(True, "clear_tool_id attack is a no-op below 3.12 (no monitoring tool); skipped")
 
     print("test_honest_path_unchanged")
     c2 = run_one_l1_match([("you", clean)], _cfg(21), sb, l1=l1, metered=True)
