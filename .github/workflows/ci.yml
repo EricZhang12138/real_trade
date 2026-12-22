@@ -14,6 +14,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # GitHub's macOS arm64 runners are capacity-constrained and sometimes never
+    # acquire ("job was not acquired by Runner"); that burns the job timeout
+    # with no logs and no steps. Soft-fail the mac leg: it exercises the arm64
+    # clock path when a runner exists, but the real ARM gate is the Jetson.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
