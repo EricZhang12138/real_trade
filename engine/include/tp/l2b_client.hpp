@@ -39,15 +39,26 @@ namespace net {
 inline void nodelay(int fd) {
     int one = 1;
     ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#ifdef SO_NOSIGPIPE
+    // macOS: a send() to a peer-closed socket raises SIGPIPE and kills the
+    // process by default — a racy teardown (client closes while a gateway
+    // thread flushes) must be an error return, never process death.
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
 }
 inline void recv_timeout(int fd, int ms) {
     timeval tv{ms / 1000, (ms % 1000) * 1000};
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 }
 inline bool write_full(int fd, const void* buf, std::size_t n) {
+#if defined(MSG_NOSIGNAL)
+    constexpr int kFlags = MSG_NOSIGNAL;   // Linux's SIGPIPE suppression
+#else
+    constexpr int kFlags = 0;              // macOS handled via SO_NOSIGPIPE
+#endif
     const char* p = static_cast<const char*>(buf);
     while (n > 0) {
-        const ssize_t k = ::send(fd, p, n, 0);
+        const ssize_t k = ::send(fd, p, n, kFlags);
         if (k <= 0) return false;
         p += k;
         n -= static_cast<std::size_t>(k);

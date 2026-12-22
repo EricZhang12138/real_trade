@@ -12,20 +12,26 @@
 // clock_gettime(CLOCK_MONOTONIC_RAW) so the Mac build stays green. Concrete
 // class, no virtuals: a vtable indirection has no place on the stamp path.
 
-#if !defined(__aarch64__)
 #include <time.h>
-#endif
 
 namespace tp {
 
 class HwClock {
 public:
-    HwClock()
-        : freq_(read_freq()),
-          // ns = ticks * (1e9 / freq) as fixed-point: mult = (1e9 << 32) / freq,
-          // then (ticks * mult) >> 32. One 128-bit multiply per conversion, no
-          // division on the hot path. 1e9 << 32 < 2^62, so the init fits u64.
-          mult_((1'000'000'000ULL << 32) / freq_) {}
+    HwClock() : freq_(read_freq()) {
+        // Virtualized hosts (CI runners, VMs) can expose a zero or absurd
+        // cntfrq_el0 — and (x / 0) on aarch64 silently yields 0, which would
+        // freeze now_ns() at 0 and spin every wall-clock loop forever. If the
+        // frequency is implausible, fall back to clock_gettime at runtime.
+        if (freq_ < 1'000'000ULL || freq_ > 10'000'000'000ULL) {
+            syscall_fallback_ = true;
+            freq_ = 1'000'000'000ULL;
+        }
+        // ns = ticks * (1e9 / freq) as fixed-point: mult = (1e9 << 32) / freq,
+        // then (ticks * mult) >> 32. One 128-bit multiply per conversion, no
+        // division on the hot path. 1e9 << 32 < 2^62, so the init fits u64.
+        mult_ = (1'000'000'000ULL << 32) / freq_;
+    }
 
     // Counter frequency in Hz (cntfrq_el0 on aarch64; 1 GHz on the fallback).
     std::uint64_t freq_hz() const { return freq_; }
@@ -47,14 +53,16 @@ public:
 #else
     // Fallback: raw ticks are already nanoseconds (freq_ = 1 GHz, mult_ = 1.0
     // in fixed-point), so to_ns() is exact identity.
-    static std::uint64_t raw() {
+    static std::uint64_t raw() { return syscall_ns(); }
+    static std::uint64_t raw_relaxed() { return raw(); }
+#endif
+
+    static std::uint64_t syscall_ns() {
         timespec ts;
         clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
         return static_cast<std::uint64_t>(ts.tv_sec) * 1'000'000'000ULL +
                static_cast<std::uint64_t>(ts.tv_nsec);
     }
-    static std::uint64_t raw_relaxed() { return raw(); }
-#endif
 
     // Multiplication by a positive constant preserves order, so now_ns() is
     // monotonic wherever raw() is. Product < 2^101, fits the 128-bit temporary.
@@ -62,7 +70,10 @@ public:
         return static_cast<std::int64_t>(
             (static_cast<unsigned __int128>(ticks) * mult_) >> 32);
     }
-    std::int64_t now_ns() const { return to_ns(raw()); }
+    std::int64_t now_ns() const {
+        if (syscall_fallback_) return static_cast<std::int64_t>(syscall_ns());
+        return to_ns(raw());
+    }
 
 private:
     static std::uint64_t read_freq() {
@@ -76,7 +87,8 @@ private:
     }
 
     std::uint64_t freq_;
-    std::uint64_t mult_;
+    std::uint64_t mult_ = 0;
+    bool syscall_fallback_ = false;
 };
 
 } // namespace tp

@@ -22,7 +22,7 @@ jobs:
       - name: Build
         run: cmake --build engine/build -j4
       - name: Test (includes live shm + TCP matches, goldens, fuzz)
-        run: ctest --test-dir engine/build --output-on-failure
+        run: ctest --test-dir engine/build --output-on-failure --timeout 300
 
   # Lock-free rings, shm, a busy-poll sequencer and adversarial int64 inputs:
   # exactly the code sanitizers exist for. The fuzz test runs under all three.
@@ -51,7 +51,7 @@ jobs:
       - name: Build
         run: cmake --build engine/build -j4
       - name: Test
-        run: ctest --test-dir engine/build --output-on-failure
+        run: ctest --test-dir engine/build --output-on-failure --timeout 600
 
   # Kit (nanobind extension) + the full arena suite. The Python matrix is not
   # cosmetic: 3.10 runs the settrace meter path, 3.13 the sys.monitoring one —
