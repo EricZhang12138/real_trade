@@ -165,3 +165,63 @@ TEST_CASE("l2b: floods drop at the gateway with reason-3 acks, tape unaffected")
     tp::l2a_replay(cfg, {"spammer"}, tape, &replay_log);
     CHECK(replay_log.hash() == log.hash());
 }
+
+// A participant that drops its sockets mid-match must not wedge the gateway:
+// its session loops see the broken fd and return (SIGPIPE-guarded), stop()
+// still joins cleanly, the surviving participant keeps trading, and the tape
+// of what actually happened still replays bit-identically. (Session RECOVERY —
+// re-accepting the same slot — is deliberately out of scope here; the gateway
+// currently refuses a reconnect rather than resuming, which is safe but not yet
+// recoverable. See TODO item 1: L2b-as-a-league needs the reconnect protocol.)
+TEST_CASE("l2b: a participant dropping mid-match leaves the gateway and its peer intact") {
+    tp::MatchConfig cfg = tp::default_config(13);
+    tp::L2aConfig l2 = l2_cfg("/tp_t_l2bD", 80);
+    const std::vector<std::string> names = {"maker", "dropper"};
+
+    tp::L2aEngine eng(cfg, l2, names);
+    REQUIRE(eng.valid());
+    tp::L2bConfig gw;
+    gw.order_port = 47641;
+    gw.md_port = 47642;
+    gw.tokens = {11, 22};
+    tp::L2bGateway gate(l2, gw, 2);
+    REQUIRE(gate.valid());
+    REQUIRE(gate.start());
+
+    std::atomic<bool> failed{false};
+    std::thread maker([&] {
+        NetMaker b;
+        if (!b.connect("127.0.0.1", 47641, 47642, 0, 11)) { failed = true; return; }
+        b.run(2'000'000'000);
+    });
+    // Dropper: take against the maker for the first ~20 ticks (real volume
+    // crosses), then let the client fall out of scope — ~L2bClient closes both
+    // sockets ABRUPTLY with ~60 ticks of the match still to run.
+    std::thread dropper([&] {
+        tp::L2bClient c = tp::L2bClient::connect("127.0.0.1", 47641, 47642, 1, 22);
+        if (!c.valid()) { failed = true; return; }
+        tp::MdWire md;
+        int taken = 0;
+        while (taken < 20) {
+            if (!c.poll_md(md)) continue;
+            if (md.kind == 2) break;                 // match ended before we dropped
+            c.send(tp::OrderWire::market(tp::Side::Buy, 1, 100 + taken));
+            ++taken;
+        }
+        // scope exit -> sockets close mid-match
+    });
+    REQUIRE(gate.wait_ready(5'000));
+
+    tp::MatchLog live_log;
+    tp::L2aTape tape;
+    const tp::MatchResult live = eng.run(&live_log, &tape);
+    maker.join();
+    dropper.join();                              // already gone mid-match
+    gate.stop();                                 // must not hang/crash despite the dead session
+
+    REQUIRE(!failed.load());
+    CHECK(live.total_volume > 0);                // the dropper's takes crossed the maker's quotes before it left
+    tp::MatchLog replay_log;
+    tp::l2a_replay(cfg, names, tape, &replay_log);
+    CHECK(replay_log.hash() == live_log.hash()); // the tape stays coherent across the drop
+}

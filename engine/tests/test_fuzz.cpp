@@ -141,3 +141,39 @@ TEST_CASE("fuzz: 20k adversarial messages hold every invariant, deterministicall
         CHECK(ok);
     }
 }
+
+// clamp_config guards the two int64 outcome factors that are mutable from the
+// Python binding but outside the px/qty reject envelope. Without the clamp,
+// notional*fee_bps with fee_bps=INT64_MAX is signed overflow (UB — CI runs this
+// under UBSan). With it, fee_bps is capped at 100%, so the fee is at most the
+// notional and cash stays finite.
+TEST_CASE("config: out-of-range fee_bps / position_limit are clamped, not overflowing") {
+    MatchConfig cfg = default_config(1);
+    cfg.maker_fee_bps  = INT64_MAX;      // would overflow notional*fee_bps
+    cfg.taker_fee_bps  = INT64_MAX;
+    cfg.position_limit = INT64_MAX;      // would wrap the passes_limit sum
+    MatchCore core(cfg);                 // clamp_config runs in the constructor
+    core.init_agents(2);
+    core.set_fair(10'000);
+
+    std::vector<Trade> tr;
+    std::vector<RejectRecord> rj;
+    SeqMsg rest;                          // agent 0 rests a sell (maker)
+    rest.agent = 0; rest.order.side = Side::Sell; rest.order.type = OrderType::Limit;
+    rest.order.px = 10'000; rest.order.qty = 100;
+    core.apply(rest, tr, rj);
+    SeqMsg cross;                         // agent 1 buys through it (taker)
+    cross.ts = 1; cross.seq = 1; cross.agent = 1;
+    cross.order.side = Side::Buy; cross.order.type = OrderType::Limit;
+    cross.order.px = 10'000; cross.order.qty = 100;
+    core.apply(cross, tr, rj);
+
+    bool filled = false;
+    for (const Trade& t : tr) if (t.qty > 0) filled = true;
+    CHECK(filled);                        // the order crossed (position_limit didn't wrap-reject it)
+    // notional = 10000*100 = 1e6; buyer pays notional + a taker fee capped at
+    // the notional. A finite, sane cash — not an overflowed garbage value.
+    const Cash taker_cash = core.state(1).cash;
+    CHECK(taker_cash <= -1'000'000);
+    CHECK(taker_cash >= -2'000'000);
+}

@@ -39,11 +39,13 @@ struct MatchConfig {
     // Risk
     Qty position_limit = 100;
 
-    // Order validation (reject reason 2 outside these). Bounds chosen so every
-    // downstream product — notional = px*qty, notional*fee_bps, exposure sums,
-    // spread_earned accumulation — provably fits int64 even for adversarial
-    // int64 input, and so the position-limit sum in passes_limit cannot wrap.
-    // px bounds apply to Limit orders only (Market ignores px).
+    // Order validation (reject reason 2 outside these). The px/qty bounds keep
+    // the per-order products in range: notional = px*qty <= 1e12, and the
+    // position-limit sum in passes_limit cannot wrap. The OTHER factors feeding
+    // int64 outcomes — fee_bps and position_limit — are NOT px/qty, so these
+    // bounds don't cover them; both are mutable from the Python binding and are
+    // bounded separately by clamp_config() (below). px bounds apply to Limit
+    // orders only (Market ignores px).
     Price px_min = 1;
     Price px_max = 1'000'000;
     Qty   qty_max = 1'000'000;
@@ -58,5 +60,16 @@ struct MatchConfig {
 };
 
 MatchConfig default_config(std::uint64_t seed);
+
+// Safe ceilings for the knobs that sit outside the px/qty validation envelope
+// but still feed int64 outcome math. Applied by clamp_config() at MatchCore
+// construction (the one choke point every tier passes through), so a config
+// coming from the Python binding — the only mutation path for these — cannot
+// overflow notional*fee_bps or the position-limit sum. Far above any sane
+// season value, so in-range defaults (and the pinned goldens) are untouched.
+inline constexpr std::int64_t kMaxFeeBps        = 10'000;               // 100% of notional
+inline constexpr std::int64_t kMaxPositionLimit = 1'000'000'000'000LL;  // 1e12 units
+
+void clamp_config(MatchConfig& cfg);
 
 } // namespace tp

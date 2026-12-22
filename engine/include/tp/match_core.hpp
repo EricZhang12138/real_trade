@@ -40,7 +40,7 @@ struct SeqMsg {
 // those live in the driver above it. Shared unchanged across all tiers.
 class MatchCore {
 public:
-    explicit MatchCore(MatchConfig cfg) : cfg_(std::move(cfg)) {}
+    explicit MatchCore(MatchConfig cfg) : cfg_(std::move(cfg)) { clamp_config(cfg_); }
 
     void init_agents(int n) { agents_.assign(static_cast<std::size_t>(n), AgentState{}); }
     void set_fair(Price f) { cur_fair_ = f; }         // current fair, for maker metrics
