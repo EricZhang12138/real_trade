@@ -3,10 +3,10 @@
 {% if request.query_params.get('ran') %}<div class="msg">Ran {{ request.query_params.get('ran') }} match(es).</div>{% endif %}
 <form method="post" action="/admin/run-round" style="margin-bottom:14px"><button>Run a round</button></form>
 <table>
- <tr><th>ID</th><th>Seed</th><th>Field</th><th>Winner</th><th></th></tr>
+ <tr><th>ID</th><th>League</th><th>Seed</th><th>Field</th><th>Winner</th><th></th></tr>
  {% for m in matches %}
- <tr><td>{{ m.id }}</td><td class="mono">{{ m.seed }}</td><td>{{ m.n }}</td><td>{{ m.winner }}</td>
+ <tr><td>{{ m.id }}</td><td class="mono">{{ m.league }}</td><td class="mono">{{ m.seed }}</td><td>{{ m.n }}</td><td>{{ m.winner }}</td>
      <td><a href="/match/{{ m.id }}">view</a></td></tr>
- {% else %}<tr><td colspan="5">No matches yet — run a round.</td></tr>{% endfor %}
+ {% else %}<tr><td colspan="6">No matches yet — run a round.</td></tr>{% endfor %}
 </table>
 {% endblock %}

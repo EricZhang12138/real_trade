@@ -13,7 +13,7 @@ from sqlalchemy import func
 from starlette.middleware.sessions import SessionMiddleware
 
 from .. import backtest, review, scheduler, validation
-from ..config import SANDBOX_BACKEND, STEP_TIMEOUT_S
+from ..config import DEFAULT_LEAGUE, LEAGUES, SANDBOX_BACKEND, STEP_TIMEOUT_S
 from ..db import get_session, init_db
 from ..models import ACTIVE, RETIRED, VALIDATED, Match, Participant, Rating, Strategy, User
 from ..sandbox import get_sandbox
@@ -67,31 +67,43 @@ def home():
     return RedirectResponse("/leaderboard", status_code=303)
 
 
+def _league(league: str) -> str:
+    return league if league in LEAGUES else DEFAULT_LEAGUE
+
+
 @app.get("/leaderboard", response_class=HTMLResponse)
-def leaderboard(request: Request, msg: str = "", db=Depends(get_db)):
+def leaderboard(request: Request, msg: str = "", league: str = DEFAULT_LEAGUE,
+                db=Depends(get_db)):
+    league = _league(league)
     rows = (db.query(Strategy.name.label("name"), User.email.label("email"),
                      Rating.rating.label("rating"), Rating.matches_played.label("played"),
                      Rating.avg_profit.label("avg_profit"))
-            .join(Rating, Rating.strategy_id == Strategy.id)
+            .join(Rating, (Rating.strategy_id == Strategy.id) & (Rating.league == league))
             .join(User, User.id == Strategy.owner_id)
             .filter(Strategy.status == ACTIVE)
             .order_by(Rating.rating.desc()).all())
-    return templates.TemplateResponse(request, "leaderboard.html", _ctx(request, db, rows=rows, msg=msg))
+    return templates.TemplateResponse(
+        request, "leaderboard.html",
+        _ctx(request, db, rows=rows, msg=msg, league=league, leagues=LEAGUES))
 
 
 @app.get("/leaderboard/mm", response_class=HTMLResponse)
-def mm_board(request: Request, db=Depends(get_db)):
-    # Second board (PRD): rank liquidity provision by spread earned + volume quoted.
+def mm_board(request: Request, league: str = DEFAULT_LEAGUE, db=Depends(get_db)):
+    # Second board (PRD): rank liquidity provision by spread earned + volume
+    # quoted — per league, like every other number here [D-LG4].
+    league = _league(league)
     rows = (db.query(Strategy.name.label("name"), User.email.label("email"),
                      func.coalesce(func.sum(Participant.spread_earned), 0).label("spread"),
                      func.coalesce(func.sum(Participant.maker_volume), 0).label("volume"),
                      func.count(Participant.id).label("matches"))
             .join(User, User.id == Strategy.owner_id)
             .join(Participant, Participant.strategy_id == Strategy.id)
-            .filter(Strategy.status == ACTIVE)
+            .join(Match, Match.id == Participant.match_id)
+            .filter(Strategy.status == ACTIVE, Match.league == league)
             .group_by(Strategy.id, Strategy.name, User.email)
             .order_by(func.sum(Participant.spread_earned).desc()).all())
-    return templates.TemplateResponse(request, "mm_board.html", _ctx(request, db, rows=rows))
+    return templates.TemplateResponse(
+        request, "mm_board.html", _ctx(request, db, rows=rows, league=league, leagues=LEAGUES))
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -161,7 +173,8 @@ def upload(request: Request, name: str = Form(...), code: str = Form(...), db=De
     st = Strategy(owner_id=user.id, name=name, code=code, status=VALIDATED)
     db.add(st)
     db.flush()
-    st.rating = Rating(strategy_id=st.id, rating=1000.0)
+    for lg in LEAGUES:   # one rating per league — tiers never share a board
+        db.add(Rating(strategy_id=st.id, league=lg, rating=1000.0))
     db.commit()
     return RedirectResponse("/mine?msg=Validated+" + name + "+%E2%80%94+not+competing+yet", status_code=303)
 
@@ -201,16 +214,21 @@ def matches(request: Request, db=Depends(get_db)):
     data = []
     for m in ms:
         parts = m.participants                       # ordered by rank; forces load in-session
-        data.append({"id": m.id, "seed": m.seed, "status": m.status,
+        data.append({"id": m.id, "seed": m.seed, "status": m.status, "league": m.league,
                      "n": len(parts), "winner": parts[0].name if parts else "-"})
     return templates.TemplateResponse(request, "matches.html", _ctx(request, db, matches=data))
 
 
 @app.post("/admin/run-round")
 def run_round(request: Request, db=Depends(get_db)):
-    created = scheduler.schedule_round(db, get_sandbox(SANDBOX_BACKEND),
-                                       round_seed=db.query(Match).count() + 1,
-                                       players_per_match=3, repeats=1, steps=1500)
+    # One round per league: the same ACTIVE strategies compete under every
+    # physics; each round rates only its own league's board.
+    created = []
+    for lg in LEAGUES:
+        created += scheduler.schedule_round(db, get_sandbox(SANDBOX_BACKEND),
+                                            round_seed=db.query(Match).count() + 1,
+                                            players_per_match=3, repeats=1, steps=1500,
+                                            league=lg)
     return RedirectResponse(f"/matches?ran={len(created)}", status_code=303)
 
 
@@ -253,7 +271,8 @@ def match_detail(mid: int, request: Request, db=Depends(get_db)):
         chart = None
     parts_data = [{"rank": p.rank, "name": p.name, "position": p.position, "pnl": p.pnl}
                   for p in parts]
-    info = {"id": m.id, "seed": m.seed, "final_fair": m.final_fair, "steps": m.steps}
+    info = {"id": m.id, "seed": m.seed, "final_fair": m.final_fair, "steps": m.steps,
+            "league": m.league, "runtime": m.runtime}
     return templates.TemplateResponse(
         request, "match.html", _ctx(request, db, m=info, parts=parts_data, chart=chart))
 
@@ -286,10 +305,14 @@ def match_log_preview(mid: int, request: Request, db=Depends(get_db)):
                 header = json.loads(line)
             elif len(steps) < PREVIEW_ROWS:
                 rec = json.loads(line)
-                if "t" in rec:
+                if "t" in rec:                               # L0 step row
                     steps.append(rec)
+                elif rec.get("k") in ("tk", "t2"):           # L1/L2a tick row
+                    steps.append({"t": rec.get("ts", 0), "fair": rec.get("fair", 0),
+                                  "b": rec.get("b", []), "a": rec.get("a", []),
+                                  "x": [], "r": []})
     info = {"id": m.id, "seed": m.seed, "steps": m.steps, "log_hash": m.log_hash,
-            "shown": len(steps), "total": total}
+            "shown": len(steps), "total": total, "league": m.league}
     return templates.TemplateResponse(
         request, "log_preview.html", _ctx(request, db, m=info, header=header, steps=steps))
 
@@ -306,7 +329,7 @@ def datasets(request: Request, db=Depends(get_db)):
     ms = (db.query(Match).filter(Match.status == "done", Match.log_path != "")
           .order_by(Match.id.desc()).limit(100).all())
     data = [{"id": m.id, "seed": m.seed, "steps": m.steps, "log_hash": m.log_hash,
-             "size": _file_size(m.log_path)} for m in ms]
+             "league": m.league, "size": _file_size(m.log_path)} for m in ms]
     return templates.TemplateResponse(request, "datasets.html", _ctx(request, db, matches=data))
 
 

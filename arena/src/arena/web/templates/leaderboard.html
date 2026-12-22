@@ -1,5 +1,14 @@
-{% extends "base.html" %}{% block body %}
+{% extends "base.html" %}{% macro league_tabs(base) -%}
+<div style="margin:6px 0 12px;display:flex;gap:8px">
+ {% for lg in leagues %}
+ <a href="{{ base }}?league={{ lg }}" style="padding:4px 12px;border-radius:999px;border:1px solid var(--border);
+    text-decoration:none;{% if lg == league %}background:var(--accent,#2563eb);color:#fff;border-color:transparent{% endif %}">
+   {{ {'l0':'L0 · round','l1m':'L1 · metered'}[lg] }}</a>
+ {% endfor %}
+</div>
+{%- endmacro %}{% block body %}
 <h1>Leaderboard</h1>
+{{ league_tabs('/leaderboard') }}
 {% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
 <table>
  <tr><th>#</th><th>Strategy</th><th>Owner</th><th>Rating</th><th>Played</th><th>Avg profit</th></tr>
@@ -7,6 +16,6 @@
  <tr><td>{{ loop.index }}</td><td>{{ r.name }}</td><td>{{ r.email }}</td>
      <td>{{ "%.0f"|format(r.rating) }}</td><td>{{ r.played }}</td>
      <td>{{ "%.0f"|format(r.avg_profit) }}</td></tr>
- {% else %}<tr><td colspan="6">No active strategies yet.</td></tr>{% endfor %}
+ {% else %}<tr><td colspan="6">No active strategies in this league yet.</td></tr>{% endfor %}
 </table>
 {% endblock %}

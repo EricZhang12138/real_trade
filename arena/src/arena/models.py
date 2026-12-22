@@ -39,16 +39,19 @@ class Strategy(Base):
     status: Mapped[str] = mapped_column(String(20), default=VALIDATED)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     owner: Mapped["User"] = relationship(back_populates="strategies")
-    rating: Mapped["Rating"] = relationship(back_populates="strategy", uselist=False)
+    ratings: Mapped[list["Rating"]] = relationship(back_populates="strategy")
 
 
 class Rating(Base):
+    """Per-(strategy, league) rating — tiers are separate competitions, so a
+    strategy carries one row per league (docs/arena-leagues-design.md D-LG2)."""
     __tablename__ = "ratings"
     strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id"), primary_key=True)
+    league: Mapped[str] = mapped_column(String(8), primary_key=True, default="l0")
     rating: Mapped[float] = mapped_column(Float, default=1000.0)
     matches_played: Mapped[int] = mapped_column(Integer, default=0)
     avg_profit: Mapped[float] = mapped_column(Float, default=0.0)
-    strategy: Mapped["Strategy"] = relationship(back_populates="rating")
+    strategy: Mapped["Strategy"] = relationship(back_populates="ratings")
 
 
 class Match(Base):
@@ -56,6 +59,10 @@ class Match(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     seed: Mapped[int] = mapped_column(BigInteger)
     steps: Mapped[int] = mapped_column(Integer)
+    league: Mapped[str] = mapped_column(String(8), default="l0")
+    # The CPython that metered the match (l1m) — metered costs are version-
+    # canonical [D-C2], so the board's unit of account is pinned and auditable.
+    runtime: Mapped[str] = mapped_column(String(40), default="")
     status: Mapped[str] = mapped_column(String(20), default="done")
     final_fair: Mapped[int] = mapped_column(BigInteger, default=0)
     log_hash: Mapped[str] = mapped_column(String(32), default="")   # uint64 as string

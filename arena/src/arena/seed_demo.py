@@ -3,7 +3,7 @@ scheduling rounds, print the leaderboard. Run:
     PYTHONPATH=arena/src python -m arena.seed_demo
 """
 from . import scheduler, validation
-from .config import SANDBOX_BACKEND
+from .config import LEAGUES, SANDBOX_BACKEND
 from .db import get_session, init_db
 from .models import ACTIVE, RETIRED, Rating, Strategy, User
 from .sandbox import get_sandbox
@@ -59,7 +59,8 @@ def upload(session, email, name, code, sandbox):
     st = Strategy(owner_id=user.id, name=name, code=code, version=1, status=ACTIVE)
     session.add(st)
     session.flush()
-    st.rating = Rating(strategy_id=st.id, rating=1000.0)
+    for lg in LEAGUES:   # one rating per league — tiers never share a board
+        session.add(Rating(strategy_id=st.id, league=lg, rating=1000.0))
     session.commit()
     return st
 
@@ -79,15 +80,20 @@ def main():
         created = scheduler.schedule_round(session, sandbox, round_seed=100 + r,
                                            players_per_match=2, repeats=2, steps=1500)
         total += len(created)
-    print(f"  ran {total} matches")
+    print(f"  ran {total} l0 matches")
+    created = scheduler.schedule_round(session, sandbox, round_seed=200,
+                                       players_per_match=2, repeats=1, steps=600,
+                                       league="l1m")
+    print(f"  ran {len(created)} l1m (metered) matches")
 
-    print("\nLeaderboard:")
-    print(f"  {'rank':<4} {'strategy':<14} {'rating':>7} {'played':>7} {'avg profit':>12}")
-    rows = (session.query(Strategy, Rating)
-            .join(Rating, Rating.strategy_id == Strategy.id)
-            .order_by(Rating.rating.desc()).all())
-    for i, (st, rat) in enumerate(rows, 1):
-        print(f"  {i:<4} {st.name:<14} {rat.rating:>7.0f} {rat.matches_played:>7} {rat.avg_profit:>12.0f}")
+    for lg in LEAGUES:
+        print(f"\nLeaderboard [{lg}]:")
+        print(f"  {'rank':<4} {'strategy':<14} {'rating':>7} {'played':>7} {'avg profit':>12}")
+        rows = (session.query(Strategy, Rating)
+                .join(Rating, (Rating.strategy_id == Strategy.id) & (Rating.league == lg))
+                .order_by(Rating.rating.desc()).all())
+        for i, (st, rat) in enumerate(rows, 1):
+            print(f"  {i:<4} {st.name:<14} {rat.rating:>7.0f} {rat.matches_played:>7} {rat.avg_profit:>12.0f}")
 
 
 if __name__ == "__main__":

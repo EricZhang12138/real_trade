@@ -1,5 +1,14 @@
-{% extends "base.html" %}{% block body %}
+{% extends "base.html" %}{% macro league_tabs(base) -%}
+<div style="margin:6px 0 12px;display:flex;gap:8px">
+ {% for lg in leagues %}
+ <a href="{{ base }}?league={{ lg }}" style="padding:4px 12px;border-radius:999px;border:1px solid var(--border);
+    text-decoration:none;{% if lg == league %}background:var(--accent,#2563eb);color:#fff;border-color:transparent{% endif %}">
+   {{ {'l0':'L0 · round','l1m':'L1 · metered'}[lg] }}</a>
+ {% endfor %}
+</div>
+{%- endmacro %}{% block body %}
 <h1>Market-making board</h1>
+{{ league_tabs('/leaderboard/mm') }}
 <p style="color:var(--muted);font-size:13px">Ranks liquidity provision: <b>spread earned</b> (maker edge
  vs. the hidden fair value) and <b>volume quoted</b> (volume filled as the maker), summed across matches.</p>
 <table>

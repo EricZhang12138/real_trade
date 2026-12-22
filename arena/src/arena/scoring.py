@@ -23,24 +23,29 @@ def elo_deltas(ranked, k=24):
     return deltas
 
 
-def apply_match(session, group, res, house_bots):
-    """Update ratings for the player strategies in `group` from a MatchResult."""
+def league_rating(session, strategy_id, league):
+    """Get-or-create the (strategy, league) rating row — tiers are separate
+    competitions, so each league carries its own Elo [D-LG2]."""
+    r = session.get(Rating, (strategy_id, league))
+    if r is None:
+        r = Rating(strategy_id=strategy_id, league=league,
+                   rating=1000.0, matches_played=0, avg_profit=0.0)
+        session.add(r)
+    return r
+
+
+def apply_match(session, group, res, house_bots, league="l0"):
+    """Update this league's ratings for the player strategies in `group`."""
     seat_to_strategy = {house_bots + k: st for k, st in enumerate(group)}
-    entries = []  # (strategy, rank, pnl)
+    entries = []  # (strategy, rating_row, rank, pnl)
     for o in res.outcomes:
         st = seat_to_strategy.get(o.id)
         if st is not None:
-            entries.append((st, o.rank, o.pnl))
+            entries.append((st, league_rating(session, st.id, league), o.rank, o.pnl))
 
-    for st, _, _ in entries:            # ensure a Rating row exists
-        if st.rating is None:
-            st.rating = Rating(strategy_id=st.id, rating=1000.0, matches_played=0, avg_profit=0.0)
-            session.add(st.rating)
-
-    ranked = [(st.id, st.rating.rating, rank) for (st, rank, _) in entries]
+    ranked = [(st.id, r.rating, rank) for (st, r, rank, _) in entries]
     deltas = elo_deltas(ranked)
-    for st, rank, pnl in entries:
-        r = st.rating
+    for st, r, rank, pnl in entries:
         r.rating += deltas.get(st.id, 0.0)
         r.avg_profit = (r.avg_profit * r.matches_played + pnl) / (r.matches_played + 1)
         r.matches_played += 1

@@ -54,7 +54,7 @@ def test_schedule_and_score():
                 f"        for o in obs.own_orders: self.cancel(o.id)\n"
                 f"        self.limit(Side.BUY, obs.signal-{hs}, 5); self.limit(Side.SELL, obs.signal+{hs}, 5)\n")
         st = Strategy(owner_id=u.id, name=name, code=code, status=ACTIVE); s.add(st); s.flush()
-        st.rating = Rating(strategy_id=st.id, rating=1000.0)
+        s.add(Rating(strategy_id=st.id, rating=1000.0))   # league defaults to l0
     s.commit()
 
     created = scheduler.schedule_round(s, sb, round_seed=7, players_per_match=3, repeats=1, steps=800)
