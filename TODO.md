@@ -20,6 +20,10 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
   (the league plumbing from `arena-leagues-design.md` is ready for new league ids).
 - Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, private-signal MD,
   gateway ingress timestamps, UDP/multicast market data.
+- **Session reconnect/resume** — the gateway latches a participant's order/MD slot on hello and never
+  releases it, so a client that drops mid-match cannot rejoin (it is cleanly *refused*, not resumed; a
+  regression test now pins that the gateway + its peer survive the drop). Real players will disconnect;
+  resume-vs-restart + MD resync is a protocol decision that shapes with the submission model.
 - L2b legal/safety stance: remote connections revisit the PRD's isolation + legal position.
 
 ## 2 · L2a D5 isolation hardening (needs the operator at the Jetson — sudo)
@@ -35,13 +39,31 @@ Acceptance already passed un-hardened; this is jitter quality (t2t p99 ~8 µs to
 
 ## 3 · Open-beta deploy checklist (M4 remainder — product/ops/legal, not code)
 
-- [ ] Linux hosting running the **gVisor** sandbox (`TP_SANDBOX=gvisor`; guard already fails closed).
+Code groundwork landed in the Dec-2026 audit remediation: `TP_ENV=prod` now **fails closed** when the
+session secret is a dev default or the sandbox isn't gVisor (`config.check_prod_config`); the session key
+is env-sourced (`TP_SESSION_SECRET`), `/admin/run-round` is auth-gated (`TP_ADMIN_EMAILS` in prod),
+cookies are `SameSite=lax`/`Secure`-in-prod; additive DB migrations run on startup; a tripped-meter
+forfeit is now persisted (`Participant.cheat`). The **D-C5 metering bypass** (exception-traceback frame
+walk + the missed `sys.monitoring` mutators) is closed and regression-tested on both meter paths. What
+remains is genuinely product/ops/legal:
+
+- [ ] Linux hosting running the **gVisor** sandbox (`TP_SANDBOX=gvisor`; guard fails closed, and prod now
+      refuses to boot on the subprocess sandbox). Add a web container / ASGI server / TLS + reverse proxy
+      (none exist yet; `docker-compose.yml` is Postgres-only).
 - [ ] **Security review** of the isolation (PRD gate). Include: the metering redundancy audit backstop
-      (re-run sampled `l1m` matches, require identical tape hashes — covers the documented ctypes-level
-      residual), and the L2b deploy posture (TLS, kill-switch, DDoS).
-- [ ] Email provider + **magic-link** sign-up (replace dev email-only auth); Postgres as the prod DB.
+      (re-run sampled `l1m` matches, require identical tape hashes — covers the ctypes-level residual that
+      remains after the frame-walk fix), and the L2b deploy posture (TLS, kill-switch, DDoS).
+- [ ] **Abuse controls**: rate-limit the untrusted-code endpoints (`/upload`, `/backtest`) and cap body
+      size — currently unbounded per-IP. (CSRF is partly blunted by `SameSite`, but a token is still TODO.)
+- [ ] Email provider + **magic-link** sign-up with a verified identity (replace the spoofable dev
+      email-only auth); Postgres as the prod DB.
 - [ ] **Targets** set for activation / retention / ranking quality / reliability, and instrumented.
-- [ ] Legal sign-off on "game, not gambling / adults-only / minimal data" positioning.
+- [ ] Legal sign-off on "game, not gambling / adults-only / minimal data" positioning (record consent,
+      not just an unchecked box).
+
+**Testing/CI gaps worth closing (not deploy-gating):** no Jetson/aarch64 leg in CI (determinism's ARM
+gate is manual — a QEMU-user golden run would automate it); the cross-*process* shm ring is only
+exercised in `bench_ring`, never under `ctest`/TSan.
 
 ---
 

@@ -74,7 +74,9 @@ created) · `Participant`(match, strategy|bot_name, seat, position, cash, pnl, r
 `Rating`(strategy, rating, matches_played, avg_profit) · logs stored as files, path on `Match`.
 
 ## 8. Web / API (FastAPI + Jinja, server-rendered)
-- **Accounts:** email + magic-link; in dev the link is logged, not emailed. Adults-only checkbox.
+- **Accounts:** dev auth is **email-only** — find-or-create a user by the submitted email plus an
+  adults-only checkbox (no password, no link). Magic-link delivery + a verified identity is a deploy
+  item (TODO item 3); it is **not** built yet, so dev auth is spoofable by design and dev-only.
 - **Pages:** upload (replaces your one active strategy) · leaderboard · your matches · match detail
   (pnl-over-time from the log, trades, **download log**).
 - **API:** `POST /upload`, `GET /leaderboard`, `GET /matches`, `GET /match/{id}`, `GET /match/{id}/log`.
@@ -84,7 +86,7 @@ created) · `Participant`(match, strategy|bot_name, seat, position, cash, pnl, r
 |---|---|---|
 | sandbox | `SubprocessSandbox` (rlimits+timeout) | gVisor container |
 | database | SQLite | Postgres (same SQLAlchemy models) |
-| email | magic-link logged | real delivery |
+| auth | **email-only** (find-or-create by email + adult checkbox; no link yet) | magic-link delivery (TODO item 3) |
 | scheduler | `schedule_round()` on demand | cron / queue worker |
 
 ## 10. Tests / done-when

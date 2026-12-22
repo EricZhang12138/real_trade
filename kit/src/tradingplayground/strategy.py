@@ -1,5 +1,20 @@
 """The strategy interface players implement."""
+import operator
+
 from ._core import Action, NewOrder, Side, OrderType
+
+
+def _ticks(name, v):
+    """Prices and qtys are integer ticks (determinism contract) — a float order
+    would silently truncate and desync a replay. Accept anything implementing the
+    integer protocol (int, numpy ints) via operator.index; reject floats/other
+    with a clear error, as strategy-kit-design.md §3 promises."""
+    try:
+        return operator.index(v)
+    except TypeError:
+        raise TypeError(
+            f"{name} must be an integer number of ticks, not {type(v).__name__} ({v!r})"
+        ) from None
 
 
 class Strategy:
@@ -34,13 +49,13 @@ class Strategy:
 
     # ---- helpers for use inside on_step ---------------------------------
     def limit(self, side: Side, px: int, qty: int):
-        self._orders.append(NewOrder(side, OrderType.LIMIT, int(px), int(qty)))
+        self._orders.append(NewOrder(side, OrderType.LIMIT, _ticks("px", px), _ticks("qty", qty)))
 
     def market(self, side: Side, qty: int):
-        self._orders.append(NewOrder(side, OrderType.MARKET, 0, int(qty)))
+        self._orders.append(NewOrder(side, OrderType.MARKET, 0, _ticks("qty", qty)))
 
     def cancel(self, order_id: int):
-        self._cancels.append(int(order_id))
+        self._cancels.append(_ticks("order_id", order_id))
 
     # ---- internal: called by the C++ engine adapter --------------------
     def _on_start(self, config, agent_id):

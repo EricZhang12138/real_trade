@@ -1,5 +1,8 @@
 # build artifacts
 engine/build/
+engine/build-asan/
+engine/build-tsan/
+engine/build-*/
 kit/build/
 .venv/
 

@@ -14,6 +14,13 @@ pip install ./kit
 
 This builds a small native extension from source. (Prebuilt wheels come later.)
 
+> **Editing the kit itself?** `pip install ./kit` installs a *copy* (not an editable/`-e`
+> install), so changes to the kit's own Python or C++ sources don't take effect until you
+> reinstall: `pip install ./kit --force-reinstall --no-deps`. Prefer that over copying the
+> built `_core*.so` into your venv by hand — on macOS an unsigned copied `.so` trips code-signing
+> (AMFI) and the interpreter is killed; the pip route self-signs it. (Writing *strategies* needs
+> none of this — only editing the kit package does.)
+
 ## 2. Write your first strategy
 
 A strategy is a Python class with one method, `on_step`, called once per step.

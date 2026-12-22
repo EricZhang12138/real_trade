@@ -8,6 +8,13 @@ explanation, press ▶ to follow one order end-to-end.
 This doc tells you three things per tier: *what it is*, *the key design decisions and why*, and *which
 parts of the code make it real* — plus the measured numbers that prove each one works.
 
+> **On the numbers below.** The latencies, race outcomes and Elo spreads quoted here are representative
+> readings from specific runs on the dev hardware (Jetson Orin Nano / this Mac) via the named harnesses
+> (`l2a_race`, `l2b_race`, `bench_ring`, `bench_clock`, `test_leagues`) — reproduce them by running those,
+> not by reading a constant. They are *not* CI-asserted: the automated tests pin the deterministic golden
+> hashes and the *relational* facts (e.g. tighter code out-Elos its wasteful twin; a handicapped sniper
+> loses), not these exact magnitudes, which move with hardware and CPython version.
+
 ---
 
 ## 0 · The one idea everything hangs on
