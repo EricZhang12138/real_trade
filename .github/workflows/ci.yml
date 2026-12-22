@@ -18,10 +18,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
+        timeout-minutes: 4
         run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
       - name: Build
+        timeout-minutes: 8
         run: cmake --build engine/build -j4
+      - name: Clock probe (VM counters are weird; see tp/clock.hpp)
+        timeout-minutes: 2
+        run: ./engine/build/bench_clock | head -6
       - name: Test (includes live shm + TCP matches, goldens, fuzz)
+        timeout-minutes: 8
         run: ctest --test-dir engine/build --output-on-failure --timeout 300
 
   # Lock-free rings, shm, a busy-poll sequencer and adversarial int64 inputs:

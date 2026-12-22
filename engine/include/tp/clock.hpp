@@ -21,9 +21,12 @@ public:
     HwClock() : freq_(read_freq()) {
         // Virtualized hosts (CI runners, VMs) can expose a zero or absurd
         // cntfrq_el0 — and (x / 0) on aarch64 silently yields 0, which would
-        // freeze now_ns() at 0 and spin every wall-clock loop forever. If the
-        // frequency is implausible, fall back to clock_gettime at runtime.
-        if (freq_ < 1'000'000ULL || freq_ > 10'000'000'000ULL) {
+        // freeze now_ns() at 0 and spin every wall-clock loop forever. A VM
+        // can also report a sane frequency while the counter itself never
+        // advances — equally fatal, so probe advancement too (once per
+        // process; see counter_advances). Fall back to clock_gettime if
+        // either check fails.
+        if (freq_ < 1'000'000ULL || freq_ > 10'000'000'000ULL || !counter_advances()) {
             syscall_fallback_ = true;
             freq_ = 1'000'000'000ULL;
         }
@@ -76,6 +79,24 @@ public:
     }
 
 private:
+    // One-time per process: does the architectural counter actually move
+    // across 200 µs of real (syscall-clock) time? Static so the probe cost is
+    // paid once, not per HwClock construction (busy_wait helpers construct
+    // these freely).
+    static bool counter_advances() {
+#if defined(__aarch64__)
+        static const bool ok = [] {
+            const std::uint64_t a = raw();
+            const std::uint64_t t0 = syscall_ns();
+            while (syscall_ns() - t0 < 200'000ULL) {}
+            return raw() != a;
+        }();
+        return ok;
+#else
+        return true;
+#endif
+    }
+
     static std::uint64_t read_freq() {
 #if defined(__aarch64__)
         std::uint64_t f;
