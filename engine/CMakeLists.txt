@@ -19,6 +19,7 @@ add_library(tp_core
   src/engine.cpp
   src/l1_engine.cpp
   src/l2a_engine.cpp
+  src/l2b_gateway.cpp
   src/config.cpp
 )
 target_include_directories(tp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -45,6 +46,10 @@ if(PROJECT_IS_TOP_LEVEL)
   add_executable(l2a_race apps/l2a_race.cpp)
   target_link_libraries(l2a_race PRIVATE tp_core)
 
+  # L2b acceptance harness: serve (engine+gateway) / client (remote sniper).
+  add_executable(l2b_race apps/l2b_race.cpp)
+  target_link_libraries(l2b_race PRIVATE tp_core Threads::Threads)
+
   # Tests (zero-dependency harness in tests/tp_test.hpp).
   enable_testing()
   add_executable(tp_tests
@@ -58,6 +63,7 @@ if(PROJECT_IS_TOP_LEVEL)
     tests/test_clock.cpp
     tests/test_ring.cpp
     tests/test_l2a.cpp
+    tests/test_l2b.cpp
   )
   target_include_directories(tp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(tp_tests PRIVATE tp_core Threads::Threads)

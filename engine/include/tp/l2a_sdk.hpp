@@ -50,15 +50,13 @@ struct FillMd {
     Side side = Side::Buy;  // your side of the trade
 };
 
-class L2aBot {
+// Transport-generic bot loop: the same strategy code runs over shm (L2a,
+// ClientT = L2aClient) or TCP (L2b, ClientT = L2bClient) — both clients expose
+// send / poll_md / poll_ack. Tier-specific connect lives in the subclasses.
+template <class ClientT>
+class BasicBot {
 public:
-    virtual ~L2aBot() = default;
-
-    bool connect(const L2aConfig& l2, int participant) {
-        c_ = L2aClient::connect(l2, participant);
-        id_ = participant;
-        return c_.valid();
-    }
+    virtual ~BasicBot() = default;
 
     // Busy-poll until the end-of-match MD. Acks drain before each feed event,
     // so on_tick always sees the freshest private state. Returns true on a
@@ -119,6 +117,11 @@ protected:
 
     int id() const { return id_; }
 
+    void adopt(ClientT c, int id) {
+        c_ = std::move(c);
+        id_ = id;
+    }
+
     // Spin for a declared handicap (experiments / fairness tests). Real bots
     // simply have no reason to call this.
     static void busy_wait_ns(std::int64_t ns) {
@@ -126,6 +129,8 @@ protected:
         const std::int64_t until = clk.now_ns() + ns;
         while (clk.now_ns() < until) {}
     }
+
+    ClientT c_;
 
 private:
     void drain_acks() {
@@ -145,8 +150,16 @@ private:
         }
     }
 
-    L2aClient c_;
     int id_ = -1;
+};
+
+// Tier L2a: the shm transport.
+class L2aBot : public BasicBot<L2aClient> {
+public:
+    bool connect(const L2aConfig& l2, int participant) {
+        adopt(L2aClient::connect(l2, participant), participant);
+        return c_.valid();
+    }
 };
 
 } // namespace tp
