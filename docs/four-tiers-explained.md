@@ -1,0 +1,291 @@
+# The four execution tiers, explained
+
+Dec 22, 2026 · A guided tour for a beginner-to-midlevel engineer. All four tiers are built, tested, and
+racing. **Open [`Diagram/trading-tiers-map.html`](Diagram/trading-tiers-map.html) in a browser alongside
+this doc** — it's the same story as an interactive picture: pick a tier tab, hover any box for its
+explanation, press ▶ to follow one order end-to-end.
+
+This doc tells you three things per tier: *what it is*, *the key design decisions and why*, and *which
+parts of the code make it real* — plus the measured numbers that prove each one works.
+
+---
+
+## 0 · The one idea everything hangs on
+
+A matching engine is **deterministic given the sequence of messages it receives**. Feed it the same orders
+in the same order, and the same trades happen, every time. The only genuinely unpredictable thing in a real
+market is *when* each message arrives.
+
+So the whole system is one shared core plus four interchangeable "drivers", and each driver answers exactly
+one question differently: **who gets to be first?**
+
+```
+                           ┌───────────────── the only thing that varies ─────────────────┐
+                           │                                                              │
+  participant ──msg──▶  DRIVER: assigns each message its place in line, as (ts, seq)      │
+                           │   L0: dice (seeded shuffle)      L2a: hardware clock at pull │
+                           │   L1: virtual arrival time       L2b: whenever the wire lands it
+                           ▼
+                     ┌───────────┐     ┌──────────────────────────────────────────┐
+                     │ Sequencer │────▶│  MATCH CORE  (same bytes in every tier)  │
+                     │ (ts, seq) │     │  validate → book: price-time match       │
+                     └───────────┘     │  → fees + settle → tape (FNV-1a hash)    │
+                                       └──────────────────────────────────────────┘
+```
+
+| Tier | Clock | Transport | "Fast" means | Reproduce a match by | Language |
+|---|---|---|---|---|---|
+| **L0** Round | virtual, lock-step | in-process / sandbox pipe | nothing (by design) | seed | Python |
+| **L1** Modeled | virtual, event-driven | one event queue | *doing less work* | seed | Python |
+| **L2a** You-host | real (ARM timer) | shared-memory rings | real tick-to-trade, equal HW | recorded tape | C++ |
+| **L2b** They-host | real (ARM timer) | TCP over a real wire | tick-to-trade **+ the wire** | recorded tape | C++ |
+
+Two vocabulary items used throughout:
+
+- **Tick-to-trade** — the time from "new market data appears" to "your order reaches the matcher". The
+  thing every tier above L0 is really measuring.
+- **Pick-off** — market data moves, a market maker's resting quote is now mispriced ("stale"), and whoever
+  reaches it first trades at the old price for near-free profit. Pick-off races are the purest test of
+  latency, so every tier's acceptance test is some form of pick-off race.
+
+---
+
+## 1 · The shared core (identical in all four tiers)
+
+Everything below was written once and is reused byte-for-byte by every tier. If you understand this
+section, each tier is "just" a new way to feed it.
+
+```
+            apply(ts, seq, msg)          one message at a time, in (ts, seq) order
+                    │
+   ┌────────────────▼───────────────────────────────────────────────┐
+   │ 1 validate   px/qty bounds, position limit → reject w/ reason  │
+   │ 2 match      against the book: price-time priority             │
+   │ 3 settle     cash/position both sides, maker/taker fees        │
+   │ 4 record     one JSONL line → running FNV-1a hash (the tape)   │
+   └────────────────────────────────────────────────────────────────┘
+```
+
+**Price-time priority** (the book's one rule): best price trades first; at the same price, whoever *arrived
+earlier* trades first. That second clause is why the driver's (ts, seq) assignment is the entire game.
+
+```
+      BIDS (buy)              ASKS (sell)
+   10'000 × 5  ◀ best    ▶  10'020 × 3   ← an incoming "buy at 10'030"
+   9'990  × 2               10'030 × 7      fills 10'020 first (better price),
+                                            then 10'030 — FIFO within each price
+```
+
+**The determinism contract** — the product's defining property is that any match can be re-run
+bit-identically. Three rules make that true:
+
+1. **Integers only** on anything that affects an outcome. No floats, ever — floating point rounds
+   differently across compilers/CPUs. Division uses one fixed rule (`round_div`, round-half-to-even).
+2. **All randomness is seeded** and split into named streams (`market`, `agent:3`, `match:shuffle`…) so
+   adding a consumer never shifts anyone else's numbers.
+3. **Everything is hashed as it happens.** Every record mixes into an FNV-1a hash — the match's
+   fingerprint. Tests pin "golden" hashes; if any change lands that alters any outcome anywhere, a golden
+   test screams. (Proven portable: the same hashes come out of an x86-ish Mac and an ARM Jetson.)
+
+| Part | File | One-liner |
+|---|---|---|
+| Match core | `engine/{include/tp,src}/match_core.*` | `apply(ts,seq,msg)`, validation, STP, fees |
+| Order book | `engine/src/book.cpp` | price-time FIFO book |
+| Market model | `engine/include/tp/market.hpp` | seeded mean-reverting fair price (integer) |
+| Tape | `engine/src/log.cpp` | JSONL + FNV-1a running hash |
+| RNG | `engine/include/tp/rng.hpp` | xoshiro256** + named sub-streams |
+
+---
+
+## 2 · L0 — Round-based: speed cannot matter
+
+*The map's green tab.* The beginner league and the baseline: pure strategy quality, zero infrastructure
+skill.
+
+```
+   every step:   ┌────────────────┐   ┌───────────────────┐   ┌──────────────────────┐
+   all players ─▶│ poll everyone  │──▶│ 🎲 seeded shuffle │──▶│ flatten → (ts=step,  │──▶ core
+                 │ same snapshot  │   │  (Fisher-Yates)   │   │        seq=position) │
+                 └────────────────┘   └───────────────────┘   └──────────────────────┘
+```
+
+**Key decisions**
+
+| Decision | Why |
+|---|---|
+| Lock-step rounds: everyone sees the *same* snapshot and answers "simultaneously" | removes reaction speed from the game entirely |
+| Priority by **seeded shuffle**, not arrival | without it, "same time" ties would resolve by player index — player 0 would win every race, forever. Dice are fair; *seeded* dice are fair **and** reproducible |
+| Market data is the *next step's* snapshot | you can never react within a step, which is what makes polling + shuffling sufficient |
+
+**Key parts:** driver `engine/src/engine.cpp` (`step_once`: poll → shuffle on the `match:shuffle` stream →
+apply). Python strategies implement `on_step(obs)`; the same code runs in-process (dev) or in an NDJSON
+sandbox subprocess (arena) and produces bit-identical matches.
+
+---
+
+## 3 · L1 — Modeled latency: the work your code does *is* your latency
+
+*The amber tab.* Still virtual time, still seed-reproducible, still Python — but now reacting earlier wins,
+and "earlier" is earned by writing tighter code.
+
+```
+  MarketTick (every 1ms of virtual time)
+      │ advances the seeded fair price, wakes everyone
+      ▼
+  🎲 wake shuffle ──▶ ⏱ opcode meter ──▶ order arrives at:  wake + feed + METERED COST
+      (l1:wake)         runs your on_md                           │
+                        counting every bytecode                   ▼
+                                                   ┌────────────────────────────┐
+                                                   │ event queue sorted (ts,seq)│──▶ core
+                                                   │  tight bot   · t + 3 µs    │
+                                                   │  wasteful bot· t + 48 µs   │
+                                                   └────────────────────────────┘
+```
+
+**How the meter works.** Your `on_md(obs)` runs under CPython's instrumentation hooks; the host counts
+every bytecode executed and every call into C, then converts: `cost = opcodes × 10ns + C-calls × 50ns`.
+That cost is added to your order's arrival time. Do less work → arrive earlier → win the queue position.
+
+**Key decisions**
+
+| Decision | Why |
+|---|---|
+| Meter *work done* (bytecode counts), not wall-clock or hardware counters | hardware timing is never bit-reproducible run to run; counting instructions is. Same code ⇒ same count ⇒ same match hash — determinism survives |
+| Counts are **environment- and CPython-version-canonical**; the sandbox host is the official meter; each match records which CPython metered it (`Match.runtime`) | the same source compiles to different bytecode on different Pythons — so the league pins its "unit of account" and an interpreter upgrade is a new season, not silent re-pricing |
+| Per-tick **wake shuffle** (`l1:wake` stream) | equal-cost orders tie on (ts, seq), and seq is assignment order — a fixed wake order would hand player 0 every tie, the exact bias L0's shuffle kills. Found in the bug-review pass; L1's golden hash was re-pinned |
+| **Tamper-resistant metering** (D-C5): the meter is owned by the host, never by the strategy object; invoking any hook-control / frame-introspection function trips a wire; hooks are verified after every step; tampering forfeits the match | strategy code shares the process with the meter, so a cheater could forge a zero cost. Key insight: *re-run-and-compare detects nothing* — a deterministic cheater reproduces its own forged costs. The meter itself had to become unreachable and tamper-evident |
+
+**Proof it works:** two strategies with identical trading logic, one with a pointless 30k-iteration loop —
+the tight one earns +196k where the wasteful twin loses −142k, and outranks it ~1052 vs ~948 on the league
+board. The forging attack produces a *bit-identical* match to its clean twin (inert), and a hook-killer
+never trades again from its first tamper.
+
+**Key parts:** driver `engine/src/l1_engine.cpp` + `events.hpp` (the (ts,seq) priority queue); meter
+`kit/src/tradingplayground/metering.py` (dev copy) and `arena/src/arena/host.py` (the canonical, hardened
+one); design history in `l1-modeled-latency-design.md` §10.
+
+---
+
+## 4 · L2a — Real time, you host: real clock, equal hardware
+
+*The violet tab.* Virtual time ends here. Real nanoseconds on real silicon (a Jetson Orin Nano), every
+participant pinned to its own CPU core — identical cores, so the race measures **code, not hardware**.
+
+```
+  C++ bot · core 1 ──┐ 64-byte msgs
+  C++ bot · core 2 ──┼──▶ order rings (shm, one per bot) ─▶ 🎲 sweep ─▶ ⏱ stamp ──▶ core
+  C++ bot · core 3 ──┘        lock-free, ~192 ns/hop        random      cntvct_el0
+        ▲  ▲                                                start+dir   at pull time
+        │  └──────── private ack ring ◀── your order-id · fills · STP drops
+        └─────────── BroadcastLog ◀────── ONE copy of the feed; every bot reads the same slot
+                                           (last slot reserved so End always arrives)
+```
+
+Three transport pieces worth understanding (each is a classic systems pattern):
+
+- **SPSC ring** (single-producer/single-consumer): a circular buffer with two counters — the writer owns
+  `tail`, the reader owns `head`, each on its own cache line so the CPUs never fight over them. Lock-free,
+  no kernel involved; one hop measured at ~192 ns.
+- **Append-only broadcast log**: the market-data feed is written *once* into shared memory and every bot
+  polls the very same slot — nobody can hear the news first. (Feed fairness matters as much as order-path
+  fairness: a faster feed is the same advantage as a faster order.)
+- **Hardware timestamp**: the ARM generic timer (`cntvct_el0`, 32 ns resolution) is read at the moment the
+  sequencer pulls your message — that receipt time, plus a pull-order tiebreak, is your official (ts, seq).
+
+**Key decisions**
+
+| Decision | Why |
+|---|---|
+| Reproduce by **tape, not seed**: record every (ts, seq, msg) + every tick; replay re-feeds the core | real timing cannot be regenerated from a seed — the arrivals *are* the randomness. So the recording becomes the ground truth, and `replay(tape)` must re-produce a bit-identical hash (it does, verified on every run) |
+| **Pairwise-fair sweep**: each polling pass draws a random start *and direction* | the war story: plain rotation looks fair but ring *i* precedes ring *j* in (n−(j−i))/n of phases — measured exactly 2:1 favoritism at n=3. A core-swap experiment proved the bias followed the player index, not the CPU core → software bug → fixed to an exact ½ per pair |
+| Private **ack ring** per bot (your order-id, your fills, your STP drops) | you can't cancel an order whose id you never learned; and the public feed must never leak who is quoting |
+| Isolation = pinned cores + (planned) cpuset/IRQ/frequency hardening — **not** gVisor | a syscall-interposing sandbox adds jitter on exactly the path being measured; the fairness boundary here is physical (a core each), the security boundary comes from elsewhere |
+
+**Proof it works:** a sniper handicapped by +20 µs loses the pick-off race **1885 : 2**; with equal delays
+the split is ~50/50 across seeds (949/929, …) — the fairness claim, measured. Every tape replays
+bit-identically.
+
+**Key parts:** driver `engine/src/l2a_engine.cpp`; transport `spsc_ring.hpp`, `broadcast_log.hpp`,
+`shm.hpp`; clock `clock.hpp`; bot SDK `l2a_sdk.hpp`; race harness `apps/l2a_race.cpp`; spec
+`l2a-handoff.md` (historical) + tiers design §5.
+
+---
+
+## 5 · L2b — Real time, they host: the wire is the edge
+
+*The rose tab.* The same engine, tape and physics as L2a — with the doorway swapped for a network gateway,
+and the fairness promise deliberately **inverted**: your hardware, your network, your problem. This is the
+tier that works like a real exchange.
+
+```
+  your box                              league host
+  C++ bot ══ TCP order session ══▶ ┌──────────────┐
+          ◀═ TCP acks ════════════ │   GATEWAY    │ ─▶ the SAME shm rings ─▶ the SAME
+          ◀═ TCP market data ═════ │ hello·token  │     L2a engine, sweep, stamp, tape
+                                   │ rate limit   │
+            the wire's latency     └──────────────┘
+            is real and YOURS
+```
+
+**Key decisions**
+
+| Decision | Why |
+|---|---|
+| The gateway is literally an **L2a client bridged to sockets**: per remote player it holds the same shm handles a local bot would, and three small threads shuttle bytes (socket→ring, acks→socket, feed→socket) | zero new engine code. "Only the doorway changes" is not a slogan — the sequencer, tape and replay are the same bytes |
+| **Two TCP sessions** per player (order entry + market data), fixed 64-byte records, no framing | mirrors real exchange architecture; every read is exactly one message because the wire format *is* the in-memory format |
+| Sessions open with a **token hello**; floods are **rate-limited at the gate** (dropped with a reject the sender sees, never reaching the core or the tape) | minimum viable auth and abuse control, placed where it can't pollute determinism |
+| Market data is **deliberately not equalized** | that's the L2a/L2b split in one line: L2a equalizes hardware (fair), L2b embraces distance (real). Co-location, kernel bypass, a tuned NIC — here they're the game |
+
+**Proof it works** (live, Jetson ↔ Mac over a USB network link):
+
+| sniper | tick-to-trade p50 | P&L |
+|---|---|---|
+| on the league host (loopback) | **81 µs** | **+10,443** |
+| on the Mac, across the wire | **496 µs** | **−4,604** |
+
+Same strategy code — the ~400 µs of wire turned directly into losing every race and paying the spread.
+Tape: 12,528 events, replay **IDENTICAL**.
+
+**Key parts:** gateway `engine/src/l2b_gateway.cpp`; client `l2b_client.hpp` (an `L2aBot` and an `L2bBot`
+are the same strategy code — `BasicBot<Client>` is templated on the transport); harness
+`apps/l2b_race.cpp serve|client`; spec `l2b-gateway-design.md`.
+
+---
+
+## 6 · Reproducibility: seed vs tape, in one picture
+
+```
+ L0 / L1  (virtual time — the clock is part of the program)
+   seed ──▶ [ market RNG · agent RNGs · shuffles · metered costs ] ──▶ the whole match
+   ∴ store just the seed; re-running regenerates everything, hash-identical.
+
+ L2a / L2b  (real time — the clock is the physical world)
+   world ──▶ arrivals (ts, seq)  ← cannot be regenerated, only RECORDED
+   ∴ the tape of (ts, seq, msg) IS the match; replay re-feeds the core, hash-identical.
+```
+
+Same hash function, same core, two sources of truth — whichever side of the virtual/real line a tier
+lives on. Either way, **every ranked match is auditable bit-for-bit**, which is what makes disputes,
+anti-cheat audits, and public datasets possible.
+
+## 7 · The fairness ledger (bugs that *measured* as unfair, then got fixed)
+
+Worth internalizing: fairness bugs are silent — nothing crashes, someone just quietly wins more. All three
+were caught by *measuring outcomes*, not by reading code:
+
+| Bug | Symptom | Fix |
+|---|---|---|
+| L1 equal-latency ties resolved in player-index order | player 0 won every tie, every tick | per-tick seeded wake shuffle (golden re-pinned) |
+| L2a rotating poll sweep | lower index won same-sweep races **2:1** (≈65.4% measured; core-swap proved it followed the index) | random start **and direction** per sweep → exactly ½ per pair, confirmed ~50/50 |
+| L1m self-reported cost | a forged meter = infinite speed | host-owned, tamper-evident meter; tampering forfeits (D-C5) |
+
+The general lesson: every fairness claim here ends in a number — 1885:2 with a handicap, ~50/50 without,
+bit-identical hashes for forgery attempts. If you can't measure the claim, you don't have it.
+
+## 8 · Where to go from here
+
+- **Play with it:** the interactive map (`Diagram/trading-tiers-map.html`), then `l2a_race` / `l2b_race`
+  for live races with real numbers.
+- **Go deeper per tier:** `execution-tiers-design.md` (the master spec) → `l1-modeled-latency-design.md`,
+  `l2a-handoff.md` (historical), `l2b-gateway-design.md`, `arena-leagues-design.md`.
+- **What's left to do:** exactly three things, in [`/TODO.md`](../TODO.md).
