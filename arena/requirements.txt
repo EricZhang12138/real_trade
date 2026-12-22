@@ -1,0 +1,10 @@
+# Arena runtime + test dependencies (the kit is installed separately:
+# `pip install ./kit` builds the nanobind extension from source).
+fastapi
+uvicorn
+jinja2
+python-multipart
+itsdangerous
+sqlalchemy
+httpx            # TestClient (tests)
+# Postgres (prod only): psycopg[binary]

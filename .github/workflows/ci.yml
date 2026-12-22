@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # The C++ engine on both dev platforms. macos-latest is arm64, so it also
+  # exercises the real cntvct_el0 clock path; ubuntu is the x86 fallback path.
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build engine/build -j4
+      - name: Test (includes live shm + TCP matches, goldens, fuzz)
+        run: ctest --test-dir engine/build --output-on-failure
+
+  # Lock-free rings, shm, a busy-poll sequencer and adversarial int64 inputs:
+  # exactly the code sanitizers exist for. The fuzz test runs under all three.
+  engine-sanitizers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - san: "address,undefined"
+            name: asan-ubsan
+          - san: "thread"
+            name: tsan
+    name: engine-${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      ASAN_OPTIONS: strict_string_checks=1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (-fsanitize=${{ matrix.san }})
+        run: >
+          cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.san }} -fno-sanitize-recover=all"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=${{ matrix.san }}"
+      - name: Build
+        run: cmake --build engine/build -j4
+      - name: Test
+        run: ctest --test-dir engine/build --output-on-failure
+
+  # Kit (nanobind extension) + the full arena suite. The Python matrix is not
+  # cosmetic: 3.10 runs the settrace meter path, 3.13 the sys.monitoring one —
+  # both halves of the metering (and its tamper tripwires) get exercised.
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install kit (builds the C++ extension)
+        run: pip install ./kit
+      - name: Install arena deps
+        run: pip install -r arena/requirements.txt
+      - name: Kit tests
+        run: |
+          python kit/tests/test_kit.py
+          python kit/tests/test_metering.py
+      - name: Arena tests (sandbox, parity, leagues, metering, anti-tamper, web)
+        env:
+          PYTHONPATH: arena/src
+        run: |
+          for t in test_arena test_web test_web_leagues test_parity \
+                   test_parity_l1 test_metered_l1 test_leagues test_meter_tamper; do
+            echo "::group::$t"
+            python "arena/tests/$t.py"
+            echo "::endgroup::"
+          done

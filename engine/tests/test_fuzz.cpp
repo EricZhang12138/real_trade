@@ -1,0 +1,143 @@
+#include "tp_test.hpp"
+#include "tp/match_core.hpp"
+#include "tp/rng.hpp"
+
+#include <cstdint>
+#include <vector>
+
+// Adversarial fuzz for the shared core: thousands of seeded-random messages —
+// valid, borderline and hostile (overflowing px/qty, forged agents, bogus
+// cancels) — straight into MatchCore::apply. Three claims:
+//   1. nothing crashes or overflows (CI runs this under ASan/UBSan/TSan);
+//   2. the accounting invariants hold after any input whatsoever;
+//   3. the core is deterministic even under garbage (same seed -> same state).
+
+namespace {
+
+using namespace tp;
+
+// One hostile-but-seeded message. The generators deliberately straddle every
+// validation boundary: px/qty at 0, negative, sane, just-off-limits, INT64 max.
+SeqMsg gen_msg(Rng& rng, int i, int agents) {
+    SeqMsg m;
+    m.ts = i;
+    m.seq = i;
+    m.agent = static_cast<AgentId>(rng.below(static_cast<std::uint64_t>(agents) + 2)) - 1;
+    if (rng.below(4) == 0) {
+        m.is_cancel = true;
+        m.cancel_id = static_cast<OrderId>(rng.below(4'000)) - 100; // unknown / others' / negative
+        return m;
+    }
+    m.order.side = rng.below(2) ? Side::Buy : Side::Sell;
+    m.order.type = rng.below(5) == 0 ? OrderType::Market : OrderType::Limit;
+    switch (rng.below(8)) {
+    case 0: m.order.px = 0; break;
+    case 1: m.order.px = -static_cast<Price>(rng.below(1ull << 40)); break;
+    case 2: m.order.px = static_cast<Price>(rng.below(2'000'000)); break;        // straddles px_max
+    case 3: m.order.px = INT64_MAX - static_cast<Price>(rng.below(1'000)); break;
+    default: m.order.px = 9'000 + static_cast<Price>(rng.below(2'000));          // sane band
+    }
+    switch (rng.below(8)) {
+    case 0: m.order.qty = 0; break;
+    case 1: m.order.qty = -static_cast<Qty>(rng.below(1'000)); break;
+    case 2: m.order.qty = static_cast<Qty>(rng.below(2'000'000)); break;         // straddles qty_max
+    case 3: m.order.qty = INT64_MAX - static_cast<Qty>(rng.below(1'000)); break; // the limit-bypass shape
+    default: m.order.qty = 1 + static_cast<Qty>(rng.below(20));
+    }
+    return m;
+}
+
+std::uint64_t mix64(std::uint64_t h, std::int64_t v) {
+    h ^= static_cast<std::uint64_t>(v);
+    h *= 0x100000001B3ULL;
+    return h;
+}
+
+// Run the gauntlet, assert every invariant, return a state fingerprint.
+std::uint64_t run_gauntlet(std::uint64_t seed, int msgs, bool* ok_out) {
+    MatchConfig cfg = default_config(seed);
+    cfg.position_limit = 500;
+    const int n = 4;
+    MatchCore core(cfg);
+    core.init_agents(n);
+    core.set_fair(10'000);
+    Rng rng = make_stream(seed, "fuzz");
+
+    std::vector<Trade> tr;
+    std::vector<RejectRecord> rj;
+    std::vector<OrderId> stp;
+    bool ok = true;
+    for (int i = 0; i < msgs && ok; ++i) {
+        tr.clear();
+        rj.clear();
+        stp.clear();
+        core.apply(gen_msg(rng, i, n), tr, rj, &stp);
+        for (const Trade& t : tr) {   // every trade names two distinct, real agents
+            if (t.buyer == t.seller || t.buyer < 0 || t.seller < 0 ||
+                t.buyer >= n || t.seller >= n || t.qty <= 0 || t.px <= 0)
+                ok = false;
+        }
+    }
+
+    // Invariant 1 — conservation: zero-sum position, zero-sum cash (fees are 0).
+    Cash cash_sum = 0;
+    Qty pos_sum = 0;
+    for (int a = 0; a < n; ++a) {
+        pos_sum += core.state(a).position;
+        cash_sum += core.state(a).cash;
+        if (core.state(a).position > cfg.position_limit ||
+            core.state(a).position < -cfg.position_limit)
+            ok = false;               // invariant 2: the limit held under attack
+    }
+    if (pos_sum != 0 || cash_sum != 0) ok = false;
+
+    // Invariant 3 — exposure counters exactly equal resting qty in the book.
+    for (int a = 0; a < n; ++a) {
+        Qty open_buy = 0, open_sell = 0;
+        for (const OpenOrder& o : core.book().orders_of(a)) {
+            if (o.side == Side::Buy) open_buy += o.qty_open;
+            else open_sell += o.qty_open;
+        }
+        if (open_buy != core.state(a).open_buy || open_sell != core.state(a).open_sell)
+            ok = false;
+    }
+
+    // Invariant 4 — the book is never crossed.
+    const BookSnapshot snap = core.book().snapshot();
+    if (!snap.bids.empty() && !snap.asks.empty() && snap.bids[0].px >= snap.asks[0].px)
+        ok = false;
+
+    // Fingerprint of the final state (for determinism-under-garbage).
+    std::uint64_t h = 0xCBF29CE484222325ULL;
+    for (int a = 0; a < n; ++a) {
+        h = mix64(h, core.state(a).position);
+        h = mix64(h, core.state(a).cash);
+        h = mix64(h, core.state(a).open_buy);
+        h = mix64(h, core.state(a).open_sell);
+    }
+    for (const auto& l : snap.bids) { h = mix64(h, l.px); h = mix64(h, l.qty); }
+    for (const auto& l : snap.asks) { h = mix64(h, l.px); h = mix64(h, l.qty); }
+    h = mix64(h, core.total_volume());
+    h = mix64(h, core.next_oid());
+
+    *ok_out = ok;
+    return h;
+}
+
+} // namespace
+
+TEST_CASE("fuzz: 20k adversarial messages hold every invariant, deterministically") {
+    bool ok1 = false, ok2 = false;
+    const std::uint64_t f1 = run_gauntlet(1234, 20'000, &ok1);
+    const std::uint64_t f2 = run_gauntlet(1234, 20'000, &ok2);
+    CHECK(ok1);
+    CHECK(ok2);
+    CHECK(f1 == f2);                    // garbage in, same garbage state out
+    std::printf("    [fuzz] seed 1234 fingerprint=%llu\n", (unsigned long long)f1);
+
+    for (std::uint64_t seed : {7ull, 99ull, 2026ull}) {   // a few more worlds
+        bool ok = false;
+        run_gauntlet(seed, 10'000, &ok);
+        CHECK(ok);
+    }
+}

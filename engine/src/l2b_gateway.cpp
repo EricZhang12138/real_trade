@@ -162,9 +162,13 @@ void L2bGateway::md_loop(int i) {
 
 void L2bGateway::stop() {
     if (stop_.exchange(true)) return;
-    if (lo_ >= 0) { ::shutdown(lo_, SHUT_RDWR); ::close(lo_); lo_ = -1; }
-    if (lm_ >= 0) { ::shutdown(lm_, SHUT_RDWR); ::close(lm_); lm_ = -1; }
+    // Join the acceptor BEFORE touching the listen fds: it re-reads lo_/lm_
+    // (plain ints) every poll loop, so closing/overwriting them first is a
+    // data race and a potential accept() on a recycled fd (TSan-caught). The
+    // poll has a 100 ms timeout, so the stop_ flag alone unblocks it.
     if (accept_thread_.joinable()) accept_thread_.join();
+    if (lo_ >= 0) { ::close(lo_); lo_ = -1; }
+    if (lm_ >= 0) { ::close(lm_); lm_ = -1; }
     for (auto& s : slots_) {
         const int ofd = s.ofd.exchange(-1), mfd = s.mfd.exchange(-1);
         if (ofd >= 0) ::shutdown(ofd, SHUT_RDWR);

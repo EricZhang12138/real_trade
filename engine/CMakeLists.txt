@@ -64,6 +64,7 @@ if(PROJECT_IS_TOP_LEVEL)
     tests/test_ring.cpp
     tests/test_l2a.cpp
     tests/test_l2b.cpp
+    tests/test_fuzz.cpp
   )
   target_include_directories(tp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(tp_tests PRIVATE tp_core Threads::Threads)

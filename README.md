@@ -1,5 +1,7 @@
 # Trading Playground
 
+[![CI](https://github.com/EricZhang12138/real_trade/actions/workflows/ci.yml/badge.svg)](https://github.com/EricZhang12138/real_trade/actions/workflows/ci.yml)
+
 Write trading strategies in code and compete on a simulated limit-order-book
 exchange with play money. Deterministic C++ core, Python strategies, a hosted
 arena. No real money, no real market data — it's a game.
