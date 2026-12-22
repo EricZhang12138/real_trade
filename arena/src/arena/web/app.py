@@ -13,7 +13,8 @@ from sqlalchemy import func
 from starlette.middleware.sessions import SessionMiddleware
 
 from .. import backtest, review, scheduler, validation
-from ..config import DEFAULT_LEAGUE, LEAGUES, SANDBOX_BACKEND, STEP_TIMEOUT_S
+from ..config import (ADMIN_EMAILS, DEFAULT_LEAGUE, IS_PROD, LEAGUES, SANDBOX_BACKEND,
+                      SESSION_SECRET, STEP_TIMEOUT_S, check_prod_config)
 from ..db import get_session, init_db
 from ..models import ACTIVE, RETIRED, VALIDATED, Match, Participant, Rating, Strategy, User
 from ..sandbox import get_sandbox
@@ -21,8 +22,13 @@ from ..sandbox import get_sandbox
 BASE = pathlib.Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE / "templates"))
 
+check_prod_config()                      # fail closed on an unsafe prod deploy
 app = FastAPI(title="Trading Playground Arena")
-app.add_middleware(SessionMiddleware, secret_key="dev-only-change-in-prod")
+# Signed-cookie session is the sole auth, so the key must not be a public constant
+# (env-sourced, fail-closed in prod). SameSite=lax blunts cross-site POST/CSRF;
+# https_only marks the cookie Secure in prod.
+app.add_middleware(SessionMiddleware, secret_key=SESSION_SECRET,
+                   same_site="lax", https_only=IS_PROD)
 init_db()
 
 # bright, saturated hues — legible as thin chart lines on the dark panel
@@ -219,10 +225,23 @@ def matches(request: Request, db=Depends(get_db)):
     return templates.TemplateResponse(request, "matches.html", _ctx(request, db, matches=data))
 
 
+def _is_admin(user) -> bool:
+    # Dev: any logged-in user may drive rounds (keeps the local flow simple).
+    # Prod: the actor's email must be in the TP_ADMIN_EMAILS allow-list.
+    if user is None:
+        return False
+    return (not IS_PROD) or (user.email.lower() in ADMIN_EMAILS)
+
+
 @app.post("/admin/run-round")
 def run_round(request: Request, db=Depends(get_db)):
     # One round per league: the same ACTIVE strategies compete under every
     # physics; each round rates only its own league's board.
+    user = current_user(request, db)
+    if not _is_admin(user):
+        if user is None:
+            return RedirectResponse("/login", status_code=303)
+        raise HTTPException(403, "admin only")
     created = []
     for lg in LEAGUES:
         created += scheduler.schedule_round(db, get_sandbox(SANDBOX_BACKEND),

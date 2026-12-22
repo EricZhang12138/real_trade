@@ -2,6 +2,11 @@
 import os
 import pathlib
 
+# Deploy mode. Dev defaults are convenient but NOT safe for a public host; set
+# TP_ENV=prod to turn on the fail-closed checks in check_prod_config().
+ENV = os.environ.get("TP_ENV", "dev").strip().lower()
+IS_PROD = ENV in ("prod", "production")
+
 _ARENA = pathlib.Path(__file__).resolve().parents[2]          # the arena/ dir
 DATA_DIR = pathlib.Path(os.environ.get("TP_DATA", _ARENA / "arena_data"))
 LOGS_DIR = DATA_DIR / "logs"
@@ -11,6 +16,35 @@ STRATEGIES_DIR = DATA_DIR / "strategies"
 #   TP_DB=postgresql+psycopg://user:pass@host:5432/arena
 DB_URL = os.environ.get("TP_DB", f"sqlite:///{(DATA_DIR / 'arena.db').as_posix()}")
 SANDBOX_BACKEND = os.environ.get("TP_SANDBOX", "subprocess")   # "subprocess" (dev) | "gvisor" (deploy)
+
+# Session cookie signing key. Dev uses a fixed, clearly-labelled key so the
+# local flow Just Works; prod MUST supply its own via TP_SESSION_SECRET — a
+# hardcoded key in the public tree lets anyone forge a signed session cookie and
+# impersonate any account. check_prod_config() fails closed if it is unset.
+_DEV_SESSION_SECRET = "dev-only-insecure-DO-NOT-USE-IN-PROD"
+SESSION_SECRET = os.environ.get("TP_SESSION_SECRET") or ("" if IS_PROD else _DEV_SESSION_SECRET)
+
+# Who may drive scheduling rounds (/admin/run-round). In dev any logged-in user
+# may; in prod the actor's email must be in this allow-list.
+ADMIN_EMAILS = frozenset(
+    e.strip().lower() for e in os.environ.get("TP_ADMIN_EMAILS", "").split(",") if e.strip())
+
+
+def check_prod_config():
+    """Fail closed on an unsafe public deploy. Called once at app startup; a
+    no-op in dev. Keeps the convenient dev defaults from silently shipping."""
+    if not IS_PROD:
+        return
+    problems = []
+    if not SESSION_SECRET:
+        problems.append("TP_SESSION_SECRET must be set (session cookies are signed with it; "
+                        "a known key lets anyone forge a login)")
+    if SANDBOX_BACKEND != "gvisor":
+        problems.append("TP_SANDBOX must be 'gvisor' (the subprocess sandbox is NOT an "
+                        "isolation boundary for untrusted code)")
+    if problems:
+        raise RuntimeError("refusing to start with TP_ENV=prod — unsafe config:\n  - "
+                           + "\n  - ".join(problems))
 
 PLAYERS_PER_MATCH = int(os.environ.get("TP_PLAYERS_PER_MATCH", "3"))
 STEP_BUDGET_MS = float(os.environ.get("TP_STEP_BUDGET_MS", "50"))   # soft per-step budget

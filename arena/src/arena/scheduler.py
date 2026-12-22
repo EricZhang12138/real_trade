@@ -56,6 +56,7 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
     players = [(f"{st.name} (#{st.id})", strategy_file(st)) for st in group]
     cfg = build_match_config(match_seed, steps)
     house = cfg.num_bots
+    report = []                                       # per-player forfeit/cheat verdict
 
     if league == "l1m":
         # Metered L1: the sandbox host counts each on_md's work and that cost
@@ -64,16 +65,19 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
         res = run_one_l1_match(players, cfg, sandbox, l1=build_l1_config(),
                                out_path=log_path, budget_ms=STEP_BUDGET_MS,
                                metered={"ns_per_opcode": NS_PER_OPCODE,
-                                        "ns_per_c_call": NS_PER_C_CALL})
+                                        "ns_per_c_call": NS_PER_C_CALL}, report=report)
         m.runtime = "cpython-" + platform.python_version()
     else:
-        res = run_one_match(players, cfg, sandbox, out_path=log_path, budget_ms=STEP_BUDGET_MS)
+        res = run_one_match(players, cfg, sandbox, out_path=log_path,
+                            budget_ms=STEP_BUDGET_MS, report=report)
 
     m.final_fair = res.final_fair
     m.log_hash = str(res.log_hash)
     m.log_path = log_path
     m.status = "done"
 
+    # report[] is aligned with players[], which is built in `group` order.
+    cheat_by_sid = {st.id: report[k]["cheat"] for k, st in enumerate(group) if k < len(report)}
     seat_to_strategy = {house + k: st for k, st in enumerate(group)}
     for o in res.outcomes:
         st = seat_to_strategy.get(o.id)
@@ -81,7 +85,8 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
             match_id=m.id, strategy_id=(st.id if st else None),
             name=(f"{st.name} (#{st.id})" if st else o.name),
             seat=o.id, position=o.position, cash=o.cash, pnl=o.pnl, rank=o.rank,
-            maker_volume=o.maker_volume, spread_earned=o.spread_earned))
+            maker_volume=o.maker_volume, spread_earned=o.spread_earned,
+            cheat=(cheat_by_sid.get(st.id, "") if st else "")))
 
     scoring.apply_match(session, group, res, house, league=league)
     session.commit()

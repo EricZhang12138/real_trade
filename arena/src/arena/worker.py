@@ -65,8 +65,20 @@ class RemoteStrategy(Strategy):
             pass
 
 
-def run_one_match(players, config, sandbox, out_path="", budget_ms=0.0):
-    """players: list of (name, strategy_path). Returns the MatchResult."""
+def _fill_report(report, names, strategies):
+    """Expose each player's forfeit/cheat verdict (host meter tripwire, timeout,
+    or crash) to the caller — the C++ MatchResult carries outcomes but not this
+    trust signal, so without this it is silently discarded."""
+    if report is not None:
+        report[:] = [{"name": n, "cheat": s.cheat, "failed": s.failed}
+                     for n, s in zip(names, strategies)]
+
+
+def run_one_match(players, config, sandbox, out_path="", budget_ms=0.0, report=None):
+    """players: list of (name, strategy_path). Returns the MatchResult.
+
+    ``report`` (optional list): filled with per-player {name, cheat, failed}
+    after the match, aligned with ``players``."""
     procs, strategies, names = [], [], []
     for name, path in players:
         proc = sandbox.spawn(path)
@@ -76,12 +88,13 @@ def run_one_match(players, config, sandbox, out_path="", budget_ms=0.0):
     try:
         return _core.run_match_players(strategies, names, config, out_path, float(budget_ms))
     finally:
+        _fill_report(report, names, strategies)
         for proc in procs:
             proc.close()
 
 
 def run_one_l1_match(players, config, sandbox, latencies=None, l1=None,
-                     out_path="", budget_ms=0.0, metered=None):
+                     out_path="", budget_ms=0.0, metered=None, report=None):
     """Tier-L1 variant of run_one_match. ``latencies`` is a per-player declared
     compute latency (ns), aligned with ``players`` (0 / omitted = L1Config default).
     The sandbox transport is identical to L0 — a tick wake is just a step.
@@ -102,5 +115,6 @@ def run_one_l1_match(players, config, sandbox, latencies=None, l1=None,
                                           l1 if l1 is not None else _core.L1Config(),
                                           out_path, float(budget_ms))
     finally:
+        _fill_report(report, names, strategies)
         for proc in procs:
             proc.close()

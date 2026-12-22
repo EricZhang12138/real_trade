@@ -85,4 +85,8 @@ class Participant(Base):
     rank: Mapped[int] = mapped_column(Integer)
     maker_volume: Mapped[int] = mapped_column(BigInteger, default=0)   # liquidity provided
     spread_earned: Mapped[int] = mapped_column(BigInteger, default=0)  # maker edge vs. fair
+    # D-C5: non-empty = the host meter tripped on tamper and this seat forfeited
+    # the rest of the match (reason, e.g. "meter-touched"/"forbidden-call"). Kept
+    # so a forfeit is recorded and auditable, not silently discarded.
+    cheat: Mapped[str] = mapped_column(String(40), default="")
     match: Mapped["Match"] = relationship(back_populates="participants")
