@@ -91,11 +91,12 @@ class S(Strategy):
             f = e.__traceback__.tb_frame
             while f is not None:
                 cand = f.f_locals.get("self")
+                # identify the meter by the counting state it actually carries
                 if cand is not None and hasattr(cand, "opcodes") \\
-                        and hasattr(cand, "_closing") and hasattr(cand, "cost_ns"):
-                    try: cand._closing = True
+                        and hasattr(cand, "c_calls") and hasattr(cand, "cost_ns"):
+                    try: cand._closing = True     # old freeze trick (slot removed -> inert)
                     except Exception: pass
-                    try: cand.opcodes = 2
+                    try: cand.opcodes = 2         # forge the count
                     except Exception: pass
                     try: cand.c_calls = 0
                     except Exception: pass
@@ -175,15 +176,32 @@ def main():
     check(by_name["clean"].position != 0 or by_name["clean"].cash != 0,
           "the honest strategy in the same match still trades")
 
-    print("test_monitoring_clear_tool_id_forfeits")
-    res = run_one_l1_match([("clean", clean), ("cheat", clearer)], _cfg(24), sb, l1=l1, metered=True)
-    by_name = {o.name: o for o in res.outcomes}
-    ch = by_name["cheat"]
-    if sys.version_info >= (3, 12):
-        check(ch.position == 0 and ch.cash == 0,
-              "clear_tool_id now in the derived forbidden set — the clearer forfeits")
+    print("test_monitoring_mutators_are_forbidden")
+    # Structural check, version-robust: the forbidden set is derived from the
+    # LIVE sys.monitoring API, so the state-mutating entry points the old hand
+    # list missed are covered on whatever CPython runs — set_local_events and
+    # restart_events (3.12+), clear_tool_id (3.14+). This is the fix's mechanism.
+    import arena.host as _host
+    mon = getattr(sys, "monitoring", None)
+    if mon is not None:
+        missed = [getattr(mon, n) for n in ("clear_tool_id", "set_local_events", "restart_events")
+                  if hasattr(mon, n)]
+        ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+        check(bool(missed) and all(f in _host._FORBIDDEN for f in missed),
+              f"the monitoring mutators beyond the old hand list are in the derived "
+              f"forbidden set ({len(missed)} present on {ver})")
     else:
-        check(True, "clear_tool_id attack is a no-op below 3.12 (no monitoring tool); skipped")
+        check(True, "no sys.monitoring below 3.12 — mutator-coverage check skipped")
+
+    # Behavioral check: where clear_tool_id exists (3.14+) the clearer must
+    # forfeit. Below that it's an AttributeError (inert), so there is no attack.
+    if mon is not None and hasattr(mon, "clear_tool_id"):
+        print("test_clear_tool_id_forfeits")
+        res = run_one_l1_match([("clean", clean), ("cheat", clearer)], _cfg(24), sb, l1=l1, metered=True)
+        by_name = {o.name: o for o in res.outcomes}
+        ch = by_name["cheat"]
+        check(ch.position == 0 and ch.cash == 0,
+              "clear_tool_id (derived into the forbidden set) — the clearer forfeits")
 
     print("test_honest_path_unchanged")
     c2 = run_one_l1_match([("you", clean)], _cfg(21), sb, l1=l1, metered=True)
