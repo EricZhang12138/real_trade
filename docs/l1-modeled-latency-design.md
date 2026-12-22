@@ -93,11 +93,11 @@ to Python and returns `(Action, cost)`.
   `engine/tests/test_l1.cpp`, later the L1 bindings + SDK event methods.
 - **Not touched:** `engine.cpp` (the L0 driver) stays as-is — L1 is a sibling driver on the same core.
 
-## 9. Open (defer within B / to C, X)
+## 9. Open — all resolved or parked (Dec 22, 2026)
 
-- True continuous Poisson noise arrivals (B keeps per-tick Bernoulli).
-- Metered compute latency (Phase C — `compute_latency_ns` becomes bytecode-counted).
-- Timer/`on_timer` semantics beyond a simple armed delay.
+- ~~Metered compute latency~~ — shipped (Phase C, §10 below; tamper-resistance in D-C5).
+- Poisson noise arrivals and `on_timer`/`on_trade` wakeups — parked (see [/TODO.md](../TODO.md), end).
+- Live to-dos exist only in [/TODO.md](../TODO.md).
 
 ## 10. Phase C — metered compute (addendum, Dec 21 2026)
 
@@ -107,7 +107,7 @@ tiers-spec acceptance is *two runs → identical tape hash; tighter code → low
 | id | decision | rationale |
 |---|---|---|
 | **D-C1** | **Meter = opcode count + C-call surcharge.** `sys.settrace` opcode events count executed bytecodes across all Python frames of the strategy's `on_md`; `sys.setprofile` `c_call` events surcharge builtin/extension calls (else pushing work into C builtins is a free lunch). `cost_ns = opcodes·ns_per_opcode + c_calls·ns_per_c_call` (defaults **10 / 50**). | Deterministic for deterministic code (hardware counters are not). Uniform cost resolves the open "granularity" question for now: per-opcode-type tables are deferred until uniform costing is demonstrably gamed. CPython suppresses both hooks while a hook runs, so the meter never counts itself. |
-| **D-C2** | **Counts are environment-canonical.** The same source compiles to different bytecode paths against the native kit types vs. the arena's pure-Python shim (`host.py` `_Obs` properties execute opcodes; nanobind properties do not), so counts differ across environments *by construction*. The **sandbox host is the canonical league meter**; kit-local metering uses the identical algorithm for development. Contract: same strategy + same environment + same CPython version ⇒ identical counts ⇒ identical tape hash. | Chasing bit-equal counts across environments means mirroring every SDK type pure-Python in-proc — cost without benefit. L1 leagues run sandboxed anyway. (Record the CPython version in league metadata — deferred.) |
+| **D-C2** | **Counts are environment-canonical.** The same source compiles to different bytecode paths against the native kit types vs. the arena's pure-Python shim (`host.py` `_Obs` properties execute opcodes; nanobind properties do not), so counts differ across environments *by construction*. The **sandbox host is the canonical league meter**; kit-local metering uses the identical algorithm for development. Contract: same strategy + same environment + same CPython version ⇒ identical counts ⇒ identical tape hash. | Chasing bit-equal counts across environments means mirroring every SDK type pure-Python in-proc — cost without benefit. L1 leagues run sandboxed anyway. (CPython version recorded per match: `Match.runtime`, arena leagues.) |
 | **D-C3** | **Engine seam = per-event reported cost.** `tp::Agent::last_compute_ns()` (default **−1** = unmetered); after each `act()` the L1 driver uses it when ≥ 0, else the declared/default latency. | One additive virtual; house bots stay unmetered so the L1 golden hash is untouched. The driver already orders arrivals by `(ts, seq)` — only the number fed into `ts_arr` changes. |
 | **D-C4** | **Transport = optional `cost_ns` on the step reply.** Host meters when the `start` message carries `"metered": true` (+ knobs); `RemoteStrategy` stashes `reply["cost_ns"]` as `_last_cost_ns`; `PyStrategyAgent` reads that attribute after `_act`. | Zero binding-signature churn; old hosts simply omit the field (→ −1 → declared latency). Trusted side reads the count, but the count comes from inside the sandbox — a lying host only hurts its own league standing symmetrically (same meter for everyone); hardening the meter against adversarial hosts is an arena-security item, not Phase C. |
 
@@ -138,6 +138,6 @@ making the host meter tamper-resistant:
   trusted worker marks the strategy failed for the match. Honest strategies' counts are bit-identical to
   before (tripwires only add checks, never counts).
 
-Residual surface: ctypes/C-level attacks inside the sandbox. Accepted for now; the backstop (deferred) is a
-redundancy audit — re-run sampled matches and require identical tape hashes — plus the gVisor boundary at
-deploy.
+Residual surface: ctypes/C-level attacks inside the sandbox. Accepted for now; the backstop — a redundancy
+audit (re-run sampled matches, require identical tape hashes) plus the gVisor boundary — is part of the
+security review in [/TODO.md](../TODO.md) item 3.

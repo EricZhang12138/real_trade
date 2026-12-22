@@ -113,4 +113,4 @@ created) · `Participant`(match, strategy|bot_name, seat, position, cash, pnl, r
 | D4 | protocol | NDJSON, integers only | debuggable; latency a non-goal |
 | D5 | matchmaking | seeded random seating, 1 active strategy/player | collusion mitigations |
 | D6 | rating | multiplayer Elo from finishing position | start 1000; Glicko2 later if needed |
-| — | MM board / public signup / datasets | deferred to M4 | volume already recorded |
+| ✓ | MM board / public signup / datasets | **shipped in M4** (open-beta-design.md) | live to-dos: [/TODO.md](../TODO.md) |

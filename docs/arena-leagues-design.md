@@ -14,5 +14,4 @@ leagues — P&L is not comparable across different physics; rating math is share
 
 **Done-when:** an l1m round schedules, runs sandboxed-metered, stores `league="l1m"` + runtime, and moves only
 l1m ratings; l0 ratings are untouched by l1m play (and vice versa); both boards render filtered; all existing
-suites stay green. **Deferred:** L2a/L2b leagues (need the hosted box + submission model), per-league seasons,
-promotion/relegation.
+suites stay green. **Deferred:** tracked in [/TODO.md](../TODO.md) — L2a/L2b leagues under item 1; seasons/promotion parked.

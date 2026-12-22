@@ -14,8 +14,8 @@ All numbers are config defaults (tuned in M2). **[D#]** = decisions listed in §
 ## 1. Scope
 - **In:** order book, matcher, step loop, market sim (fair price + signal), house bots, position
   limits, settlement, canonical log, determinism/replay tests. C++, single-threaded on the replay path.
-- **Out (deferred):** Python bridge, sandboxing, runner packaging, arena/scheduler, scoring, web. The
-  agent interface (§7) is built so these bolt on without engine changes.
+- **Out (since shipped in M2/M3):** Python bridge, sandboxing, runner packaging, arena/scheduler, scoring,
+  web — they bolted on without engine changes, as designed. Live to-dos: [/TODO.md](../TODO.md) only.
 
 ## 2. Determinism contract — the spine
 - **Arithmetic:** integer price (ticks) / qty; fixed-point for the market model (scale = power of ten,
@@ -94,7 +94,7 @@ class  Agent    { virtual Action act(const Observation&, Rng&) = 0;
                   virtual void on_match_start(const MatchConfig&, AgentId){}
                   virtual void on_match_end(const MatchResult&){} };
 ```
-No engine pointers → the deferred Python bridge is just a serializer for these two structs; works
+No engine pointers → the Python bridge (shipped in M2) is just a serializer for these two structs; works
 in-process (bots) or across a process boundary (sandboxed strategies) unchanged.
 
 ## 8. House bots
@@ -137,5 +137,5 @@ engine/{CMakeLists.txt, include/tp/, src/, tests/, apps/}   # C++20, CMake, dep-
 | D5 | position-limit breach | reject | silent clamp |
 | D6 | order shuffle | agent-granularity | per-order |
 | D7 | fair price in review | revealed | never |
-| — | Python bridge | **deferred** | interface kept serializable |
+| — | Python bridge | **since shipped (M2)** | interface kept serializable |
 | — | all §6/§8 numbers | illustrative | tune in M2 playtest |

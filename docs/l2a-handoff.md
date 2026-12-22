@@ -1,5 +1,11 @@
 # L2a (Phase D) — Engineering Handoff
 
+> **HISTORICAL (superseded Dec 22, 2026).** Phase D shipped the next day — and E, the bug-review pass and
+> the arena leagues after it. Everything this document lists as "open", "deferred", a "watch-out" or a
+> "first task" is either done or tracked in [/TODO.md](../TODO.md), the single live list. Kept as a record
+> of the plan and the capability sweep (note: §4's "2 clusters × 3 cores" was corrected in D1 — the real
+> topology is 4+2).
+
 **Date:** 2026-12-21 · **Repo:** `/Users/ericzhang/Documents/ideas/trading_games` · **Current branch:** `phase-b-l1`
 
 This document hands off the "Tier L2a — real, you-host" work to the next agent. It is self-contained:

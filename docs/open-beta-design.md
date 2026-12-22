@@ -52,11 +52,8 @@ the golden test is unchanged, and in-process == sandboxed parity still holds. Da
 logs — unchanged format.
 
 ## 6. Open-beta checklist (beyond this code)
-- [ ] Linux deployment running the **gVisor** sandbox (`TP_SANDBOX=gvisor`); the guard now fails closed if runsc is absent.
-- [ ] **Security review** of the isolation (PRD: required before open beta).
-- [ ] Email provider + **magic-link** sign-up (replace dev email-only auth); Postgres as the prod DB.
-- [ ] **Targets** set for activation / retention / ranking quality / reliability, and instrumented.
-- [ ] Legal sign-off on the "game, not gambling / adults-only / minimal data" positioning.
+
+Live copy moved to [/TODO.md](../TODO.md) item 3 (single source of truth for all open work).
 
 ## 7. Tests / done-when
 - **Engine:** a maker filled above fair shows positive `spread_earned` and correct `maker_volume`; below
@@ -72,4 +69,4 @@ logs — unchanged format.
 | D2 | volume quoted | **maker fill volume** | provided liquidity; unfilled quotes don't count |
 | D3 | metrics in the hash? | **excluded** | derived; keeps replay/golden/parity stable |
 | D4 | dataset bundle | tar.gz of N most recent + index.json | N capped (50), logged |
-| — | hosting / email / security review / targets / legal | **deferred** | §6 checklist |
+| — | hosting / email / security review / targets / legal | **deferred** | [/TODO.md](../TODO.md) item 3 |

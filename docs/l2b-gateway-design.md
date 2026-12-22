@@ -39,5 +39,5 @@ bit-identical. All existing suites stay green.
 
 ## Open [E-open]
 
-Gateway ingress timestamps · UDP/multicast MD · TLS + kill-switch + DDoS posture · submission model
-(shared with L2a, tiers §12).
+All folded into [/TODO.md](../TODO.md): protocol gaps (ingress timestamps, UDP/multicast MD) and the
+submission model under item 1; TLS/kill-switch/DDoS under item 3's security review.

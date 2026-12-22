@@ -13,8 +13,8 @@ Decisions already taken: **in-process binding (nanobind)**, **Python-only for v1
 - **In:** nanobind binding of the M1 core, a Pythonic `Strategy` base, a `tp-run` CLI + `run_match` API
   (offline vs house bots → profit + canonical log), one example strategy, a sample dataset + loader, and
   `GUIDE.md`. Reuses the `engine/` core and its JSONL log unchanged.
-- **Out (deferred):** sandboxing / hard resource limits, upload, scheduler, leaderboard, cross-platform
-  prebuilt wheels (M3/M4). The out-of-process arena bridge is still deferred — see §9 for why it's free.
+- **Out (since shipped in M3/M4):** sandboxing, upload, scheduler, leaderboard, the out-of-process arena
+  bridge (see arena-design.md / open-beta-design.md). Prebuilt wheels: parked ([/TODO.md](../TODO.md), end).
 
 ## 2. Architecture
 ```
@@ -99,7 +99,7 @@ trading_games/
 ```
 - `pip install ./kit` builds from source (needs a C++ compiler + CMake — a coding tester has these).
   Entry point `tp-run = tradingplayground.cli:main`. Python 3.9+. Cross-platform wheels via `cibuildwheel`
-  are deferred (lean). **[D2]**
+  are parked ([/TODO.md](../TODO.md), end). **[D2]**
 
 ## 9. Determinism & parity
 - The C++ engine stays **integer-only and deterministic**. With a Python strategy, *whole-match*
@@ -122,7 +122,7 @@ trading_games/
 ## 11. Decisions & open questions
 | id | decision | choice | note |
 |---|---|---|---|
-| D1 | Python↔C++ bridge | **in-process (nanobind trampoline)** | arena adapter deferred (§9) |
+| D1 | Python↔C++ bridge | **in-process (nanobind trampoline)** | arena adapter since shipped in M3 (§9) |
 | D2 | packaging | **build-from-source now** | cross-platform wheels later |
 | D3 | language | **Python only (v1)** | PRD open question — revisit post-beta |
 | D4 | strategy API | buffered `self.limit/market/cancel` | vs. return-a-list (functional) |

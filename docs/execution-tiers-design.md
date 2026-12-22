@@ -126,6 +126,9 @@ path serves all tiers.
 | **E. Network gateway + auth/risk** | expose the gateway, remote clients, ingress ts, rate/risk limits | **L2b** | a remote client competes; HW/network is a measurable edge; tape replays |
 | **X. Continuous market + event bots** | continuous fair, event-driven house bots, Poisson noise | folds into B, deepens through D | the house MM can be picked off; fees/rebates bite |
 
+**Status (Dec 22, 2026): A–E all shipped and accepted** (X's continuous fair shipped in B; its event-driven
+house bots are parked). Remaining work is tracked only in [/TODO.md](../TODO.md).
+
 **Phase A is the keystone** — a pure refactor with no behavior change — and de-risks everything after it.
 **Phase B** delivers ~80% of the realism (async + latency-driven fills) at low risk. **Phase D** is the heaviest
 lift (systems + isolation).
@@ -153,6 +156,6 @@ lift (systems + isolation).
 | — | cross-tier P&L | **not comparable → separate leagues** | shared rating math |
 | — | language | **Py (L0/L1) · C++/Rust (L2)** | answers PRD open-Q "Python only?" |
 | — | transport | **in-proc (L0) · virtual (L1) · shm (L2a) · net (L2b)** | answers PRD open-Q "binding vs protocol?" — both, tiered |
-| ? | metering granularity | open | per-bytecode vs a basic-block cost table |
-| ? | L2 submission model | open | upload source (controlled compile) vs connect a pre-built binary |
-| ? | legal/safety for L2b | open | remote connections revisit the PRD's isolation + legal stance |
+| ✓ | metering granularity | **resolved: uniform cost** (Phase C, D-C1) | per-opcode tables parked until uniform costing is demonstrably gamed |
+| ? | L2 submission model | open → [/TODO.md](../TODO.md) item 1 | upload source (controlled compile) vs connect a pre-built binary |
+| ? | legal/safety for L2b | open → [/TODO.md](../TODO.md) items 1+3 | remote connections revisit the PRD's isolation + legal stance |
