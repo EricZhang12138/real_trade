@@ -119,3 +119,25 @@ metered cost (feed_latency_ns already models the fixed path).
 the metered path) and the L1 golden is unchanged; kit test — metered match is run-to-run hash-identical, and a
 wasteful-loop variant of the same strategy measurably loses; arena test — sandboxed metered match reproduces
 (same hash twice) with costs flowing through the NDJSON step reply.
+
+### D-C5 — tamper-resistant host metering (addendum, Dec 22 2026)
+
+Self-reported cost was the known Phase-C cheat: strategy code shares the host process, so it could forge
+`_meter`/`_last_cost_ns` or kill the counting hooks and declare itself infinitely fast. (Note: naive
+re-run-and-compare detects nothing — a deterministic cheater reproduces its own forged costs.) Closed by
+making the host meter tamper-resistant:
+
+- **Host-owned:** the meter lives in the host loop, never on the strategy object; the host builds the step
+  reply itself. Forged attributes are inert.
+- **Tripwires:** the CALL/c_call hook fires *before* a called function executes, so invoking any of
+  `sys.settrace`, `sys.setprofile`, `sys.monitoring.{set_events,register_callback,use_tool_id,free_tool_id}`
+  or `_thread.start_new_thread` (threads = unmetered compute + nondeterminism) poisons the meter; after every
+  measured call the host verifies the hooks are still exactly as installed; a measured step counting zero
+  opcodes is impossible (`_run_step` itself executes opcodes) and poisons too.
+- **Forfeit:** a poisoned meter is sticky — that step and every later one replies `cheat` with no orders; the
+  trusted worker marks the strategy failed for the match. Honest strategies' counts are bit-identical to
+  before (tripwires only add checks, never counts).
+
+Residual surface: ctypes/C-level attacks inside the sandbox. Accepted for now; the backstop (deferred) is a
+redundancy audit — re-run sampled matches and require identical tape hashes — plus the gVisor boundary at
+deploy.

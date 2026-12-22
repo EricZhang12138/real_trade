@@ -9,6 +9,11 @@ import sys
 import tempfile
 
 os.environ["TP_DATA"] = tempfile.mkdtemp(prefix="tp_league_test_")  # before arena.config import
+# House bots' declared cost must sit UNAMBIGUOUSLY between the twins' metered
+# costs (tight ~ a few us, wasteful ~ hundreds): at the default 1 us the tight
+# strategy is on a knife edge with the house refresh and tiny, legitimate
+# changes in meter overhead flip the outcome.
+os.environ["TP_L1_HOUSE_COST_NS"] = "150000"
 
 from arena import scheduler                        # noqa: E402
 from arena.db import get_session, init_db          # noqa: E402
@@ -38,7 +43,7 @@ WASTE = """from tradingplayground import Strategy, Side
 class S(Strategy):
     def on_md(self, obs):
         n = 0
-        for _ in range(20000):
+        for _ in range(30000):
             n += 1
         ba, bb = obs.best_ask, obs.best_bid
         if ba is not None and ba < obs.signal:

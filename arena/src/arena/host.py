@@ -70,51 +70,65 @@ class _Config(types.SimpleNamespace):
     pass
 
 
+def _forbidden_callables():
+    """C callables whose invocation during a measured step means the strategy
+    is attacking the meter [D-C5]: killing/replacing the counting hooks,
+    smuggling compute into unmetered threads, or introspecting its way to the
+    host's meter state (frames / gc). Membership is identity. Side effect of
+    the last group: code that walks frames in on_md — including stdlib paths
+    like warnings.warn — forfeits; metered strategies must not introspect."""
+    import gc
+    f = [sys.settrace, sys.setprofile, sys._getframe,
+         gc.get_objects, gc.get_referrers, gc.get_referents]
+    try:
+        import _thread
+        f.append(_thread.start_new_thread)      # threading.Thread.start lands here
+    except ImportError:
+        pass
+    if hasattr(sys, "monitoring"):
+        mon = sys.monitoring
+        f += [mon.set_events, mon.register_callback, mon.use_tool_id, mon.free_tool_id]
+    return frozenset(f)
+
+
+_FORBIDDEN = _forbidden_callables()
+
+
 class _Meter:
     """Deterministic compute meter (Tier L1 Phase C [D-C1]): executed bytecodes
     + a surcharge per C call, so builtins are not a free lunch. Identical
-    algorithm to the kit's OpcodeMeter (kit/src/tradingplayground/metering.py,
+    counting to the kit's OpcodeMeter (kit/src/tradingplayground/metering.py,
     duplicated because this file ships alone into the sandbox) — this host is
     the canonical league environment [D-C2]. sys.monitoring on >= 3.12 (the
     settrace opcode path under-counts first calls there and leaks code-object
     instrumentation across runs); settrace/setprofile below. Hook callbacks are
-    never themselves counted."""
+    never themselves counted.
+
+    Tamper resistance [D-C5]: the meter is owned by the host loop, never by
+    the strategy object, and its counting state lives only on this instance —
+    which user code cannot reach without frame/gc introspection (forbidden).
+    Calling any hook-control function trips `poisoned` (the CALL/c_call event
+    fires before the forbidden function executes), and after every measured
+    call the host verifies the hooks were still exactly as installed —
+    disable-then-restore still shows up as a forbidden call. The `_closing`
+    guard keeps the host's own teardown calls from tripping its own wire.
+    Residual surface (ctypes-level attacks) is accepted in-process risk; the
+    deferred backstop is a redundancy audit over sampled matches."""
 
     _USE_MONITORING = sys.version_info >= (3, 12)
-    _registered = False
-    _active = None
+    _tool_ready = False
 
     def __init__(self, ns_per_opcode=10, ns_per_c_call=50):
         self.ns_per_opcode = int(ns_per_opcode)
         self.ns_per_c_call = int(ns_per_c_call)
         self.opcodes = 0
         self.c_calls = 0
+        self.poisoned = ""    # non-empty = tamper reason; sticky for the match
+        self._closing = False
 
     @property
     def cost_ns(self):
         return self.opcodes * self.ns_per_opcode + self.c_calls * self.ns_per_c_call
-
-    # --- sys.monitoring path (>= 3.12) ---
-    @classmethod
-    def _on_instr(cls, code, offset):
-        m = cls._active
-        if m is not None:
-            m.opcodes += 1
-
-    @classmethod
-    def _on_call(cls, code, offset, callable_, arg0):
-        m = cls._active
-        if m is not None and not hasattr(callable_, "__code__"):
-            m.c_calls += 1
-
-    @classmethod
-    def _ensure_registered(cls):
-        if not cls._registered:
-            mon = sys.monitoring
-            mon.use_tool_id(mon.PROFILER_ID, "tp-meter")
-            mon.register_callback(mon.PROFILER_ID, mon.events.INSTRUCTION, cls._on_instr)
-            mon.register_callback(mon.PROFILER_ID, mon.events.CALL, cls._on_call)
-            cls._registered = True
 
     # --- legacy settrace path (< 3.12) ---
     def _trace(self, frame, event, arg):
@@ -125,30 +139,71 @@ class _Meter:
         return self._trace
 
     def _profile(self, frame, event, arg):
-        if event == "c_call":
+        if event == "c_call" and not self._closing:
+            if arg in _FORBIDDEN:
+                self.poisoned = self.poisoned or "forbidden-call"
             self.c_calls += 1
+
+    def _measure_monitoring(self, fn, args):
+        mon = sys.monitoring
+        events = mon.events.INSTRUCTION | mon.events.CALL
+        if not _Meter._tool_ready:
+            mon.use_tool_id(mon.PROFILER_ID, "tp-meter")
+            _Meter._tool_ready = True
+
+        # Per-measure closures over `self`: no counting state on any module/
+        # class attribute a strategy could reach and silently rewrite.
+        def on_instr(code, offset):
+            if not self._closing:
+                self.opcodes += 1
+
+        def on_call(code, offset, callable_, arg0):
+            if self._closing:
+                return
+            if callable_ in _FORBIDDEN:
+                self.poisoned = self.poisoned or "forbidden-call"
+            if not hasattr(callable_, "__code__"):
+                self.c_calls += 1
+
+        mon.register_callback(mon.PROFILER_ID, mon.events.INSTRUCTION, on_instr)
+        mon.register_callback(mon.PROFILER_ID, mon.events.CALL, on_call)
+        mon.set_events(mon.PROFILER_ID, events)
+        try:
+            return fn(*args)
+        finally:
+            self._closing = True        # our own teardown must not trip the wire
+            armed = mon.get_events(mon.PROFILER_ID)
+            prev_i = mon.register_callback(mon.PROFILER_ID, mon.events.INSTRUCTION, None)
+            prev_c = mon.register_callback(mon.PROFILER_ID, mon.events.CALL, None)
+            mon.set_events(mon.PROFILER_ID, 0)
+            if armed != events or prev_i is not on_instr or prev_c is not on_call:
+                self.poisoned = self.poisoned or "hooks-tampered"
+
+    def _measure_settrace(self, fn, args):
+        # Installation must not trip our own wire: once setprofile is live, the
+        # sys.settrace call right after is itself a c_call it would see.
+        self._closing = True
+        sys.setprofile(self._profile)
+        sys.settrace(self._trace)
+        self._closing = False
+        try:
+            return fn(*args)
+        finally:
+            self._closing = True        # our own teardown must not trip the wire
+            # == not `is`: gettrace returns the stored bound method, and bound
+            # methods compare equal but are not identical.
+            if sys.gettrace() != self._trace or sys.getprofile() != self._profile:
+                self.poisoned = self.poisoned or "hooks-tampered"
+            sys.settrace(None)
+            sys.setprofile(None)
 
     def measure(self, fn, *args):
         self.opcodes = 0
         self.c_calls = 0
+        self._closing = False
         if self._USE_MONITORING:
-            mon = sys.monitoring
-            type(self)._ensure_registered()
-            type(self)._active = self
-            mon.set_events(mon.PROFILER_ID,
-                           mon.events.INSTRUCTION | mon.events.CALL)
-            try:
-                return fn(*args)
-            finally:
-                mon.set_events(mon.PROFILER_ID, 0)
-                type(self)._active = None
-        sys.setprofile(self._profile)
-        sys.settrace(self._trace)
-        try:
-            return fn(*args)
-        finally:
-            sys.settrace(None)
-            sys.setprofile(None)
+            return self._measure_monitoring(fn, args)
+        return self._measure_settrace(fn, args)
 
 
 class Strategy:
@@ -183,14 +238,24 @@ class Strategy:
         self.obs = obs
         self.position = obs.position
         self.cash = obs.cash
-        meter = getattr(self, "_meter", None)   # Phase C: set on "start"
-        if meter is not None:
-            meter.measure(self.on_md, obs)
-            reply = {"orders": self._orders, "cancels": self._cancels,
-                     "cost_ns": meter.cost_ns}
-            return reply
         self.on_md(obs)
         return {"orders": self._orders, "cancels": self._cancels}
+
+
+def _metered_step(strat, meter, obs):
+    """Host-owned metering [D-C5]: the meter never lives on the strategy
+    object (a forged `_meter`/`_last_cost_ns` attribute is inert) and the host
+    builds the reply itself. Any tamper evidence — a forbidden call, hooks not
+    as installed, or the impossible zero-opcode step — forfeits the rest of
+    the match: this step and every later one replies `cheat` with no orders."""
+    if not meter.poisoned:
+        out = meter.measure(strat._run_step, obs)
+        if not meter.poisoned and meter.opcodes == 0:
+            meter.poisoned = "zero-count"   # _run_step alone executes opcodes
+        if not meter.poisoned:
+            return {"orders": out.get("orders", []), "cancels": out.get("cancels", []),
+                    "cost_ns": meter.cost_ns}
+    return {"orders": [], "cancels": [], "cost_ns": -1, "cheat": meter.poisoned}
 
 
 def _install_shim():
@@ -217,6 +282,7 @@ def main():
     _install_shim()
     strat = _load_strategy(sys.argv[1])()
     out = sys.stdout
+    meter = None                                # host-owned [D-C5], never on strat
     while True:
         line = sys.stdin.readline()
         if not line:
@@ -227,15 +293,17 @@ def main():
             strat.rng = make_stream(msg["seed"], "agent", msg["agent_id"])
             if "metered" in msg:                # Phase C [D-C4]: presence = on
                 m = msg["metered"] if isinstance(msg["metered"], dict) else {}
-                strat._meter = _Meter(m.get("ns_per_opcode", 10),
-                                      m.get("ns_per_c_call", 50))
+                meter = _Meter(m.get("ns_per_opcode", 10),
+                               m.get("ns_per_c_call", 50))
             try:
                 strat.on_start(_Config(**msg.get("config", {})))
             except Exception:
                 pass
         elif kind == "step":
             try:
-                reply = strat._run_step(_Obs(msg["obs"]))
+                obs = _Obs(msg["obs"])
+                reply = _metered_step(strat, meter, obs) if meter is not None \
+                    else strat._run_step(obs)
             except Exception:
                 reply = {"orders": [], "cancels": []}
             out.write(json.dumps(reply) + "\n")

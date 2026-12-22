@@ -16,6 +16,7 @@ class RemoteStrategy(Strategy):
         self.failed = False
         self.metered = metered          # Phase C [D-C4]: None, True, or knob dict
         self._last_cost_ns = -1         # read by PyStrategyAgent after each act
+        self.cheat = ""                 # D-C5: host meter tripwire reason, if any
 
     def on_start(self, config):
         try:
@@ -37,6 +38,12 @@ class RemoteStrategy(Strategy):
             reply = self.proc.recv()
         except Exception:
             self.failed = True        # timeout / crash -> forfeit remaining steps
+            return
+        if reply.get("cheat"):
+            # The host's meter tripwired on tampering [D-C5] — the strategy
+            # forfeits the rest of the match.
+            self.cheat = str(reply["cheat"])
+            self.failed = True
             return
         # Tolerate a corrupt/hostile reply: anything but a sane int means
         # "unmetered" (-1) rather than an exception that drops the step.
