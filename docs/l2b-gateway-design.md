@@ -55,8 +55,26 @@ Same bot near and far (`l2b_race`, 2 runs):
 
 - **Orders less than 1 µs apart are still often swapped** (32% with 8 players). Part of that is the network itself: the
   order they are sent in is not always the order they arrive in.
-- **Slowest 1% is sometimes worse with 8 players.** Not investigated yet.
+- **The slowest 1% comes from the USB cable, not from us** (see below).
 - **macOS** cannot say when a TCP message arrived, so there "arrived" means "when we read it".
+
+## Where the time goes
+
+Every order timed on both sides, 8 players, 3 runs:
+
+| | Typical reply | Slowest 1% |
+|---|---|---|
+| Total, as the player sees it | 513–523 µs | 992–1146 µs |
+| On the Jetson | 104–110 µs | 234–261 µs |
+| Network link and the Mac | 409–413 µs | 756–885 µs |
+
+- **The USB link holds small packets back for about 300 µs** to send them together. Proof: with a trickle of other
+  packets on the link, the fastest ping drops from ~520 to ~200 µs. The idle link also swings between ~580 and
+  ~920 µs from run to run, which explains the good and bad runs above.
+- So ~300 µs of the 441 µs "across the link" is this cable's driver, not distance. For real network numbers, use the
+  Jetson's Ethernet port.
+- **Of the ~105 µs on the Jetson**, 70–80 µs pass before the receiver can release the order. Reading and sorting take
+  only ~7 µs of that; the rest is Linux delivering the packet. Matching takes ~2 µs, and answering ~30 µs.
 
 ## Not included
 

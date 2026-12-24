@@ -20,6 +20,9 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
   (the league plumbing from `arena-leagues-design.md` is ready for new league ids).
 - Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, UDP/multicast market
   data, cancelling a player's resting orders when they disconnect.
+- **L2a has no protection against a cheating bot.** All bots run as one user, so one bot can open another's ring
+  buffers or overwrite the market data. Before outside code runs there: a user account per bot, and read-only
+  market data.
 - **House bots for L2.** Nobody is told the price ([design](docs/hidden-price-design.md)), so an L2 match needs a
   market maker, noise traders and informed traders, as programs that connect like players. The informed ones are
   given the match seed. Today L2 has only the race demos, whose bots already work this way.
@@ -42,8 +45,8 @@ Acceptance already passed un-hardened; this is jitter quality (t2t p99 ~8 µs to
   that core 3 reacts slightly sooner than core 2 (~55/45 between equal bots). Re-check once clocks are locked, and
   rotate players between cores in any league.
 
-- L2b with 8 players: the slowest 1% of replies was 569–941 µs against 641–662 µs with the old gateway. Find out why
-  it is sometimes worse ([results](docs/l2b-gateway-design.md)).
+- L2b network numbers were taken over the USB cable, whose driver holds packets ~300 µs
+  ([analysis](docs/l2b-gateway-design.md)). Repeat them over Ethernet.
 
 ## 3 · Open-beta deploy checklist (M4 remainder — product/ops/legal, not code)
 
