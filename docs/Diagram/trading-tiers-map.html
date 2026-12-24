@@ -65,6 +65,7 @@
   .tstory ul{margin:0;padding:0;list-style:none}
   .tstory li{padding-left:17px;position:relative}
   .tstory li::before{content:"";position:absolute;left:2px;top:.62em;width:6px;height:6px;border-radius:50%;background:var(--c)}
+  .tstory li small{display:block;color:var(--muted);font-size:12.5px;line-height:1.45;max-width:560px;margin:1px 0 3px}
   .tstory .cost{color:var(--muted);margin-top:8px}
   .tstory .cost b{font-weight:650}
   .tfoot{text-align:center;color:var(--muted);font-size:12.5px;margin:22px 0 0}
@@ -659,7 +660,7 @@ function render(tier){
 /* ---------- opening view: the tree ----------
    add  = the one thing this tier adds (shown on the line)
    why  = what the tier above could not do
-   gain = what gets better because of it
+   gain = what gets better because of it; [headline, explanation] where it needs one
    cost = what you give up */
 const TREE={
  L0:{what:"Everyone acts at once, and dice decide who goes first.",facts:"Python · simulated · same seed, same match",
@@ -684,9 +685,10 @@ const TREE={
  L2b:{what:"Real time over a network: players use their own machines.",facts:"C++ · real · replayed from a recording",
    add:"+ real network",why:"In L2a every bot sits on our machine, with equal hardware and no distance.",
    gain:["Players bring their own machine and connect over a real network",
-     "Distance and hardware count: 34 µs on our machine, 441 µs across the link",
-     "One ring buffer for everyone, sorted by when each order arrived, as on a real exchange",
-     "Safer for us: players never touch our memory"],
+     "Distance and hardware count: 34 µs on our machine, 441 µs across a USB link",
+     ["One ring buffer for everyone, instead of one per player",
+      "In L2a, bots write into our memory themselves. Atomics would let honest bots share one buffer, but a cheating bot can ignore them: read or change other players' orders, or claim an early slot and fill it in later. So each bot gets its own. Here only our own receiver writes, so sharing one is safe."],
+     "Orders line up by when they arrived, as on a real exchange"],
    cost:"it's no longer equal. The better machine and the shorter wire win."},
 };
 function el(tag,cls,text,p){ const e=document.createElement(tag); if(cls)e.className=cls; if(text)e.textContent=text; if(p)p.appendChild(e); return e; }
@@ -705,7 +707,7 @@ function showTier(id){ render(id); treeView.hidden=true; tierView.hidden=false; 
     if(!i) el("div","tdrop","",left);
     const r=el("div","tstory","",row);
     el("h3","",t.whyHead||"Why",r); el("p","",t.why,r);
-    el("h3","gain",t.gainHead||"What improves",r); const u=el("ul","","",r); t.gain.forEach(g=>el("li","",g,u));
+    el("h3","gain",t.gainHead||"What improves",r); const u=el("ul","","",r); t.gain.forEach(g=>{ const [head,more]=[].concat(g), li=el("li","",head,u); if(more) el("small","",more,li); });
     if(t.cost){ const c=el("p","cost","",r); el("b","","The price: ",c); c.append(t.cost); } });
   el("p","tfoot","All four use exactly the same match core. Only what happens around it changes.",root);
   el("p","tfoot tfoot2","In every tier, nobody is told what the asset is worth. Players see only the order book and the trades.",root);
