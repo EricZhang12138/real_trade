@@ -23,6 +23,11 @@ struct BotSpec {
     int arrival_pct    = 50;     // percent chance of acting each step
     Qty max_order_size = 5;      // order size is 1..max_order_size
 
+    // Noise trader: it never trades further than this from the fair price.
+    // Without it, a player could clear the book and leave a sell order at
+    // 1,000,000 for the noise traders to hit.
+    Price collar = 200;
+
     // Informed trader: acts only on quotes that are wrong by at least this much
     Price edge = 10;
 

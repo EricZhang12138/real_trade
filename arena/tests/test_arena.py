@@ -37,6 +37,29 @@ class S(Strategy):
     def on_step(self, obs):
         self.limit(Side.BUY, obs.signal-30, 5); self.limit(Side.SELL, obs.signal+30, 5)
 """
+# Reads who traded: the local kit used to show that. Trades are anonymous now.
+OLD_TRADE = """from tradingplayground import Strategy
+class S(Strategy):
+    def on_step(self, obs):
+        for t in obs.recent_trades:
+            if t.buyer == 0: pass
+"""
+# Uses self.config outside on_start, as the kit allows.
+USES_CONFIG = """from tradingplayground import Strategy, Side
+class S(Strategy):
+    def on_step(self, obs):
+        if obs.position < self.config.position_limit and self.agent_id is not None:
+            self.limit(Side.BUY, self.config.mu - 50, 1)
+"""
+# An exception that cannot even be printed must not take the sandbox host down.
+NASTY_ERROR = """from tradingplayground import Strategy
+class Nasty(Exception):
+    def __str__(self):
+        raise RuntimeError("no")
+class S(Strategy):
+    def on_step(self, obs):
+        raise Nasty()
+"""
 SYNTAX = "def oops(:\n  pass\n"
 NO_STRATEGY = "x = 1\n"
 SLOW = """from tradingplayground import Strategy
@@ -54,6 +77,23 @@ def test_validation():
     ok, _ = validation.validate_code(SLOW, sb);        check(not ok, "rejects a step that never returns (timeout)")
     ok, why = validation.validate_code(OLD_SIGNAL, sb)
     check(not ok and "signal" in why, f"rejects a strategy that still reads obs.signal, and says why ({why})")
+    ok, why = validation.validate_code(OLD_TRADE, sb)
+    check(not ok and "buyer" in why, f"rejects a strategy that asks who traded ({why})")
+    ok, why = validation.validate_code(USES_CONFIG, sb)
+    check(ok, f"self.config and self.agent_id work in on_step, as in the kit ({why})")
+    ok, why = validation.validate_code(NASTY_ERROR, sb)
+    check(not ok and why.endswith("first step: Nasty"),
+          f"an exception that cannot be printed is reported by name, and the host survives ({why})")
+
+
+def test_match_seeds():
+    # Whoever has a match's seed can compute its hidden price, and a seed is
+    # shown once its match is over. So seeds must not follow from each other.
+    a, b = scheduler.match_seed_for(7, 0), scheduler.match_seed_for(7, 1)
+    check(a == scheduler.match_seed_for(7, 0), "a round seed still fixes its match seeds (repeatable tests)")
+    check(abs(a - b) > 1 << 40 and 0 <= a < 1 << 62 and 0 <= b < 1 << 62,
+          f"seeds of one round are not next to each other ({a}, {b})")
+    check(scheduler.match_seed_for(8, 0) != a, "another round, other seeds")
 
 
 def test_schedule_and_score():
@@ -78,10 +118,18 @@ def test_schedule_and_score():
     # determinism: re-running the same match seed reproduces the log hash
     h1 = created[0].log_hash
     check(bool(h1), "match recorded a log hash")
+    check(created[0].seed == scheduler.match_seed_for(7, 0), "a given round seed gives a repeatable match seed")
+
+    # No round seed given = a real round: seeds are drawn at random.
+    r1 = scheduler.schedule_round(s, sb, players_per_match=3, repeats=1, steps=50)
+    r2 = scheduler.schedule_round(s, sb, players_per_match=3, repeats=1, steps=50)
+    check(len(r1) == 1 and len(r2) == 1 and r1[0].seed != r2[0].seed and min(r1[0].seed, r2[0].seed) > 1 << 32,
+          f"rounds without a seed get random ones ({r1[0].seed}, {r2[0].seed})")
 
 
 def main():
     print("test_validation"); test_validation()
+    print("test_match_seeds"); test_match_seeds()
     print("test_schedule_and_score"); test_schedule_and_score()
     print(f"\n{'PASS' if _fail == 0 else 'FAIL'} — {_fail} failed check(s)")
     return 1 if _fail else 0

@@ -4,7 +4,6 @@ Server-rendered (Jinja). Dev auth is email-only (prod adds a magic-link); the
 sandbox + scheduler are the same code the backend tests exercise.
 """
 import os
-import secrets
 import pathlib
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -251,10 +250,9 @@ def run_round(request: Request, db=Depends(get_db)):
         raise HTTPException(403, "admin only")
     created = []
     for lg in LEAGUES:
-        # A match seed nobody can guess ahead of time: whoever knows the seed can
-        # work out the hidden fair price. It is shown once the match is over.
+        # No round seed given: the scheduler draws one at random, so nobody can
+        # know a match's seed (and with it the hidden fair price) ahead of time.
         created += scheduler.schedule_round(db, get_sandbox(SANDBOX_BACKEND),
-                                            round_seed=secrets.randbits(62),
                                             players_per_match=3, repeats=1, steps=1500,
                                             league=lg)
     return RedirectResponse(f"/matches?ran={len(created)}", status_code=303)

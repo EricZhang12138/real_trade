@@ -151,7 +151,7 @@ TEST_CASE("FairFollower walks exactly the fair path the engine uses") {
 
 // ---- the default market ----
 
-TEST_CASE("the book follows the hidden price, and only because of the informed traders") {
+TEST_CASE("the book follows the hidden price, and the informed traders are what keeps it close") {
     double with = 0, without = 0;
     for (std::uint64_t seed = 1; seed <= 5; ++seed) {
         MatchConfig c = default_config(seed);
@@ -161,10 +161,37 @@ TEST_CASE("the book follows the hidden price, and only because of the informed t
         without += mean_gap(run_house(c));
     }
     with /= 5; without /= 5;
+    // Without them only the noise traders' collar holds the book near the price, loosely.
     std::printf("    [hidden price] mid is off fair by %.0f ticks on average; %.0f with no informed traders\n",
                 with, without);
     CHECK(with < 60);
     CHECK(without > 3 * with);
+}
+
+TEST_CASE("noise traders refuse a silly price") {
+    // A sell order at 1,000,000 and a buy order at 1, with nothing else in the
+    // book: before the collar, the noise traders' market orders hit them.
+    class Stubs : public Agent {
+    public:
+        Action act(const Observation& o, Rng&) override {
+            Action a;
+            if (o.own_orders.empty())
+                a.orders = {{Side::Sell, OrderType::Limit, 1'000'000, 5}, {Side::Buy, OrderType::Limit, 1, 5}};
+            return a;
+        }
+    };
+    MatchConfig c = default_config(9);
+    c.num_steps = 300;
+    std::erase_if(c.bots, [](const BotSpec& b) { return b.kind != BotSpec::Kind::Noise; });
+    auto h = make_house_agents(c);
+    h.first.push_back(std::make_unique<Stubs>());
+    h.second.push_back("stubs");
+    const AgentId me = static_cast<AgentId>(c.bots.size());
+    Engine eng(c, std::move(h.first), std::move(h.second));
+    const MatchResult r = eng.run();
+    CHECK(r.total_volume == 0);
+    CHECK(eng.state(me).position == 0);
+    CHECK(eng.state(me).cash == 0);
 }
 
 TEST_CASE("informed traders never trade at a bad price, and they are the ones who profit") {

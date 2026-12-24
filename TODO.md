@@ -64,6 +64,11 @@ remains is genuinely product/ops/legal:
 - [ ] **Match seeds stay secret until the match is over.** Whoever has a seed can compute the hidden price
       ([design](docs/hidden-price-design.md), D-P10). The sandbox no longer gets it and the web app draws seeds at
       random; check that the deploy's logs, queue and admin pages don't show the seed of a match still running.
+- [ ] **Three gaps an independent review found (Dec 24), all older than the hidden-price change:**
+      a strategy can swap `sys.stdout` or `json.dumps` at import time, before the sandbox host uses them, and so
+      forge its metered cost; `Side` is an enum in the kit but a plain number in the sandbox, so code such as
+      `fill.side.value` works locally and fails in the arena (`== Side.BUY` works in both); and when a strategy
+      raises during a match, the step is skipped and nothing records why.
 - [ ] **Abuse controls**: rate-limit the untrusted-code endpoints (`/upload`, `/backtest`) and cap body
       size — currently unbounded per-IP. (CSRF is partly blunted by `SameSite`, but a token is still TODO.)
 - [ ] Email provider + **magic-link** sign-up with a verified identity (replace the spoofable dev
