@@ -10,9 +10,12 @@ import tempfile
 from .config import SANDBOX_BACKEND, STEP_TIMEOUT_S
 from .sandbox import get_sandbox
 
+# One resting order of the strategy's own and one public trade, so code that
+# reads their fields is exercised: [id, side, px, qty] and [seq, px, qty, aggressor].
 _SYNTHETIC_OBS = {
     "step": 0, "steps_remaining": 9, "position": 0, "cash": 0,
-    "bids": [[9990, 5]], "asks": [[10010, 5]], "own_orders": [], "recent_trades": [],
+    "bids": [[9990, 5], [9980, 5]], "asks": [[10010, 5]],
+    "own_orders": [[1, 0, 9980, 5]], "recent_trades": [[7, 10010, 3, 0]],
 }
 
 
@@ -29,7 +32,8 @@ def validate_file(path, sandbox=None):
         if reply.get("error"):
             # In a match a step that raises is just skipped, so a strategy that
             # fails on every step would be accepted and then never trade.
-            return False, f"strategy raised on its first step: {str(reply['error'])[:200]}"
+            why = str(reply["error"])[:200].encode("utf-8", "replace").decode("utf-8")
+            return False, f"strategy raised on its first step: {why}"
         return True, "ok"
     except TimeoutError:
         return False, "strategy exceeded the per-step time limit"

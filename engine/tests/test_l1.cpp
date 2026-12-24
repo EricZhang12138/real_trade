@@ -102,6 +102,8 @@ TEST_CASE("golden: L1 default_config(42) x 1000 ticks is stable") {
     // Re-pinned 2026-12-24 (was 15305422781939548976): nobody is told the fair
     // price any more (docs/hidden-price-design.md). Same reasons as the L0
     // golden in test_determinism.cpp: the market itself changed, on purpose.
+    // (L0's did not move when noise traders got their price collar and this one
+    // did, because only this tape logs the price an order carries.)
     // Before that, the same day (was 1743517881195225904): noise traders' orders now
     // land at a seeded random time within the tick (l1:arrival streams) instead
     // of all at +1 us. With that switched off, the old value still reproduces.
@@ -109,7 +111,7 @@ TEST_CASE("golden: L1 default_config(42) x 1000 ticks is stable") {
     // the per-tick wake order seed-shuffled ("l1:wake" stream) so equal-latency
     // ties stop resolving in agent-index order — that changes enqueue order and
     // therefore the tape. Apple clang 17; must match gcc 11 on aarch64.
-    constexpr std::uint64_t GOLDEN = 5242910594184046971ULL;
+    constexpr std::uint64_t GOLDEN = 6411077076013563032ULL;
     std::uint64_t h = 0;
     run_l1_house(42, 1000, h);
     std::printf("    [golden-L1] default_config(42)x1000 hash=%llu\n", (unsigned long long)h);

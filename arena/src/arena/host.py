@@ -366,20 +366,44 @@ def _wake_mask(strat):
                if getattr(type(strat), name) is not getattr(Strategy, name))
 
 
+def _describe(e):
+    """Text for an exception a strategy raised, WITHOUT running any strategy
+    code: its __str__ (or a property named args) could do unmetered work, or
+    raise and take the host down. Built-in errors keep their message, e.g.
+    "AttributeError: '_Obs' object has no attribute 'signal'"."""
+    try:
+        name = type.__dict__["__name__"].__get__(type(e))
+        args = BaseException.args.__get__(e)
+        msg = args[0] if args and type(args[0]) is str else ""
+        return (f"{name}: {msg}" if msg else name)[:200]
+    except Exception:
+        return "error"
+
+
 def _metered_call(strat, meter, fn, *args):
     """Host-owned metering [D-C5]: the meter never lives on the strategy
     object (a forged `_meter`/`_last_cost_ns` attribute is inert) and the host
     builds the reply itself. Any tamper evidence — a forbidden call, the meter
     written to or touched as a call argument from strategy code, hooks not as
     installed, or the impossible zero-opcode step — forfeits the rest of the
-    match: this step and every later one replies `cheat` with no orders."""
+    match: this step and every later one replies `cheat` with no orders.
+
+    A step that raises sends no orders but is still billed for the work it did
+    before raising. Otherwise raising would be a way to think for free."""
     if not meter.poisoned:
-        out = meter.measure(fn, *args)
+        err = ""
+        try:
+            out = meter.measure(fn, *args)
+        except Exception as e:
+            out, err = {}, _describe(e)
         if not meter.poisoned and meter.opcodes == 0:
             meter.poisoned = "zero-count"   # the _run_* wrapper alone executes opcodes
         if not meter.poisoned:
-            return {"orders": out.get("orders", []), "cancels": out.get("cancels", []),
-                    "cost_ns": meter.cost_ns}
+            reply = {"orders": out.get("orders", []), "cancels": out.get("cancels", []),
+                     "cost_ns": meter.cost_ns}
+            if err:
+                reply["error"] = err
+            return reply
     return {"orders": [], "cancels": [], "cost_ns": -1, "cheat": meter.poisoned}
 
 
@@ -420,8 +444,11 @@ def main():
                 m = msg["metered"] if isinstance(msg["metered"], dict) else {}
                 meter = _Meter(m.get("ns_per_opcode", 10),
                                m.get("ns_per_c_call", 50))
+            cfg = _Config(**msg.get("config", {}))
+            strat.config = cfg                  # as the kit does: usable from on_step too
+            strat.agent_id = msg.get("agent_id")
             try:
-                strat.on_start(_Config(**msg.get("config", {})))
+                strat.on_start(cfg)
             except Exception:
                 pass
             if msg.get("wakes"):                # L1: the engine asks what to wake us for
@@ -441,8 +468,7 @@ def main():
             except Exception as e:
                 # A bug in the strategy skips this step, not the match. The text
                 # is only for upload validation, which shows it to the author.
-                reply = {"orders": [], "cancels": [],
-                         "error": f"{type(e).__name__}: {e}"[:200]}
+                reply = {"orders": [], "cancels": [], "error": _describe(e)}
             out.write(json.dumps(reply) + "\n")
             out.flush()
         elif kind == "end":

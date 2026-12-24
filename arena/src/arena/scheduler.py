@@ -5,8 +5,10 @@ into matches of K players + the
 house bots, runs each on a fresh seed, stores the result + log, and rates it.
 In prod a cron/queue drives schedule_round(); in dev it's called directly.
 """
+import hashlib
 import platform
 import random
+import secrets
 
 from tradingplayground import L1Config, default_config
 
@@ -45,6 +47,17 @@ def build_l1_config():
     l1.feed_latency_ns = L1_FEED_NS
     l1.default_compute_latency_ns = L1_HOUSE_COST_NS
     return l1
+
+
+def match_seed_for(round_seed, idx):
+    """The seed of match ``idx`` of a round.
+
+    Whoever has a match's seed can work out its hidden fair price, and a seed is
+    shown once its match is over. So the seeds of one round must not follow from
+    each other: this is one-way from the round seed (which is never shown).
+    """
+    h = hashlib.sha256(f"tp-match:{round_seed}:{idx}".encode()).digest()
+    return int.from_bytes(h[:8], "big") & ((1 << 62) - 1)
 
 
 def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEAGUE):
@@ -93,8 +106,13 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
     return m
 
 
-def schedule_round(session, sandbox, round_seed, players_per_match=None, repeats=1, steps=None,
+def schedule_round(session, sandbox, round_seed=None, players_per_match=None, repeats=1, steps=None,
                    league=DEFAULT_LEAGUE):
+    """Run one round. Leave ``round_seed`` out for a real round: it is then drawn
+    at random, so nobody can know a match's seed ahead of time. Pass one only to
+    make a round repeatable (tests, the demo)."""
+    if round_seed is None:
+        round_seed = secrets.randbits(62)
     players_per_match = players_per_match or PLAYERS_PER_MATCH
     steps = steps or MATCH_STEPS
     strats = session.query(Strategy).filter_by(status=ACTIVE).all()
@@ -110,7 +128,7 @@ def schedule_round(session, sandbox, round_seed, players_per_match=None, repeats
             group = order[i:i + players_per_match]
             if not group:
                 continue
-            match_seed = (round_seed * 1_000_003 + idx) & ((1 << 62) - 1)
+            match_seed = match_seed_for(round_seed, idx)
             idx += 1
             created.append(run_and_store(session, sandbox, group, match_seed, steps, league=league))
     return created

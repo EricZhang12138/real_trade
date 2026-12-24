@@ -76,9 +76,9 @@ Re-measured, C++, 20 seeds × 500 ticks (half-spread / skew / size):
 
 | Settings | Reacts to fills | Tick only | Reacting wins |
 |---|---|---|---|
-| 25 / 4 / 5 | 5,026 | 2,618 | 18 of 20 |
-| 35 / 4 / 5 | 8,209 | 7,963 | 11 of 20 |
-| 45 / 4 / 5 | 4,602 | 5,428 | 8 of 20 |
+| 25 / 4 / 5 | 5,058 | 2,497 | 19 of 20 |
+| 35 / 4 / 5 | 8,290 | 7,852 | 12 of 20 |
+| 45 / 4 / 5 | 4,615 | 5,463 | 8 of 20 |
 
 - **Which way round it is has flipped:** reacting now pays at a tight spread and gains nothing at a wide one. A
   wide quote is rarely the one being hit, so there is nothing to react to.

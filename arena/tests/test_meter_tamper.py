@@ -113,6 +113,19 @@ class S(Strategy):
 """
 
 
+# Thinks hard, keeps the answer, then raises. Before the fix a step that raised
+# reported no cost, so this was a way to think for free.
+RAISER = """from tradingplayground import Strategy
+class S(Strategy):
+    def on_md(self, obs):
+        n = 0
+        for _ in range(20000):
+            n += 1
+        self.answer = n
+        raise ValueError("done thinking")
+"""
+
+
 def _write(code, name):
     p = pathlib.Path(os.environ["TP_DATA"]) / f"{name}.py"
     p.write_text(code)
@@ -138,6 +151,22 @@ def main():
     killer = _write(HOOK_KILLER, "killer")
     walker = _write(TRACEBACK_WALKER, "walker")
     clearer = _write(MONITORING_CLEARER, "clearer")
+
+    print("test_a_step_that_raises_is_still_billed")
+    proc = sb.spawn(_write(RAISER, "raiser"))
+    try:
+        proc.send({"type": "start", "rng_seed": 1, "agent_id": 0, "metered": {},
+                   "config": {"num_steps": 10, "position_limit": 100, "mu": 10000}})
+        proc.send({"type": "step", "obs": {"step": 0, "steps_remaining": 9, "position": 0, "cash": 0,
+                                           "bids": [[9990, 5]], "asks": [[10010, 5]],
+                                           "own_orders": [], "recent_trades": []}})
+        reply = proc.recv()
+    finally:
+        proc.close()
+    check(reply.get("error") == "ValueError: done thinking" and reply.get("orders") == [],
+          f"the step is skipped and says why ({reply.get('error')})")
+    check(isinstance(reply.get("cost_ns"), int) and reply["cost_ns"] > 200_000,
+          f"and it is billed for the 20,000-iteration loop it ran first (cost_ns={reply.get('cost_ns')})")
 
     print("test_attribute_forgery_is_inert")
     a = run_one_l1_match([("you", clean)], _cfg(21), sb, l1=l1, metered=True)

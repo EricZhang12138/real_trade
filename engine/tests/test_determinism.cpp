@@ -30,8 +30,9 @@ TEST_CASE("golden: default_config(42) x 1000 steps is stable") {
     // is told the fair price any more (docs/hidden-price-design.md). That changed
     // the market on purpose: no signal draws, the fair price is a random walk,
     // the house market maker quotes from its inventory, noise traders lean back
-    // to flat, two informed traders joined, and each participant's random stream
-    // is seeded one-way (agent_seed). Apple clang 17; must match gcc on Linux.
+    // to flat and refuse a silly price, two informed traders joined, and each
+    // participant's random stream is seeded one-way (agent_seed). Apple clang
+    // 17; must match gcc on Linux.
     constexpr std::uint64_t GOLDEN = 9225908678382226453ULL;
     const std::uint64_t h = run_hash(42, 1000);
     std::printf("    [golden] default_config(42)x1000 hash=%llu\n", (unsigned long long)h);

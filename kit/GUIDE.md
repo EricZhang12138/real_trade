@@ -105,11 +105,11 @@ your edge is real or luck.
   | bot | what it does | knows the fair price? |
   | --- | --- | --- |
   | market maker | always quotes both sides; moves its quotes up when it sells, down when it buys | no |
-  | 3 noise traders | buy and sell at random | no |
+  | 3 noise traders | buy and sell at random, at any price within 200 ticks of the fair price | only that far |
   | 2 informed traders | buy what is on offer below the fair price, sell what is bid above it | **yes** |
 
   The informed traders are how the fair price gets into the book: they keep trading until the quotes
-  are within about 10 ticks of it. Their orders look just like the noise traders'.
+  are within about 10 ticks of it. Their orders look like the noise traders': same sizes, no fixed timing.
 - **Prices are integers (ticks).** Quantities are integers too.
 - **Position limit ±100.** An order that could push you past it is rejected. (The market maker and the
   informed traders are allowed more, so they can follow the price wherever it goes.)
