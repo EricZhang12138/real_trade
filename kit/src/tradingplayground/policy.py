@@ -38,7 +38,7 @@ NAMES = {
     "functools": {"lru_cache", "cache", "reduce", "partial"},
     "statistics": {"mean", "fmean", "median", "median_low", "median_high", "mode",
                    "stdev", "pstdev", "variance", "pvariance"},
-    "enum": {"Enum", "IntEnum"},
+    "enum": {"Enum", "IntEnum", "auto"},
     "__future__": {"annotations"},
 }
 # Asked for often enough to deserve a reason.
@@ -165,7 +165,7 @@ class _Checker(ast.NodeVisitor):
     # ---- attributes ----
     def _attr(self, node, name):
         if name in ("format", "format_map"):
-            self.bad(node, f"the attribute `.{name}` is not allowed (use an f-string)")
+            self.bad(node, f"the attribute `.{name}` is not allowed (to lay out text, use an f-string)")
         elif name in BANNED_ATTRS:
             self.bad(node, f"the attribute `.{name}` is not allowed")
         elif name.startswith("_") and name not in ALLOWED_UNDERSCORE_ATTRS:

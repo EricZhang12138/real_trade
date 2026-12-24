@@ -24,7 +24,7 @@ ALLOWED = {
     "ordinary tools": """import math
 import heapq
 from collections import deque, defaultdict, namedtuple
-from enum import Enum
+from enum import Enum, auto
 from functools import lru_cache
 from statistics import mean
 from tradingplayground import Strategy, Side
@@ -32,8 +32,8 @@ from tradingplayground import Strategy, Side
 Level = namedtuple("Level", "px qty")
 
 class Mode(Enum):
-    QUIET = 0
-    BUSY = 1
+    QUIET = auto()
+    BUSY = auto()
 
 class S(Strategy):
     def __init__(self):

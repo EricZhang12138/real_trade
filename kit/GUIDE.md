@@ -164,7 +164,7 @@ only a plain part of Python is accepted. `tp-run` warns you when a file would be
 
 - **Imports:** `tradingplayground` (`Strategy`, `Side`, `OrderType`), `math`, `itertools`, `heapq`, `bisect`, and by
   name: `deque`, `defaultdict`, `Counter`, `OrderedDict`, `namedtuple` (collections); `lru_cache`, `cache`, `reduce`,
-  `partial` (functools); `mean`, `median`, `stdev` and friends (statistics); `Enum`, `IntEnum`. Nothing else.
+  `partial` (functools); `mean`, `median`, `stdev` and friends (statistics); `Enum`, `IntEnum`, `auto`. Nothing else.
 - **No `typing`, no `dataclasses`.** Type hints work without an import: `list[int]`, `int | None`. For a small
   record use `namedtuple`, or write the class by hand.
 - **Attribute names may not start with an underscore.** Write `self.mid`, not `self._mid`. The exceptions are
