@@ -36,9 +36,9 @@ Acceptance already passed un-hardened; this is jitter quality (t2t p99 ~8 µs to
 - Move IRQ affinity off cluster 0.
 - Later / reboot-gated: `isolcpus nohz_full rcu_nocbs` boot args via `/boot/extlinux/extlinux.conf`.
 - Re-run `l2a_race` + `bench_ring`; record the hardened jitter numbers.
-- **First, validate the watcher split** ([design](docs/l2a-watcher-design.md), built Dec 24, only measured on the Mac so far):
-  `l2a_race --cores 0,1,2,3,4`. Check the new "wrong order" line, that equal delays still split ~50/50, that a
-  20 µs handicap still loses, and record new tick-to-trade numbers. The old ones (1885:2, 832 ns, 81/496 µs) predate it.
+- The watcher split is validated on the Jetson ([results](docs/l2a-watcher-design.md)); use `--cores 0,1,2,3,4`. It showed
+  that core 3 reacts slightly sooner than core 2 (~55/45 between equal bots). Re-check once clocks are locked, and
+  rotate players between cores in any league. The L2b figures (81/496 µs) still predate the split.
 
 ## 3 · Open-beta deploy checklist (M4 remainder — product/ops/legal, not code)
 
@@ -70,7 +70,6 @@ Built Dec 24, 2026 ([design + results](docs/l1-event-wakeups-design.md)): `on_tr
 and noise orders spread across the tick. What remains:
 
 - Reset `l1m` ratings wherever they exist: the L1 market changed, so old and new results aren't comparable.
-- Re-check the new L1 golden hash (`15305422781939548976`) on the Jetson.
 
 ---
 
