@@ -97,6 +97,8 @@ int main(int argc, char** argv) {
     tp::L2aTape tape;
     tp::MatchResult res;
     std::vector<std::thread> bots;
+    std::vector<tp::L2HouseStats> stats(static_cast<std::size_t>(house));
+    std::string broken;                              // why the match cannot be trusted, if it cannot
 
     if (!tcp) {
         tp::L2aConfig l2;
@@ -104,11 +106,15 @@ int main(int argc, char** argv) {
         l2.tick_interval_ns = interval;
         l2.num_ticks = ticks;
         l2.drain_ns = 10'000'000;
+        // The feed is one log for the whole match: a tick and two or three
+        // trades per tick here. Leave room for 16 events a tick.
+        l2.md_capacity = std::max<std::size_t>(l2.md_capacity, static_cast<std::size_t>(ticks) * 16);
         tp::L2aEngine eng(cfg, l2, names);
         if (!eng.valid()) { std::fprintf(stderr, "shm setup failed\n"); return 1; }
         for (int s = 0; s < house; ++s)
             bots.emplace_back([&, s] {
-                tp::run_house_seat<tp::L2aBot>(cfg, s, interval, [&](tp::L2aBot& b) { return b.connect(l2, s); });
+                tp::run_house_seat<tp::L2aBot>(cfg, s, interval, [&](tp::L2aBot& b) { return b.connect(l2, s); },
+                                               0, &stats[static_cast<std::size_t>(s)]);
             });
         if (with_player)
             bots.emplace_back([&] {
@@ -117,13 +123,15 @@ int main(int argc, char** argv) {
             });
         res = eng.run(&live_log, &tape);
         for (auto& t : bots) t.join();
+        if (eng.md_dropped() > 0)
+            broken = "the feed log filled up and " + std::to_string(eng.md_dropped()) + " events were never published";
     } else {
         tp::L2bConfig l2;
         l2.tick_interval_ns = interval;
         l2.num_ticks = ticks;
         l2.drain_ns = 20'000'000;
-        l2.order_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--order-port", 27621));
-        l2.md_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--md-port", 27622));
+        l2.order_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--order-port", 27641));
+        l2.md_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--md-port", 27642));
         for (int i = 0; i < n; ++i) l2.tokens.push_back(1000 + static_cast<std::uint64_t>(i));
         tp::L2bEngine eng(cfg, l2, names);
         if (!eng.start()) { std::fprintf(stderr, "could not listen on %u/%u\n", l2.order_port, l2.md_port); return 1; }
@@ -132,7 +140,8 @@ int main(int argc, char** argv) {
         };
         for (int s = 0; s < house; ++s)
             bots.emplace_back([&, s] {
-                tp::run_house_seat<tp::L2bBot>(cfg, s, interval, [&](tp::L2bBot& b) { return join(b, s); });
+                tp::run_house_seat<tp::L2bBot>(cfg, s, interval, [&](tp::L2bBot& b) { return join(b, s); },
+                                               0, &stats[static_cast<std::size_t>(s)]);
             });
         if (with_player)
             bots.emplace_back([&] {
@@ -148,6 +157,8 @@ int main(int argc, char** argv) {
         res = eng.run(&live_log, &tape);
         eng.stop();
         for (auto& t : bots) t.join();
+        for (int s = 0; s < n; ++s)
+            if (eng.cut_off(s)) broken = names[static_cast<std::size_t>(s)] + " fell behind the feed and was cut off";
     }
 
     std::int64_t orders = 0;
@@ -163,9 +174,20 @@ int main(int argc, char** argv) {
     std::printf("\nbook    : its middle was %.0f ticks from the hidden price on average (the price ended at %" PRId64 ")\n",
                 gap, res.final_fair);
 
+    // A trader's order belongs to one tick. On a machine that cannot keep up,
+    // the traders drop the ones they would have sent too late.
+    std::int64_t wanted = 0, late = 0, strays = 0;
+    for (const tp::L2HouseStats& st : stats) { wanted += st.wanted; late += st.late; strays += st.strays; }
+    std::printf("timing  : the house traders sent %" PRId64 " of %" PRId64 " orders (%" PRId64
+                " dropped: their tick was already over)%s\n",
+                wanted - late, wanted, late, late * 5 > wanted ? "  <- this machine is not keeping up" : "");
+    if (strays > 0)
+        std::printf("          the market maker cancelled %" PRId64 " orders whose answers came too late\n", strays);
+
     tp::MatchLog replay_log;
     tp::l2a_replay(cfg, names, tape, &replay_log);
     const bool ok = replay_log.hash() == live_log.hash();
     std::printf("tape    : %zu events, replay %s\n", tape.events.size(), ok ? "IDENTICAL" : "MISMATCH");
-    return ok ? 0 : 1;
+    if (!broken.empty()) std::printf("BROKEN  : %s\n", broken.c_str());
+    return ok && broken.empty() ? 0 : 1;
 }

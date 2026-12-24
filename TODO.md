@@ -19,8 +19,10 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
 - Provision the league host (the Jetson is the prototype; a league needs a pool of isolated-core boxes).
 - Scheduler/worker integration: run L2a/L2b matches, store tapes as the match log, per-league ratings
   (the league plumbing from `arena-leagues-design.md` is ready for new league ids).
-- Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, UDP/multicast market
-  data, cancelling a player's resting orders when they disconnect.
+- Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, a cancel-all message, UDP/multicast
+  market data, cancelling a player's resting orders when they disconnect. (Cancel-all matters to our own market
+  maker too: if answers to its orders are lost, it cannot find those orders again. See
+  [l2-house-bots-design.md](docs/l2-house-bots-design.md), Limits.)
 - **L2a has no protection against a cheating bot.** All bots run as one user, so one bot can open another's ring
   buffers or overwrite the market data. It could also read a house bot's memory, where the match seed is, and
   the seed gives away the hidden price. Before outside code runs there: a user account per bot, and read-only

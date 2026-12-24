@@ -365,12 +365,15 @@ TEST_CASE("l2b: the house bots join over the network like everyone else") {
 
     std::atomic<int> clean{0};
     std::vector<std::thread> bots;
+    std::vector<tp::L2HouseStats> stats(static_cast<std::size_t>(n));
     for (int s = 0; s < n; ++s)
         bots.emplace_back([&, s] {
             const auto join = [&](tp::L2bBot& b) {
                 return b.connect("127.0.0.1", l2.order_port, l2.md_port, s, l2.tokens[static_cast<std::size_t>(s)]);
             };
-            if (tp::run_house_seat<tp::L2bBot>(cfg, s, l2.tick_interval_ns, join, 30'000'000'000LL)) ++clean;
+            if (tp::run_house_seat<tp::L2bBot>(cfg, s, l2.tick_interval_ns, join, 30'000'000'000LL,
+                                               &stats[static_cast<std::size_t>(s)]))
+                ++clean;
         });
     const bool ready = eng.wait_ready(20'000);
     tp::MatchLog live_log;
@@ -387,9 +390,23 @@ TEST_CASE("l2b: the house bots join over the network like everyone else") {
     tp::l2a_replay(cfg, names, tape, &replay_log);
     CHECK(replay_log.hash() == live_log.hash());
     const double gap = tp::l2_book_gap(cfg, n, tape);
-    std::printf("    [l2 house, tcp] %lld units traded; the middle of the book was %.0f ticks from the hidden price\n",
-                static_cast<long long>(live.total_volume), gap);
+    const tp::L2HouseAudit seen = tp::l2_house_audit(cfg, n, tape);
+    std::int64_t wanted = 0, late = 0, strays = 0;
+    for (const tp::L2HouseStats& st : stats) { wanted += st.wanted; late += st.late; strays += st.strays; }
+    std::printf("    [l2 house, tcp] %lld units traded; the middle of the book was %.0f ticks from the hidden price; "
+                "%lld of %lld trader orders dropped as late, %lld arrived a tick late; "
+                "the market maker never had more than %d orders resting\n",
+                static_cast<long long>(live.total_volume), gap, static_cast<long long>(late),
+                static_cast<long long>(wanted), static_cast<long long>(seen.stale), seen.mm_most);
     CHECK(gap >= 0);
-    CHECK(gap < 110);
+    CHECK(wanted > 0);
     for (int s = 0; s < n; ++s) CHECK(!eng.cut_off(s));
+    CHECK(seen.mm_most <= seen.ladder * (strays > 0 ? 3 : 1));     // see the L2a twin of this test
+    CHECK(seen.mm_at_end <= seen.ladder * (strays > 0 ? 3 : 1));
+    if (tp::l2_house_kept_up(stats)) {
+        CHECK(gap < 110);
+        CHECK(seen.stale * 10 <= seen.trader_orders);              // the network adds its own delay: 1 in 10
+    } else {
+        std::printf("    [l2 house, tcp] this machine was too busy to judge the timing; only the rest was checked\n");
+    }
 }
