@@ -234,3 +234,77 @@ TEST_CASE("core: self-trade prevention reports the dropped resting order") {
     CHECK(core.state(0).open_sell == 5);
     CHECK(core.book().snapshot().asks.size() == 1);
 }
+
+// ---- Watcher / matcher split (docs/l2a-watcher-design.md) ----
+
+namespace {
+struct Flood { bool valid = false; bool in_order = true; bool replay_ok = false; std::size_t msgs = 0; std::uint64_t stalls = 0; };
+
+// Two bots send `per_tick` messages each on every tick; returns what the tape says.
+Flood flood(const char* prefix, std::size_t stream_cap, int per_tick) {
+    tp::MatchConfig cfg = tp::default_config(5);
+    tp::L2aConfig l2;
+    l2.shm_prefix = prefix;
+    l2.tick_interval_ns = 500'000;
+    l2.num_ticks = 60;
+    l2.drain_ns = 20'000'000;
+    l2.stream_cap = stream_cap;
+    const std::vector<std::string> names = {"a", "b"};
+    tp::L2aEngine eng(cfg, l2, names);
+    Flood out;
+    out.valid = eng.valid();
+    if (!out.valid) return out;
+    std::vector<std::thread> bots;
+    for (int i = 0; i < 2; ++i) bots.emplace_back([&, i] {
+        auto c = tp::L2aClient::connect(l2, i);
+        tp::MdWire md; tp::AckWire ak;
+        std::uint64_t n = 0;
+        for (;;) {
+            while (c.poll_ack(ak)) {}
+            if (!c.poll_md(md)) continue;
+            if (md.kind == 2) break;
+            if (md.kind != 0) continue;
+            for (int k = 0; k < per_tick; ++k)          // tag = this bot's own message number
+                if (c.send(tp::OrderWire::market(tp::Side::Buy, 1, n + 1))) ++n;
+            // never retry a full ring forever: on a slow machine (sanitizers, CI)
+            // the match can end with the ring still full
+        }
+    });
+    tp::MatchLog log; tp::L2aTape tape;
+    eng.run(&log, &tape);
+    for (auto& t : bots) t.join();
+    std::int64_t ts = 0, seq = 0; std::uint64_t last[2] = {0, 0};
+    for (const auto& e : tape.events) {
+        if (e.ts < ts) out.in_order = false;             // one stream, never back in time
+        ts = e.ts;
+        if (e.is_tick) continue;
+        ++out.msgs;
+        if (e.msg.seq != ++seq) out.in_order = false;    // no gaps
+        if (e.tag != ++last[e.msg.agent]) out.in_order = false;   // each bot's own messages, in order, none skipped
+    }
+    tp::MatchLog re;
+    tp::l2a_replay(cfg, names, tape, &re);
+    out.replay_ok = re.hash() == log.hash();
+    out.stalls = eng.stream_stalls();
+    return out;
+}
+} // namespace
+
+TEST_CASE("l2a: orders and ticks form one stream in time order, with nothing skipped") {
+    const Flood f = flood("/tp_t_l2w", 1u << 16, 20);
+    REQUIRE(f.valid);
+    CHECK(f.in_order);
+    CHECK(f.replay_ok);
+    CHECK(f.msgs > 100);
+    CHECK(f.stalls == 0);
+}
+
+TEST_CASE("l2a: a full stream makes the watcher wait, not drop or reorder") {
+    const Flood f = flood("/tp_t_l2v", 2, 50);           // room for two messages only
+    REQUIRE(f.valid);
+    CHECK(f.stalls > 0);
+    CHECK(f.in_order);
+    CHECK(f.replay_ok);
+    CHECK(f.msgs > 100);
+    CHECK(!flood("/tp_t_l2u", 1000, 1).valid);           // not a power of two: refused up front
+}

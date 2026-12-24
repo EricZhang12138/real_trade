@@ -1,8 +1,12 @@
 #include "tp/l2a_engine.hpp"
 #include "tp/log.hpp"
+#include "tp/pin.hpp"
 #include "tp/rng.hpp"
 #include <algorithm>
 #include <climits>
+#include <memory>
+#include <new>
+#include <thread>
 #include <utility>
 
 namespace tp {
@@ -70,6 +74,7 @@ L2aEngine::L2aEngine(MatchConfig cfg, L2aConfig l2, std::vector<std::string> nam
         if (!in_.back().valid() || !ack_.back().valid()) return; // bad ring capacity
         p_regions_.push_back(std::move(r));
     }
+    if (l2_.stream_cap < 2 || (l2_.stream_cap & (l2_.stream_cap - 1)) != 0) return; // must be a power of two
     // Every tick broadcasts one MD event and the final slot is reserved for
     // End — an md_capacity that cannot even hold the ticks is a config error.
     if (static_cast<std::int64_t>(l2_.md_capacity) < l2_.num_ticks + 1) return;
@@ -112,11 +117,10 @@ void L2aEngine::emit_tick(MatchLog* log, L2aTape* tape, std::int64_t now) {
     }
 }
 
-// One pulled message: stamp it (receipt time at pull, pull-order seq), apply,
-// tape, then ack privately and print any trades publicly. Gateway-invalid
-// messages are rejected before the core and never enter the tape.
-void L2aEngine::apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& w) {
-    const std::int64_t ts = clk_.now_ns();
+// One message off the stream, already stamped by the watcher: apply, tape, then
+// ack privately and print any trades publicly. Gateway-invalid messages are
+// rejected before the core and never enter the tape.
+void L2aEngine::apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std::int64_t ts) {
     const auto ai = static_cast<std::size_t>(a);
 
     const bool is_cancel = w.kind == 1;
@@ -154,6 +158,7 @@ void L2aEngine::apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& 
         L2aTapeEvent e;
         e.ts = ts;
         e.msg = m;
+        e.tag = w.tag;
         tape->events.push_back(e);
     }
 
@@ -194,20 +199,26 @@ void L2aEngine::apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& 
     }
 }
 
-MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
-    if (!valid_) return build_result(core_, names_, market_.fair(), log);
-    const std::int64_t t0 = clk_.now_ns();
+// The watcher: the one place arrival order is decided. It does nothing but peek
+// at the rings, read the clock and append to the stream, so a pass stays short
+// no matter how busy the matcher is.
+void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
+    if (l2_.watch_core >= 0) pin_this_thread(l2_.watch_core);
+    const auto put = [&](const Arrival& x) {
+        if (out.try_push(x)) return;
+        ++stream_stalls_;
+        while (!out.try_push(x)) {}
+    };
     std::int64_t next_tick = t0 + l2_.tick_interval_ns;
     std::int64_t ticks_done = 0;
     // <= 0: a negative num_ticks must not mean "run forever with no End".
     std::int64_t end_ns = (l2_.num_ticks <= 0) ? t0 + l2_.drain_ns : INT64_MAX;
-    OrderWire w;
-    // Sweep-order arbitration. Plain rotation is NOT pairwise fair: with n
-    // rings, ring i precedes ring j in (n-(j-i)) of the n phases, so when two
-    // messages are present in the same sweep (arrivals finer than the sweep
-    // quantum), the lower index wins 2:1 at n=3 — measured exactly that on the
-    // nano. A uniform random start AND direction makes every pair's
-    // precedence (n-(j-i))/n forward and (j-i)/n backward: exactly 1/2 on
+    Arrival x;
+    // Tie arbitration. Plain rotation is NOT pairwise fair: with n rings, ring i
+    // precedes ring j in (n-(j-i)) of the n phases, so when two messages are
+    // present in the same pass, the lower index wins 2:1 at n=3 — measured
+    // exactly that on the nano. A uniform random start AND direction makes every
+    // pair's precedence (n-(j-i))/n forward and (j-i)/n backward: exactly 1/2 on
     // average. xorshift64 seeded off the clock; this arbitration is live-only
     // (the tape records the resulting order, replay never re-draws it).
     std::uint64_t arb = static_cast<std::uint64_t>(t0) | 1u;
@@ -215,14 +226,16 @@ MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
     while (true) {
         const std::int64_t now = clk_.now_ns();
         if (ticks_done < l2_.num_ticks && now >= next_tick) {
-            emit_tick(log, tape, now);
+            x.kind = Arrival::Kind::Tick;
+            x.ts = now;
+            put(x);
             next_tick += l2_.tick_interval_ns;
             if (++ticks_done == l2_.num_ticks) end_ns = now + l2_.drain_ns;
-            continue; // catch up owed ticks before the next poll sweep
+            continue; // catch up owed ticks before the next pass
         }
         if (now >= end_ns) break;
-        // One message per ring per sweep (round-robin: a flooder gains
-        // nothing), randomized start + direction per sweep (see above).
+        // One message per ring per pass (a flooder gains nothing), randomized
+        // start + direction per pass (see above).
         arb ^= arb << 13; arb ^= arb >> 7; arb ^= arb << 17;
         const int start = n_ > 0 ? static_cast<int>(arb % static_cast<std::uint64_t>(n_)) : 0;
         // Second draw for direction: a bit of the same word is not independent
@@ -230,13 +243,44 @@ MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
         // ~2^-32. Immaterial, but a second step makes the proof exact.
         arb ^= arb << 13; arb ^= arb >> 7; arb ^= arb << 17;
         const int dir = (arb & 1) ? 1 : n_ - 1; // +1 or -1 mod n
+        int found = 0;
         for (int k = 0; k < n_; ++k) {
             const int a = (start + k * dir) % n_;
-            if (in_[static_cast<std::size_t>(a)].try_pop(w)) apply_msg(log, tape, a, w);
+            if (!in_[static_cast<std::size_t>(a)].try_pop(x.w)) continue;
+            x.kind = Arrival::Kind::Order;
+            x.agent = a;
+            x.ts = clk_.now_ns();
+            put(x);
+            ++found;
         }
+        if (found > 1) ++tied_passes_;
     }
+    x.kind = Arrival::Kind::End;
+    x.ts = clk_.now_ns();
+    put(x);
+}
 
-    md_.push(MdWire::end(clk_.now_ns()));   // uses the reserved slot; always lands
+MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
+    if (!valid_) return build_result(core_, names_, market_.fair(), log);
+
+    // The stream is plain process memory: both ends are ours.
+    const auto free64 = [](void* p) { ::operator delete(p, std::align_val_t{64}); };
+    const std::unique_ptr<void, decltype(free64)> mem(
+        ::operator new(SpscRing<Arrival>::bytes_for(l2_.stream_cap), std::align_val_t{64}), free64);
+    const SpscRing<Arrival> in = SpscRing<Arrival>::create(mem.get(), l2_.stream_cap);
+    SpscRing<Arrival> stream = SpscRing<Arrival>::attach(mem.get());
+
+    std::thread watcher(&L2aEngine::watch, this, in, clk_.now_ns());
+    Arrival x;
+    for (;;) {
+        if (!stream.try_pop(x)) continue;
+        if (x.kind == Arrival::Kind::End) break;
+        if (x.kind == Arrival::Kind::Tick) emit_tick(log, tape, x.ts);
+        else                               apply_msg(log, tape, x.agent, x.w, x.ts);
+    }
+    watcher.join();
+
+    md_.push(MdWire::end(x.ts));   // uses the reserved slot; always lands
     return build_result(core_, names_, market_.fair(), log);
 }
 

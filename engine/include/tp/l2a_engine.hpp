@@ -27,6 +27,8 @@ struct L2aConfig {
     std::size_t  order_ring_cap = 1'024;        // per-participant inbound ring (slots)
     std::size_t  ack_ring_cap = 4'096;          // per-participant private ack ring (slots)
     std::size_t  md_capacity = 1u << 20;        // broadcast log slots for the whole match
+    std::size_t  stream_cap = 1u << 16;         // stamped messages waiting for the matcher (slots)
+    int          watch_core = -1;               // CPU core for the watcher thread (-1 = not pinned)
     std::string  shm_prefix = "/tp_l2a";        // regions: <prefix>_md, <prefix>_p<i>
 
     std::string md_name() const { return shm_prefix + "_md"; }
@@ -44,21 +46,38 @@ struct L2aTapeEvent {
     std::int64_t ts = 0;
     Price        fair = 0;  // tick only
     SeqMsg       msg{};     // apply only
+    std::uint64_t tag = 0;  // apply only: the sender's OrderWire.tag. Tooling only, never hashed.
 };
 struct L2aTape {
     std::vector<L2aTapeEvent> events;
 };
 
-// Tier L2a driver: real wall-clock, busy-polling sequencer. The third sibling
-// on the MatchCore seam — same core, book, market model and tape as L0/L1;
-// what changes is the clock (HwClock at ring-pull time) and the transport
-// (shm rings in, shm broadcast out). Single-threaded; the caller pins it.
+// One entry of the single ordered stream between the two halves of the engine.
+struct alignas(64) Arrival {
+    enum class Kind : std::int32_t { Order, Tick, End };
+    Kind         kind = Kind::Order;
+    std::int32_t agent = 0;   // Order only
+    std::int64_t ts = 0;      // the authoritative stamp
+    OrderWire    w{};         // Order only
+};
+
+// Tier L2a driver: real wall-clock. The third sibling on the MatchCore seam —
+// same core, book, market model and tape as L0/L1; what changes is the clock
+// (HwClock) and the transport (shm rings in, shm broadcast out).
 //
-// The sequencer never blocks on a participant: full ack rings drop acks, the
-// broadcast log never waits for readers, and an idle ring just costs one
-// cache-line peek per sweep. Sweep order is drawn per pass (random start and
-// direction) so same-sweep arrivals resolve pairwise 50/50 — plain rotation
-// does not (see run()).
+// Two threads (docs/l2a-watcher-design.md):
+//   watcher — only looks at the order rings and the clock. It stamps each
+//             message the moment it shows up and appends it to one ordered
+//             stream. Ticks are stamped into the same stream.
+//   matcher — the thread that calls run(). Takes the stream in order: applies,
+//             tapes, acks, broadcasts. However long that takes, it can no
+//             longer make two orders look simultaneous.
+//
+// Nothing blocks on a participant: full ack rings drop acks, the broadcast log
+// never waits for readers, and an idle ring costs one cache-line peek per pass.
+// Two messages seen in the same pass (tens of ns) are a true tie; each pass
+// starts at a random ring in a random direction so ties are pairwise 50/50 —
+// plain rotation is not (see watch()).
 class L2aEngine {
 public:
     // Creates the shm regions; participants may attach as soon as this
@@ -72,7 +91,15 @@ public:
     // nonzero value means md_capacity was undersized for the match.
     std::uint64_t md_dropped() const { return md_dropped_; }
 
-    // Run the match in real time. Records the canonical log (hashable tape)
+    // Passes in which the watcher found messages in more than one ring, i.e.
+    // whose relative order was a coin flip.
+    std::uint64_t tied_passes() const { return tied_passes_; }
+    // Times the watcher had to wait because the matcher fell stream_cap behind.
+    // Nonzero means arrival stamps were delayed: raise stream_cap.
+    std::uint64_t stream_stalls() const { return stream_stalls_; }
+
+    // Run the match in real time, on the calling thread plus the watcher thread
+    // it starts. Records the canonical log (hashable tape)
     // into `log` and the replayable event stream into `tape`, if given.
     MatchResult run(MatchLog* log = nullptr, L2aTape* tape = nullptr);
 
@@ -82,8 +109,9 @@ public:
     const AgentState&         state(AgentId a) const { return core_.state(a); }
 
 private:
+    void watch(SpscRing<Arrival> out, std::int64_t t0);   // the watcher thread
     void emit_tick(MatchLog* log, L2aTape* tape, std::int64_t now);
-    void apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& w);
+    void apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std::int64_t ts);
     void push_md(const MdWire& m);   // reserves the final slot for End
     MatchResult finish(MatchLog* log, Price final_fair);
 
@@ -104,6 +132,8 @@ private:
 
     Seq                 next_seq_ = 1;
     std::uint64_t       md_dropped_ = 0;
+    std::uint64_t       tied_passes_ = 0;    // watcher's; read after run()
+    std::uint64_t       stream_stalls_ = 0;  // watcher's; read after run()
     std::vector<Price>  fair_trace_;
     std::vector<Trade>        trades_;   // scratch, kept warm across applies
     std::vector<RejectRecord> rejects_;

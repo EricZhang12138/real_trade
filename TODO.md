@@ -36,6 +36,9 @@ Acceptance already passed un-hardened; this is jitter quality (t2t p99 ~8 µs to
 - Move IRQ affinity off cluster 0.
 - Later / reboot-gated: `isolcpus nohz_full rcu_nocbs` boot args via `/boot/extlinux/extlinux.conf`.
 - Re-run `l2a_race` + `bench_ring`; record the hardened jitter numbers.
+- **First, validate the watcher split** ([design](docs/l2a-watcher-design.md), built Dec 24, only measured on the Mac so far):
+  `l2a_race --cores 0,1,2,3,4`. Check the new "wrong order" line, that equal delays still split ~50/50, that a
+  20 µs handicap still loses, and record new tick-to-trade numbers. The old ones (1885:2, 832 ns, 81/496 µs) predate it.
 
 ## 3 · Open-beta deploy checklist (M4 remainder — product/ops/legal, not code)
 
@@ -61,9 +64,6 @@ remains is genuinely product/ops/legal:
 - [ ] Legal sign-off on "game, not gambling / adults-only / minimal data" positioning (record consent,
       not just an unchecked box).
 
-**Testing/CI gaps worth closing (not deploy-gating):** no Jetson/aarch64 leg in CI (determinism's ARM
-gate is manual — a QEMU-user golden run would automate it); the cross-*process* shm ring is only
-exercised in `bench_ring`, never under `ctest`/TSan.
 ## 4 · L1 wake-ups: finish the rollout
 
 Built Dec 24, 2026 ([design + results](docs/l1-event-wakeups-design.md)): `on_trade` / `on_fill` / `on_reject`,
@@ -74,6 +74,9 @@ and noise orders spread across the tick. What remains:
 
 ---
 
+**Testing/CI gaps worth closing (not deploy-gating):** no Jetson/aarch64 leg in CI (determinism's ARM
+gate is manual — a QEMU-user golden run would automate it); the cross-*process* shm ring is only
+exercised in `bench_ring`, never under `ctest`/TSan.
 
 ---
 

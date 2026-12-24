@@ -23,6 +23,9 @@ add_library(tp_core
   src/config.cpp
 )
 target_include_directories(tp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+# The L2 engine and gateway start threads.
+find_package(Threads REQUIRED)
+target_link_libraries(tp_core PUBLIC Threads::Threads)
 # The kit links tp_core into a shared nanobind module; Linux needs -fPIC for
 # that (macOS Mach-O is PIC by default, so this is a no-op there).
 set_target_properties(tp_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -36,7 +39,6 @@ if(PROJECT_IS_TOP_LEVEL)
 
   # L2a microbenches: timestamp source (overhead/resolution/cross-core skew)
   # and shm SPSC ring (two-process loopback latency/throughput).
-  find_package(Threads REQUIRED)
   add_executable(bench_clock apps/bench_clock.cpp)
   target_link_libraries(bench_clock PRIVATE tp_core Threads::Threads)
   add_executable(bench_ring apps/bench_ring.cpp)
