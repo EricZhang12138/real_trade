@@ -74,6 +74,23 @@ def main():
     r = client.get("/leaderboard")
     check("mm" in r.text, "leaderboard shows the uploaded strategy")
 
+    # A strategy chooses the text of its own errors, and the match page shows
+    # the first one. It must come out as text, never as markup.
+    loud = GOOD + "        if obs.step == 3: raise ValueError('<script>alert(1)</script>')\n"
+    r = client.post("/upload", data={"name": "loud", "code": loud}, follow_redirects=False)
+    check(r.status_code == 303, "a strategy that raises later in the match is accepted")
+    client.post("/strategy/2/compete", follow_redirects=False)
+    client.post("/admin/run-round", follow_redirects=False)
+    pages = []
+    for i in range(1, 50):
+        r = client.get(f"/match/{i}")
+        if r.status_code != 200:
+            break
+        pages.append(r.text)
+    shown = [p for p in pages if "raised on" in p]
+    check(bool(shown) and all("&lt;script&gt;" in p and "<script>alert(1)" not in p for p in shown),
+          f"an error message is shown on the match page as text, not markup ({len(shown)} page(s))")
+
     r = client.get("/leaderboard/mm")
     check(r.status_code == 200 and "Spread earned" in r.text and "mm" in r.text,
           "market-making board renders the maker's spread/volume")

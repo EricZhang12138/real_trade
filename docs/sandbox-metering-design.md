@@ -34,7 +34,7 @@ whatever the first lets through is always measured.
 
 | rule | what it stops |
 |---|---|
-| **Imports:** only `math`, `itertools`, `heapq`, `bisect`, and by name `deque`, `defaultdict`, `Counter`, `OrderedDict`, `namedtuple`; `lru_cache`, `cache`, `reduce`, `partial`; ten `statistics` functions; `Enum`, `IntEnum`. | Everything else. `dataclasses` and `typing` are off the list because each can be made to run text as code. |
+| **Imports:** only `math`, `itertools`, `heapq`, `bisect`, and by name `deque`, `defaultdict`, `Counter`, `OrderedDict`, `namedtuple`; `lru_cache`, `cache`, `reduce`, `partial`; ten `statistics` functions; `Enum`, `IntEnum`, `auto`. | Everything else. `dataclasses` and `typing` are off the list because each can be made to run text as code. |
 | **No attribute that starts with an underscore.** Except `__init__` and `__name__` (read only) and a namedtuple's own `_replace`, `_asdict`, `_make`, `_fields`. | Python keeps its insides behind such names (`f.__globals__`), and so does the standard library (`Enum._convert_` hands over any loaded module). |
 | **No `.format` on text.** Use an f-string. | `"{0.__class__}".format(x)` reads attributes that are named inside the text, where the check cannot see them. |
 | **No positional parts in a class pattern.** `case Point(x=a, y=b)`, not `case Point(a, b)`. | The positional form reads whatever attributes the class lists in `__match_args__`, which is data. |
@@ -59,7 +59,7 @@ The rule: no order goes out before its work has been billed. 6 callbacks each (7
 | What it tries | Before | Upload check now | At run time now |
 |---|---|---|---|
 | Swap `sys.stdout`, rewrite the cost in each reply | 6 orders for 6 ns | refused | billed in full |
-| `print` a ready-made reply | 3 orders, one unpaid | accepted | nothing happens |
+| `print` a ready-made reply | 3 orders for 1 ns each | accepted | nothing happens |
 | Return an object whose `.get` does the work | 6 orders for 1,020 ns | accepted | never runs |
 | Patch `json.dumps` | 6 orders for 6 ns | refused | billed in full |
 | Patch `json.loads` | 7 orders for 7,940 ns | refused | never runs |
@@ -116,6 +116,10 @@ Two independent reviews and my own reading, Dec 24. Nine ways through, all close
 | own reading | the host built its observation objects before the meter started, and a strategy could hook their classes | D-S4 |
 | own reading | the meter's own handler ran a strategy's `__hash__` or `__getattr__` uncounted | D-S11 |
 | Jetson run | on Python 3.10, work done while an object is cleaned up is never counted | D-S9, D-S12 |
+
+The second review ran on the fixed code. It found no way through: fifteen more attempts were all refused or billed,
+and a walk six attribute steps deep from everything a strategy can name reached nothing dangerous. That is a failed
+attempt to break it, not a proof (see Limits).
 
 ## What changes for players
 
