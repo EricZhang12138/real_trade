@@ -57,6 +57,25 @@ tp::L2bConfig l2_cfg(std::uint16_t port, std::int64_t ticks, std::vector<std::ui
     return l2;
 }
 
+// A bare session whose receive buffer holds only a few records.
+int tiny_session(std::uint16_t port, int kind, int participant, std::uint64_t token) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    const int bytes = 2'048;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes));   // before connecting, or it is ignored
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    tp::HelloWire h, yes{};
+    h.kind = kind; h.participant = participant; h.token = token;
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0) {
+        tp::net::nodelay(fd);
+        if (tp::net::write_full(fd, &h, 64) && tp::net::read_full(fd, &yes, 64) && yes.kind == 2) return fd;
+    }
+    ::close(fd);
+    return -1;
+}
+
 } // namespace
 
 TEST_CASE("l2b: a localhost match through the gateway replays bit-identically") {
@@ -262,12 +281,14 @@ TEST_CASE("l2b: a player who stops reading is cut off; the others are not held u
         NetMaker b;
         maker_ok = b.connect("127.0.0.1", 27651, 27652, 0, 1) && b.run(10'000'000'000);
     });
-    // Floods the exchange with orders whose rejects it never reads, until the
-    // kernel's buffers and then its backlog allowance are full.
+    // Floods the exchange with orders and never reads an answer. Its receive
+    // buffers are tiny, so it falls behind quickly however slow this machine is.
     std::thread asleep([&] {
-        auto c = tp::L2bClient::connect("127.0.0.1", 27651, 27652, 1, 2);
-        if (!c.valid()) return;
-        while (c.send(tp::OrderWire::limit(tp::Side::Buy, 0, 1, 7))) {}   // price 0: always refused
+        const int orders = tiny_session(27651, 0, 1, 2), feed = tiny_session(27652, 1, 1, 2);
+        const tp::OrderWire w = tp::OrderWire::limit(tp::Side::Buy, 0, 1, 7);   // price 0: always refused
+        if (orders >= 0 && feed >= 0) while (tp::net::write_full(orders, &w, 64)) {}
+        if (orders >= 0) ::close(orders);
+        if (feed >= 0) ::close(feed);
     });
     REQUIRE(eng.wait_ready(5'000));
     tp::MatchLog live;

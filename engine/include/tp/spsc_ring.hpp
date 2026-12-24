@@ -97,10 +97,12 @@ private:
     // invariants cached_head_ <= head and head <= cached_tail_ <= tail — a
     // zero cached_tail_ would skip the emptiness check and read unpublished
     // slots. For a fresh ring both are zero, so this costs nothing.
+    // Acquire, not relaxed: the other side may already be running, and try_pop
+    // reads every slot below cached_tail_ without looking at `tail` again.
     explicit SpscRing(Header* h)
         : h_(h),
-          cached_head_(h->head.load(std::memory_order_relaxed)),
-          cached_tail_(h->tail.load(std::memory_order_relaxed)) {}
+          cached_head_(h->head.load(std::memory_order_acquire)),
+          cached_tail_(h->tail.load(std::memory_order_acquire)) {}
     T* slots() { return reinterpret_cast<T*>(reinterpret_cast<char*>(h_) + sizeof(Header)); }
 
     Header* h_ = nullptr;
