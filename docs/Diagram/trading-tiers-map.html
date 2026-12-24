@@ -169,7 +169,7 @@
   <div class="example" id="example">
     <h2 id="exHead">Worked example</h2>
     <div id="exBody"></div>
-    <p class="setup" style="margin-top:11px">Same idea in every tier: the shared Match Core always gets one ordered <code>(ts, seq, msg)</code> stream — only how the stamp is assigned changes (seeded dice → metered virtual time → hardware clock → + the wire). <span style="opacity:.8">L2a/L2b figures are readings from the <code>l2a_race</code>/<code>l2b_race</code> harnesses, not CI constants, taken before the watcher was added.</span></p>
+    <p class="setup" style="margin-top:11px">Same idea in every tier: the shared Match Core always gets one ordered <code>(ts, seq, msg)</code> stream — only how the stamp is assigned changes (seeded dice → metered virtual time → hardware clock → + the wire). <span style="opacity:.8">L2a/L2b figures are readings from the <code>l2a_race</code>/<code>l2b_race</code> harnesses on the Jetson, not CI constants.</span></p>
   </div>
   </div>
 </div>
@@ -289,7 +289,7 @@ const SPEC={
      steps:[
        `Each writes a 64-byte order into its own lock-free ring buffer (~<b>192 ns</b> hop). Identical code on identical cores → they finish within nanoseconds of each other.`,
        `The <b>watcher</b> does nothing but check the ring buffers. The moment an order appears it stamps it with the hardware timer (32 ns steps) and puts it in the single queue — that is the arrival <code>(ts, seq)</code>.`,
-       `Identical bots → over many ticks A and B each win ~<b>50%</b>. Make B wait 20 µs before sending → it arrives later → A wins <b>1885 : 2</b>.`],
+       `Identical bots → over many ticks A and B each win ~<b>50%</b>. Make B wait 20 µs before sending → it arrives later → A wins <b>2811 : 6</b>.`],
      win:`Speed here is <b>real</b> and earned on equal hardware. Not seed-reproducible — instead every <code>(ts, seq, msg)</code> is taped, and replaying the tape re-derives the exact match (identical hash).`},
    part:{kind:"chips", title:"C++ bots · pinned cores",
      chips:["core 1","core 2","core 3"],
@@ -312,19 +312,19 @@ const SPEC={
      {hl:0,t:"the message sits in shared memory (~192 ns away)"},
      {hl:1,t:"the watcher sees it and timestamps it — that is all the watcher ever does"},
      {hl:2,t:"it joins the single queue: from here the order is fixed"},
-     {hl:"seq",t:"applied in receipt order — 20 µs slower lost 1885 : 2"},
+     {hl:"seq",t:"applied in receipt order — 20 µs slower lost 2811 : 6"},
      {hl:3,t:"private acks: order id, fills, STP drops"},
      {hl:"feedlbl",t:"public feed: the driver appends each tick and trade once, every bot reads the same slots"},
      {hl:"tape",t:"tape records every (ts,seq,msg) → replay = identical hash"}],
    badges:{Clock:"real · 32 ns tick",Ordering:"receipt (ts, seq)",Transport:"shm ring buffers · 192 ns",
-     Determinism:"tape ✅ bit-identical",Fairness:"✅ race proof 1885:2",Language:"C++ SDK"} },
+     Determinism:"tape ✅ bit-identical",Fairness:"✅ race proof 2811:6",Language:"C++ SDK"} },
 
  L2b:{ name:"L2b · They host", col:"--l2b", status:"✓ BUILT · TLS pending",
-   intro:"Remote clients over real TCP; hardware and distance ARE the edge, on purpose. Measured: 81 µs local vs 496 µs cross-link.",
-   diff:"Remote clients over real TCP: hardware AND the wire are the edge, on purpose — closer/faster wins (81 µs local beat 496 µs cross-link), deliberately inverting L2a's fairness promise.",
-   design:"A trust boundary for untrusted remote players: a token-authenticated gateway bridges each client's two TCP sessions into the same shm ring buffers a local bot uses, drops floods at the gate (never reaching the tape), and still reproduces by tape.",
+   intro:"Remote clients over real TCP; hardware and distance ARE the edge, on purpose. Measured: 34 µs on our machine vs 441 µs across the link.",
+   diff:"Remote clients over real TCP: hardware AND the wire are the edge, on purpose — closer/faster wins (34 µs on our machine beat 441 µs across the link), deliberately inverting L2a's fairness promise.",
+   design:"Players never touch our memory. One receiver checks logins and rates, puts everyone's orders in the order they reached our machine, and feeds ONE ring buffer. One sender answers, and never waits for a slow player. Still reproduced by tape.",
    ex:{
-     setup:`Same C++ <code>on_tick</code> as L2a, but two <b>remote</b> clients over TCP: "near" is co-located (<b>81 µs</b> tick-to-trade), "far" is across the link (<b>496 µs</b>).`,
+     setup:`Same C++ <code>on_tick</code> as L2a, but two <b>remote</b> clients over TCP: "near" sits on our machine (<b>34 µs</b> tick-to-trade), "far" is across the link (<b>441 µs</b>).`,
      code:[
        `// identical bot — only the box + wire differ:`,
        `void on_tick(const TickMd& t) override {`,
@@ -333,39 +333,35 @@ const SPEC={
        `}`],
      steps:[
        `A stale quote appears; both clients fire a market-buy 5 down their order socket.`,
-       `The gateway authenticates each (token hello), drops floods at the gate (reason-3, never taped), and bridges both into the <b>same shm ring buffers</b> an L2a bot uses.`,
-       `Same watcher, same queue — but near's order arrives ~415 µs before far's: near buys 5 @ 10,030 (<b>+10,443</b> over the session); far arrives late, quote gone (<b>−4,604</b>).`],
-     win:`The <b>wire</b> decided it — being closer/faster won, on purpose. This deliberately inverts L2a's equal-hardware fairness; still tape-reproducible (12,528 events verified).`},
+       `The <b>receiver</b> checks who they are, refuses floods at the door, and sorts all orders by the time they <b>reached our machine</b>. They go into <b>one ring buffer</b>, shared by everyone.`,
+       `Near's order arrives ~410 µs before far's, so it is matched first: near buys 5 @ 10,030 (<b>+16,805</b> over the session). Far arrives after the quote was refreshed and pays the spread (<b>−4,293</b>).`],
+     win:`The <b>wire</b> decided it — being closer/faster won, on purpose. This deliberately inverts L2a's equal-hardware fairness; still tape-reproducible (12,523 events verified).`},
    part:{kind:"chips", title:"Remote clients · their boxes", remote:true,
      chips:["co-location","kernel bypass","tuned NIC"],
-     tip:"L2bBot over two TCP sessions (order entry + market data), 64-byte records, no framing. Faster box, shorter wire, better NIC — that IS the competition. Measured over the USB link: the remote sniper's 496 µs tick-to-trade lost money; the on-box one's 81 µs made it."},
-   mx:490, mw:196, band:"SAME AS L2a",
-   drvTip:"The L2a engine, unchanged: same ring buffers, same watcher, same queue, same acks, same tape. L2b only adds the wire and the gateway in front of it.",
+     tip:"L2bBot over two TCP sessions (order entry + market data), 64-byte records, no framing. Faster box, shorter wire, better NIC — that IS the competition. Measured over the USB link: the remote sniper's 441 µs tick-to-trade lost money; the on-box one's 34 µs made it."},
+   mx:490, mw:196, top:118,
+   drvTip:"The matching half is the same code as L2a: it takes one entry at a time, applies it to the core, tapes it, and reports the results. What differs is how orders get in and news gets out: over the network, through one buffer each way.",
    net:{label:"Network ☁ · real TCP",tip:"Real TCP. Latency is real, unequal, and deliberately part of the game — L2b inverts L2a's fairness promise."},
    gate:{label:"Gateway",
-     tip:"The trust boundary (l2b_gateway.cpp): sessions open with a token hello; floods are dropped at the gate with a reason-3 reject and never touch the tape. Three threads per client then bridge the sockets to the SAME shared memory a local bot would use: rx fills the order ring buffer, tx empties the ack ring buffer, md reads the BroadcastLog. TLS/kill-switch are deploy hardening."},
+     recv:{label:"Receiver",lanes:["login check","rate limit","sort by arrival"],tip:"One thread for all players. It checks each login, refuses floods, and puts messages in the order they reached this machine, using the time the operating system recorded for each one. With 8 players over a real network, 2% of orders end up in the wrong order; the old gateway got 37% wrong."},
+     send:{label:"Sender",lanes:["never waits","shuffled each time"],tip:"One thread for all players, and the only one that writes to them. Whoever is told first changes at random every time. It never waits for a slow player: anyone who falls too far behind is cut off. Everyone still connected is always told when the match is over."}},
    nodes:[
-     {y:84,h:106,kind:"l2a",label:"Order ring buffers (shm)",lanes:["client A ▶","client B ▶","client C ▶"],
-      tip:"The same per-bot ring buffers as L2a. A remote client can't reach this memory, so the gateway's rx thread writes each order in on its behalf."},
-     {y:206,h:44,kind:"l2a",label:"⏱ Watcher",sub:"stamps each order as it appears",tip:"One thread that only looks: it checks every ring buffer, reads the ARM hardware timer (32 ns steps) the moment an order appears, and puts it in the queue. It never stops to match anything, so orders that arrive close together don't get mixed up. Only two orders seen in the same quick pass are a true tie, and those are settled 50/50. Same as L2a. An order is timed here, not when it reaches the gateway, so the wire and the gateway both count as your latency."},
-     {y:266,h:44,kind:"l2a",label:"Single ordered queue",sub:"orders + ticks, earliest first",tip:"The one queue that decides everything: orders and ticks in the order the watcher saw them. A second thread takes them out one at a time, feeds the match core, and sends the acks and market data. However long that takes, the order is already fixed. Same as L2a."},
-     {y:326,h:106,kind:"l2a",label:"Ack ring buffers (shm)",lanes:["◀ client A","◀ client B","◀ client C"],
-      tip:"The same private per-bot ring buffers as L2a: order id, rejects, fills, self-trade-prevention drops. The gateway's tx thread sends them back over the client's order session."}],
-   vedges:[[0,1],[1,2]], toSeq:2, ackBack:3,
+     {y:155,h:70,kind:"tier",label:"Single ring buffer",sub:"all orders + ticks, earliest first",
+      tip:"ONE buffer for everyone, as on a real exchange. That is safe because only our own receiver writes to it: players only have a network connection. From here on the order is fixed."},
+     {y:327,h:70,kind:"tier",label:"Outgoing ring buffer",sub:"replies + market data",
+      tip:"One buffer for everything we tell players: private replies (order id, rejects, fills) and public market data (every tick and trade). The sender passes them on over each player's own connections."}],
+   vedges:[], toSeq:0, ackBack:1,
    pull:["+ best bid/ask"],
-   pullTip:"Everything the driver gets from the core comes back on this one line. After every order, apply() returns the trades and rejects, and the driver passes them on at once: private acks, public trades, tape records. And on every tick it looks up the best bid and ask for the tick message. The core also holds positions and cash as in L0/L1, but L2 bots track their own from their acks.",
-   feed:{label:"BroadcastLog",title:"BroadcastLog (shm)",
-     slots:["tick","trade","…","End"],write:"driver appends · every tick + trade",read:"MD session",
-     tip:"The same shared-memory log as L2a. Remote clients can't map the host's memory, so one gateway thread per client reads it and sends it down that client's own TCP session — deliberately NOT equalized. Being closer is the advantage."},
+   pullTip:"Everything the driver gets from the core comes back on this one line. After every order, the core returns the trades and rejects, and the driver passes them on at once: private replies, public trades, tape records. And on every tick it looks up the best bid and ask for the tick message. The core also holds positions and cash as in L0/L1, but L2 bots track their own.",
    steps:[
      {hl:"part",t:"remote sniper fires over its own wire"},
-     {hl:"net",t:"the wire adds real, unequal latency (81 µs vs 496 µs measured)"},
-     {hl:"gate",t:"gateway: token hello, rate limit, then rx writes the order into shared memory"},
-     {hl:0,t:"from here on it is L2a: the same order ring buffers a local bot uses"},
-     {hl:2,t:"same watcher, same single queue — the late arrival just loses"},
-     {hl:3,t:"private acks go back: ack ring buffer → gateway tx → the client's order session"},
-     {hl:"feedlbl",t:"public feed: gateway md reads the one log, sends it to each client over TCP"},
-     {hl:"tape",t:"tape replays bit-identically — 12528 events verified"}],
+     {hl:"net",t:"the wire adds real, unequal latency (34 µs vs 441 µs measured)"},
+     {hl:"recv",t:"receiver: checks the login and rate, then sorts orders by when they reached our machine"},
+     {hl:0,t:"one ring buffer for everyone: from here the order is fixed"},
+     {hl:"seq",t:"matched one at a time — the late arrival just loses"},
+     {hl:1,t:"replies and market data go into one outgoing buffer"},
+     {hl:"send",t:"sender: passes them on in a new shuffled order each time, and never waits for a slow player"},
+     {hl:"tape",t:"tape replays bit-identically — 12523 events verified"}],
    badges:{Clock:"real · 32 ns tick",Ordering:"receipt (ts, seq)",Transport:"TCP ×2 sessions",
      Determinism:"tape ✅ bit-identical",Fairness:"❌ wire = edge (by design)",Language:"C++ SDK"} },
 };
@@ -413,7 +409,7 @@ function drawShared(){
 drawShared();
 
 /* ---------- dynamic drawing ---------- */
-function strokeFor(kind,col){ return kind==="l2a"?"var(--l2a)":kind==="tier"?`var(${col})`:kind==="warn"?"var(--warn)":"var(--shared)"; }
+function strokeFor(kind,col){ return kind==="tier"?`var(${col})`:kind==="warn"?"var(--warn)":"var(--shared)"; }
 function fillFor(kind){ return kind==="warn"?"var(--warn-fill)":"var(--node)"; }
 
 function drawParticipants(p,col){
@@ -482,25 +478,31 @@ function drawPlayers(S,col,X,W){
 }
 function laneRect(n,i,X,W){ const lh=(n.h-34)/n.lanes.length; return {x:X+16,y:n.y+30+i*lh,w:W-32,h:lh-6}; }
 
-/* L2b only: the wire, then the gateway. Its three bridge lanes line up with the
-   three shared-memory pieces they serve (order rings, ack rings, BroadcastLog). */
-const NET={x:252,y:66,w:44,h:546}, GATE={x:312,y:66,w:144,h:546}, RXY=178, TXY=379, MDY=574;
+/* L2b only: the wire, then our gateway — one receiver and one sender for everybody,
+   each level with the ring buffer it serves. */
+const NET={x:252,y:100,w:44,h:404}, GATE={x:312,y:100,w:144,h:404};
+const RECV={x:320,y:128,w:128,h:124}, SEND={x:320,y:312,w:128,h:100};
 function drawGateway(S,col,X){
   const n=mk("rect",{x:NET.x,y:NET.y,width:NET.w,height:NET.h,rx:11,fill:"var(--bg)",stroke:`var(${col})`,"stroke-width":1.6,"stroke-dasharray":"2 5"},gMech);
-  const nt=txt(0,0,S.net.label,"t-title",gMech); nt.setAttribute("transform",`translate(${NET.x+NET.w/2+5},296) rotate(-90)`);
+  const nt=txt(0,0,S.net.label,"t-title",gMech); nt.setAttribute("transform",`translate(${NET.x+NET.w/2+5},276) rotate(-90)`);
   hot(n,"Network",S.net.tip,cssv(col));
-  const g=mk("rect",{x:GATE.x,y:GATE.y,width:GATE.w,height:GATE.h,rx:11,fill:"var(--warn-fill)",stroke:"var(--warn)","stroke-width":2.4},gMech);
+  mk("rect",{x:GATE.x,y:GATE.y,width:GATE.w,height:GATE.h,rx:11,fill:"var(--warn-fill)",stroke:"var(--warn)","stroke-width":2.4},gMech);
   const cx=GATE.x+GATE.w/2;
   txt(cx,GATE.y-8,"THIS TIER","t-band",gMech);
-  txt(cx,GATE.y+21,S.gate.label,"t-title",gMech);
-  [["hello · token auth",109,26],["rate limit → reject 3",141,26],["rx ▶ order buffer",RXY,30],["tx ◀ ack buffer",TXY,30],["md ◀ BroadcastLog",MDY,30]].forEach(([l,cy,h])=>{
-    mk("rect",{x:GATE.x+8,y:cy-h/2,width:GATE.w-16,height:h,rx:6,fill:"var(--bg)",stroke:"var(--line)","stroke-width":1,"pointer-events":"none"},gMech);
-    txt(cx,cy+4,l,"t-lane",gMech); });
-  txt(cx,290,"rx · tx · md =","t-note",gMech); txt(cx,305,"3 threads per client","t-note",gMech);
-  hot(g,S.gate.label,S.gate.tip,cssv(col));
-  const E=(x1,x2,y,c)=>mk("path",{d:`M${x1},${y} L${x2},${y}`,class:c,"marker-end":"url(#ar)"},gMech);
-  E(238,GATE.x-1,RXY,"edge"); E(GATE.x+GATE.w,X-1,RXY,"edge");              // orders in
-  E(X,GATE.x+GATE.w+1,TXY,"edge dash"); E(GATE.x,240,TXY,"edge dash");      // acks out
+  txt(cx,GATE.y+19,S.gate.label,"t-title",gMech);
+  [[RECV,S.gate.recv],[SEND,S.gate.send]].forEach(([b,g])=>{
+    const r=mk("rect",{x:b.x,y:b.y,width:b.w,height:b.h,rx:9,fill:"var(--node)",stroke:"var(--warn)","stroke-width":1.6},gMech);
+    txt(cx,b.y+20,g.label,"t-title",gMech);
+    const lh=(b.h-32)/g.lanes.length;
+    g.lanes.forEach((l,i)=>{ const y=b.y+28+i*lh;
+      mk("rect",{x:b.x+7,y,width:b.w-14,height:lh-5,rx:6,fill:"var(--bg)",stroke:"var(--line)","stroke-width":1,"pointer-events":"none"},gMech);
+      txt(cx,y+lh/2+1.5,l,"t-lane",gMech); });
+    hot(r,g.label,g.tip,cssv(col)); });
+  txt(cx,GATE.y+GATE.h-34,"one of each,","t-note",gMech); txt(cx,GATE.y+GATE.h-20,"however many players","t-note",gMech);
+  const E=(x1,x2,y,c,m)=>mk("path",{d:`M${x1},${y} L${x2},${y}`,class:c,"marker-end":`url(#${m})`},gMech);
+  const yi=applyY(S), yo=backY(S);
+  E(238,RECV.x-1,yi,"edge","ar"); E(RECV.x+RECV.w,X-1,yi,"edge","ar");                    // orders in
+  E(X,SEND.x+SEND.w+1,yo,"edge feed","arb"); E(SEND.x,239,yo,"edge feed","arb");          // everything out
 }
 
 function drawNodes(S,col){
@@ -513,12 +515,11 @@ function drawNodes(S,col){
   const st=txt(28+w/2,36+18,label,"t-stamp",gMech); st.setAttribute("fill",future?"var(--warn)":`var(${col})`);
   // driver container — this tier's engine; wraps the whole middle column so it
   // reads as one tier-specific unit (vs. the grey SHARED core on the right).
-  const y0=Math.min(...S.nodes.map(n=>n.y)), y1=TOOLY+TOOLH;
+  const y0=S.top??Math.min(...S.nodes.map(n=>n.y)), y1=TOOLY+TOOLH;
   const dby=y0-18, dbh=(y1-y0)+36;
   const drv=mk("rect",{x:X-16,y:dby,width:W+32,height:dbh,rx:14,fill:"none",
-    stroke:S.gate?"var(--l2a)":`var(${col})`,"stroke-width":1.5,opacity:.6,"stroke-dasharray":"1 5"},gMech);
-  if(S.band){ txt(X-14,dby-8,"Match Core Driver","t-title",gMech,"start"); txt(X+W+14,dby-8,S.band,"t-band",gMech,"end"); }
-  else { txt(X+66,dby-8,"Match Core Driver","t-title",gMech); txt(X+W-24,dby-8,"THIS TIER","t-band",gMech); }
+    stroke:`var(${col})`,"stroke-width":1.5,opacity:.6,"stroke-dasharray":"1 5"},gMech);
+  txt(X-14,dby-8,"Match Core Driver","t-title",gMech,"start"); txt(X+W+14,dby-8,"THIS TIER","t-band",gMech,"end");
   hot(drv,"Match Core driver — this tier's engine",
     S.drvTip||"The ACTIVE, tier-specific half of the engine that drives the passive Match Core: it owns the match loop — tell the players what's going on, collect their orders, decide WHO is first (seeded shuffle / opcode meter / hardware clock), feed an ordered (ts, seq, msg) stream to the Core, read the results back, repeat. It also runs the fair price and writes the tape (the two grey boxes: same code in every tier). The Core it drives never changes.",cssv(col));
   // vertical edges first (under nodes)
@@ -565,14 +566,12 @@ function drawNodes(S,col){
 function drawFeed(S){
   gFeed.innerHTML="";
   const f=S.feed;
-  if(f){             // the feed is a memory region of its own (L2): driver → box → bots
-    const B={x:S.mx??MX,y:536,w:S.mw??MW,h:76}, bx=B.x+B.w/2, cy=B.y+B.h/2, col=S.gate?"var(--l2a)":`var(${S.col})`;
+  if(f){             // L2a: the feed is a memory region of its own: driver → box → bots
+    const B={x:MX,y:536,w:MW,h:76}, bx=B.x+B.w/2, cy=B.y+B.h/2, col=`var(${S.col})`;
     mk("path",{d:`M${bx},${TOOLY+TOOLH+18} L${bx},${B.y-3}`,class:"edge feed","marker-end":"url(#arb)"},gFeed);
-    if(S.gate) mk("path",{d:`M${B.x},${cy} L${GATE.x+GATE.w+1},${cy}`,class:"edge feed","marker-end":"url(#arb)"},gFeed);
-    const lx=S.gate?GATE.x:B.x;                 // L2b: the gateway, not the bot, reads the log
-    mk("path",{d:`M${lx},${cy} L133,${cy} L133,444`,class:"edge feed","marker-end":"url(#arb)"},gFeed);
+    mk("path",{d:`M${B.x},${cy} L133,${cy} L133,444`,class:"edge feed","marker-end":"url(#arb)"},gFeed);
     txt(bx+12,B.y-12,f.write,"t-note",gFeed,"start");
-    txt((133+(S.gate?NET.x:B.x))/2,cy-9,f.read,"t-note",gFeed);
+    txt((133+B.x)/2,cy-9,f.read,"t-note",gFeed);
     const r=mk("rect",{x:B.x,y:B.y,width:B.w,height:B.h,rx:11,fill:"var(--node)",stroke:col,"stroke-width":2.4},gFeed);
     txt(B.x+B.w/2,B.y+22,f.title,"t-title",gFeed);
     const sw=(B.w-32)/f.slots.length;
@@ -593,7 +592,8 @@ function hlRect(S,hl){
   if(hl==="res")  return {x:gapX(X,W)-52,y:backY(S)-22,w:104,h:29+12*S.pull.length};
   if(hl==="tape") return toolRect(0,X,W);
   if(hl==="tick") return laneRect(S.nodes[1],2,X,W);
-  if(hl==="gate") return GATE;
+  if(hl==="recv") return RECV;
+  if(hl==="send") return SEND;
   if(hl==="part") return {x:28,y:160,w:210,h:270};
   if(hl==="seq")  return {x:gapX(X,W)-38,y:applyY(S)-21,w:76,h:19};
   if(hl==="feedlbl") return S._feedlbl;
