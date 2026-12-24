@@ -56,6 +56,11 @@ struct MatchConfig {
 
     // Risk
     Qty position_limit = 100;
+    // A different limit for particular seats, by seat number (0 or missing =
+    // position_limit). For house bots that join an L2 match as programs: there
+    // the engine cannot ask the bot, as L0 and L1 do (Agent::position_limit),
+    // and the replay of a tape has to come out the same.
+    std::vector<Qty> seat_limits;
 
     // Order validation (reject reason 2 outside these). The px/qty bounds keep
     // the per-order products in range: notional = px*qty <= 1e12, and the

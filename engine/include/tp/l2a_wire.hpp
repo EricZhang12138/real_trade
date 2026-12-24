@@ -23,7 +23,7 @@ namespace tp {
 struct OrderWire {
     std::int32_t  kind = 0;       // 0 = new order, 1 = cancel
     std::int32_t  side = 0;       // Side (new)
-    std::int32_t  type = 0;       // OrderType (new)
+    std::int32_t  type = 0;       // OrderType (new): 0 limit, 1 market, 2 immediate-or-cancel
     std::int32_t  pad0 = 0;
     Price         px = 0;         // (new; ignored for Market)
     Qty           qty = 0;        // (new)
@@ -46,6 +46,12 @@ struct OrderWire {
         w.type = static_cast<std::int32_t>(OrderType::Market);
         w.qty = qty;
         w.tag = tag;
+        return w;
+    }
+    // A limit order that never rests: takes what it can at px or better.
+    static OrderWire ioc(Side s, Price px, Qty qty, std::uint64_t tag) {
+        OrderWire w = limit(s, px, qty, tag);
+        w.type = static_cast<std::int32_t>(OrderType::Ioc);
         return w;
     }
     static OrderWire cancel(OrderId id) {

@@ -314,3 +314,160 @@ TEST_CASE("l2a: a full stream makes the watcher wait, not drop or reorder") {
     CHECK(f.msgs > 0);                                   // how many depends on how crowded the machine is
     CHECK(!flood("/tp_t_l2u", 1000, 1).valid);           // not a power of two: refused up front
 }
+
+// ---- L2 without a price on the feed (docs/l2-house-bots-design.md) ----
+
+#include "tp/heap_ring.hpp"
+#include "tp/l2_house.hpp"
+
+namespace {
+
+// Records everything the match says, with no clock and no threads.
+struct Heard : tp::L2Sink {
+    std::vector<std::pair<int, tp::AckWire>> acks;
+    std::vector<tp::MdWire> mds;
+    void ack(tp::AgentId to, const tp::AckWire& k) override { acks.emplace_back(to, k); }
+    void md(const tp::MdWire& m) override { mds.push_back(m); }
+};
+
+// Feeds the given orders through the L2 match, one after another.
+struct Played { tp::MatchResult res; tp::L2aTape tape; std::uint64_t hash = 0; Heard heard; };
+void play(Played& out, const tp::MatchConfig& cfg, const std::vector<std::string>& names,
+          const std::vector<std::pair<int, tp::OrderWire>>& orders) {
+    tp::HeapRing<tp::Arrival> ring(64);
+    auto in = ring.producer();
+    std::int64_t ts = 1'000;
+    for (const auto& [agent, w] : orders) {
+        tp::Arrival a;
+        a.kind = tp::Arrival::Kind::Order;
+        a.agent = agent;
+        a.ts = ts += 100;
+        a.w = w;
+        in.try_push(a);
+    }
+    tp::Arrival end;
+    end.kind = tp::Arrival::Kind::End;
+    end.ts = ts + 100;
+    in.try_push(end);
+    tp::L2Match match(cfg, names, out.heard);
+    tp::MatchLog log;
+    out.res = match.run(ring.consumer(), &log, &out.tape, false);
+    out.hash = log.hash();
+}
+
+} // namespace
+
+TEST_CASE("l2: an immediate-or-cancel order on the wire takes what it can and never rests") {
+    tp::MatchConfig cfg = tp::default_config(3);
+    const std::vector<std::string> names = {"taker", "maker"};
+    Played m;
+    play(m, cfg, names, {
+        {1, tp::OrderWire::limit(tp::Side::Sell, 10'000, 4, 1)},
+        {1, tp::OrderWire::limit(tp::Side::Sell, 10'001, 4, 2)},
+        {0, tp::OrderWire::ioc(tp::Side::Buy, 10'000, 10, 3)},      // wants 10, only 4 are at its price
+    });
+    tp::Qty filled = 0;
+    int accepts = 0, rejects = 0;
+    for (const auto& [to, k] : m.heard.acks)
+        if (to == 0) {
+            accepts += k.kind == 0;
+            rejects += k.kind == 1;
+            if (k.kind == 2) { filled += k.qty; CHECK(k.px == 10'000); }
+        }
+    CHECK(accepts == 1);
+    CHECK(rejects == 0);
+    CHECK(filled == 4);
+    // Replaying the tape: the 4 at 10,001 still rest, and nothing of the buyer's does.
+    tp::MatchCore core(cfg);
+    core.init_agents(2);
+    std::vector<tp::Trade> tr;
+    std::vector<tp::RejectRecord> rj;
+    for (const auto& e : m.tape.events) core.apply(e.msg, tr, rj);
+    const tp::BookSnapshot s = core.book().snapshot();
+    CHECK(s.bids.empty());
+    REQUIRE(s.asks.size() == 1);
+    CHECK(s.asks[0].px == 10'001);
+    CHECK(core.state(0).position == 4);
+
+    // An order type that does not exist is still refused at the door.
+    tp::OrderWire bad = tp::OrderWire::limit(tp::Side::Buy, 10'000, 1, 9);
+    bad.type = 3;
+    Played n;
+    play(n, cfg, names, {{0, bad}});
+    REQUIRE(n.heard.acks.size() == 1);
+    CHECK(n.heard.acks[0].second.kind == 1);
+    CHECK(n.heard.acks[0].second.reason == 2);
+    CHECK(n.tape.events.empty());
+}
+
+TEST_CASE("l2: a seat may have its own position limit, and the replay honours it") {
+    tp::MatchConfig cfg = tp::default_config(3);                    // players: 100
+    cfg.seat_limits = {1'000};                                      // seat 0 is a house bot
+    const std::vector<std::string> names = {"house", "player"};
+    Played m;
+    play(m, cfg, names, {
+        {0, tp::OrderWire::limit(tp::Side::Buy, 9'000, 500, 1)},
+        {1, tp::OrderWire::limit(tp::Side::Buy, 9'001, 500, 2)},
+    });
+    REQUIRE(m.heard.acks.size() == 2);
+    CHECK(m.heard.acks[0].first == 0);
+    CHECK(m.heard.acks[0].second.kind == 0);                        // accepted: its own limit is 1000
+    CHECK(m.heard.acks[1].first == 1);
+    CHECK(m.heard.acks[1].second.kind == 1);                        // refused: the match limit is 100
+    CHECK(m.heard.acks[1].second.reason == 1);
+    tp::MatchLog replay;
+    tp::l2a_replay(cfg, names, m.tape, &replay);
+    CHECK(replay.hash() == m.hash);
+    tp::MatchConfig plain = cfg;
+    plain.seat_limits.clear();
+    tp::MatchLog other;
+    tp::l2a_replay(plain, names, m.tape, &other);
+    CHECK(other.hash() != m.hash);                                  // the limits are part of the match
+}
+
+TEST_CASE("l2a: the house bots join as programs, and the book follows the hidden price") {
+    tp::MatchConfig cfg = tp::default_config(42);
+    const std::vector<std::string> names = tp::seat_house_bots(cfg);
+    const int n = static_cast<int>(names.size());
+    tp::L2aConfig l2;
+    l2.shm_prefix = "/tp_t_l2h";
+    l2.tick_interval_ns = 500'000;
+    l2.num_ticks = 600;
+    l2.drain_ns = 10'000'000;
+    tp::L2aEngine eng(cfg, l2, names);
+    REQUIRE(eng.valid());
+
+    std::atomic<int> clean{0};
+    std::vector<std::thread> bots;
+    for (int s = 0; s < n; ++s)
+        bots.emplace_back([&, s] {
+            if (tp::run_house_seat<tp::L2aBot>(cfg, s, l2.tick_interval_ns,
+                                               [&](tp::L2aBot& b) { return b.connect(l2, s); },
+                                               30'000'000'000LL))
+                ++clean;
+        });
+    tp::MatchLog live_log;
+    tp::L2aTape tape;
+    const tp::MatchResult live = eng.run(&live_log, &tape);
+    for (auto& t : bots) t.join();
+
+    CHECK(clean.load() == n);                                       // every bot joined and was told End
+    CHECK(live.total_volume > 500);
+    tp::MatchLog replay_log;
+    tp::l2a_replay(cfg, names, tape, &replay_log);
+    CHECK(replay_log.hash() == live_log.hash());
+
+    // Nothing about the price is on the feed, yet the book finds it: about 39
+    // ticks away on average here, against 160 without the informed traders.
+    const double gap = tp::l2_book_gap(cfg, n, tape);
+    std::printf("    [l2 house] %lld units traded; the middle of the book was %.0f ticks from the hidden price\n",
+                static_cast<long long>(live.total_volume), gap);
+    CHECK(gap >= 0);
+    CHECK(gap < 110);
+    for (const auto& o : live.outcomes) {                           // and nobody went past their seat's limit
+        const tp::Qty limit = cfg.seat_limits[static_cast<std::size_t>(o.id)] > 0
+                                  ? cfg.seat_limits[static_cast<std::size_t>(o.id)] : cfg.position_limit;
+        CHECK(o.position <= limit);
+        CHECK(o.position >= -limit);
+    }
+}

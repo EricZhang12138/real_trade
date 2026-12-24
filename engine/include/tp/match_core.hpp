@@ -45,6 +45,8 @@ public:
     void init_agents(int n) {
         agents_.assign(static_cast<std::size_t>(n), AgentState{});
         limit_.assign(static_cast<std::size_t>(n), cfg_.position_limit);
+        for (std::size_t a = 0; a < limit_.size() && a < cfg_.seat_limits.size(); ++a)
+            if (cfg_.seat_limits[a] > 0) limit_[a] = clamp_i(cfg_.seat_limits[a], 0, kMaxPositionLimit);
     }
     void set_fair(Price f) { cur_fair_ = f; }         // current fair, for maker metrics
 

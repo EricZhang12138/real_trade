@@ -22,11 +22,12 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
 - Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, UDP/multicast market
   data, cancelling a player's resting orders when they disconnect.
 - **L2a has no protection against a cheating bot.** All bots run as one user, so one bot can open another's ring
-  buffers or overwrite the market data. Before outside code runs there: a user account per bot, and read-only
+  buffers or overwrite the market data. It could also read a house bot's memory, where the match seed is, and
+  the seed gives away the hidden price. Before outside code runs there: a user account per bot, and read-only
   market data.
-- **House bots for L2.** Nobody is told the price ([design](docs/hidden-price-design.md)), so an L2 match needs a
-  market maker, noise traders and informed traders, as programs that connect like players. The informed ones are
-  given the match seed. Today L2 has only the race demos, whose bots already work this way.
+- **Start the house bots as programs of their own.** They exist ([design](docs/l2-house-bots-design.md)): market
+  maker, noise traders and informed traders that join an L2 match like players. `l2_market` runs them as threads
+  of one program; a league needs to start them next to the players' programs.
 - **Session reconnect/resume** — players can only join before the match starts, so a client that drops mid-match
   cannot rejoin (it is cleanly *refused*, not resumed; a regression test pins that everyone else is unaffected). Real players will disconnect;
   resume-vs-restart + MD resync is a protocol decision that shapes with the submission model.

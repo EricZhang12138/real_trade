@@ -34,7 +34,8 @@ the research dataset.
 | `include/tp/book.hpp` · `src/book.cpp` | price-time-priority order book |
 | `include/tp/engine.hpp` · `src/engine.cpp` | step loop, matching, position limits, settlement |
 | `include/tp/agent.hpp` | `Observation`/`Action`/`Agent` (plain serializable data) |
-| `include/tp/bots.hpp` | house bots: market maker, noise traders, informed traders |
+| `include/tp/bots.hpp` | house bots: market maker, noise traders, informed traders (L0, L1) |
+| `include/tp/l2_house.hpp` · `apps/l2_market.cpp` | the same house bots as L2 programs, and a demo that runs a whole L2 market |
 | `include/tp/log.hpp` · `src/log.cpp` | canonical log + replay hash |
 | `apps/run_match.cpp` | CLI |
 | `tests/` | rng, book, market, engine (matching + invariants), determinism/golden |

@@ -1,5 +1,6 @@
 #include "tp_test.hpp"
 #include "tp/arrival_sorter.hpp"
+#include "tp/l2_house.hpp"
 #include "tp/l2b_engine.hpp"
 #include "tp/log.hpp"
 #include "tp/market.hpp"
@@ -350,4 +351,45 @@ TEST_CASE("l2b: the tape is in time order and keeps each player's own order") {
     }
     CHECK(ticks == 60);
     CHECK(msgs > 100);
+}
+
+TEST_CASE("l2b: the house bots join over the network like everyone else") {
+    tp::MatchConfig cfg = tp::default_config(42);
+    const std::vector<std::string> names = tp::seat_house_bots(cfg);
+    const int n = static_cast<int>(names.size());
+    std::vector<std::uint64_t> tokens;
+    for (int i = 0; i < n; ++i) tokens.push_back(500 + static_cast<std::uint64_t>(i));
+    tp::L2bConfig l2 = l2_cfg(27671, 600, tokens);
+    tp::L2bEngine eng(cfg, l2, names);
+    REQUIRE(eng.start());
+
+    std::atomic<int> clean{0};
+    std::vector<std::thread> bots;
+    for (int s = 0; s < n; ++s)
+        bots.emplace_back([&, s] {
+            const auto join = [&](tp::L2bBot& b) {
+                return b.connect("127.0.0.1", l2.order_port, l2.md_port, s, l2.tokens[static_cast<std::size_t>(s)]);
+            };
+            if (tp::run_house_seat<tp::L2bBot>(cfg, s, l2.tick_interval_ns, join, 30'000'000'000LL)) ++clean;
+        });
+    const bool ready = eng.wait_ready(20'000);
+    tp::MatchLog live_log;
+    tp::L2aTape tape;
+    tp::MatchResult live;
+    if (ready) live = eng.run(&live_log, &tape);
+    eng.stop();
+    for (auto& t : bots) t.join();
+    REQUIRE(ready);
+
+    CHECK(clean.load() == n);
+    CHECK(live.total_volume > 500);
+    tp::MatchLog replay_log;
+    tp::l2a_replay(cfg, names, tape, &replay_log);
+    CHECK(replay_log.hash() == live_log.hash());
+    const double gap = tp::l2_book_gap(cfg, n, tape);
+    std::printf("    [l2 house, tcp] %lld units traded; the middle of the book was %.0f ticks from the hidden price\n",
+                static_cast<long long>(live.total_volume), gap);
+    CHECK(gap >= 0);
+    CHECK(gap < 110);
+    for (int s = 0; s < n; ++s) CHECK(!eng.cut_off(s));
 }

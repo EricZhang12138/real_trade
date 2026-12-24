@@ -53,6 +53,10 @@ if(PROJECT_IS_TOP_LEVEL)
   add_executable(l2b_race apps/l2b_race.cpp)
   target_link_libraries(l2b_race PRIVATE tp_core Threads::Threads)
 
+  # A whole L2 market: the house bots join as programs, plus one example player.
+  add_executable(l2_market apps/l2_market.cpp)
+  target_link_libraries(l2_market PRIVATE tp_core Threads::Threads)
+
   # Tests (zero-dependency harness in tests/tp_test.hpp).
   enable_testing()
   add_executable(tp_tests
