@@ -4,7 +4,9 @@
 #include "tp/log.hpp"
 #include "tp/market.hpp"
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 using namespace tp;
@@ -94,11 +96,14 @@ TEST_CASE("L1 match replays to an identical tape hash") {
 }
 
 TEST_CASE("golden: L1 default_config(42) x 1000 ticks is stable") {
+    // Re-pinned 2026-12-24 (was 1743517881195225904): noise traders' orders now
+    // land at a seeded random time within the tick (l1:arrival streams) instead
+    // of all at +1 us. With that switched off, the old value still reproduces.
     // Re-pinned 2026-12-21 (was 6125148274394895430): the bug-review pass made
     // the per-tick wake order seed-shuffled ("l1:wake" stream) so equal-latency
     // ties stop resolving in agent-index order — that changes enqueue order and
     // therefore the tape. Apple clang 17; must match gcc 11 on aarch64.
-    constexpr std::uint64_t GOLDEN = 1743517881195225904ULL;
+    constexpr std::uint64_t GOLDEN = 15305422781939548976ULL;
     std::uint64_t h = 0;
     run_l1_house(42, 1000, h);
     std::printf("    [golden-L1] default_config(42)x1000 hash=%llu\n", (unsigned long long)h);
@@ -210,4 +215,191 @@ TEST_CASE("metered cost overrides declared latency and bites the same way") {
     CHECK(slow == taker_pnl(2024, 5000, 1000));
     CHECK(fast > slow);
     CHECK(fast > 0);
+}
+
+// ---- Wake-ups on trades and fills (docs/l1-event-wakeups-design.md) ----
+
+namespace {
+// What a Probe was told. Shared, because the match owns (and frees) the Probe.
+struct Heard {
+    std::vector<std::int64_t> ticks;                       // obs.step of every tick call
+    std::vector<std::int64_t> wake_steps;
+    std::vector<Wake>         wakes;
+    Price tick_signal = 0;
+    int   signal_changed = 0;
+};
+// Scriptable participant that records everything it is told.
+struct Probe : Agent {
+    std::shared_ptr<Heard> heard = std::make_shared<Heard>();
+    unsigned     mask = 0;
+    std::int64_t cost = -1;
+    std::function<Action(const Observation&)>              on_tick = [](const Observation&) { return Action{}; };
+    std::function<Action(const Observation&, const Wake&)> on_event = [](const Observation&, const Wake&) { return Action{}; };
+    Action act(const Observation& o, Rng&) override {
+        heard->ticks.push_back(o.step); heard->tick_signal = o.signal;
+        return on_tick(o);
+    }
+    unsigned wake_mask() override { return mask; }
+    Action on_wake(const Observation& o, const Wake& w, Rng&) override {
+        heard->wake_steps.push_back(o.step); heard->wakes.push_back(w);
+        if (o.signal != heard->tick_signal) ++heard->signal_changed;
+        return on_event(o, w);
+    }
+    std::int64_t last_compute_ns() override { return cost; }
+};
+
+Action quote(const Observation& o, Price hs, Price skew, Qty size) {
+    Action a;
+    for (const auto& x : o.own_orders) a.cancels.push_back(x.id);
+    const Price ref = o.signal - skew * o.position;
+    a.orders = {{Side::Buy, OrderType::Limit, ref - hs, size}, {Side::Sell, OrderType::Limit, ref + hs, size}};
+    return a;
+}
+
+struct Played { MatchResult res; std::uint64_t hash = 0; std::string log; };
+
+// House bots plus the given probes.
+Played play(std::uint64_t seed, std::int64_t steps, std::vector<std::unique_ptr<Agent>> probes, L1Config l1 = {}) {
+    auto c = default_config(seed);
+    c.num_steps = steps;
+    auto h = make_house_agents(c);
+    for (auto& p : probes) { h.first.push_back(std::move(p)); h.second.push_back("probe"); }
+    L1Engine eng(c, l1, std::move(h.first), std::move(h.second));
+    MatchLog log(true);
+    Played out;
+    out.res = eng.run(&log);
+    out.hash = log.hash();
+    out.log = log.to_jsonl(c, "test", out.res);
+    return out;
+}
+template <class... T> std::vector<std::unique_ptr<Agent>> list(std::unique_ptr<T>... a) {
+    std::vector<std::unique_ptr<Agent>> v;
+    (v.push_back(std::move(a)), ...);
+    return v;
+}
+constexpr AgentId kFirstProbe = 4;   // after the house MM and three noise traders
+} // namespace
+
+TEST_CASE("L1 noise orders are spread across the tick, not bunched after it") {
+    const Played m = play(5, 1000, {});
+    const std::string key = "\"k\":\"ap\",\"ts\":";
+    int late = 0, total = 0;
+    for (std::size_t i = m.log.find(key); i != std::string::npos; i = m.log.find(key, i + 1)) {
+        const long long ts = std::atoll(m.log.c_str() + i + key.size());
+        const std::size_t ag = m.log.find("\"ag\":", i) + 5;
+        if (m.log[ag] == '0') { CHECK(ts % 1'000'000 == 1'000); continue; }   // house MM: still +1 us
+        ++total;
+        if (ts % 1'000'000 >= 500'000) ++late;
+    }
+    CHECK(total > 1000);
+    CHECK(late * 100 > total * 45);                       // about half land in the tick's second half
+    CHECK(late * 100 < total * 55);
+}
+
+TEST_CASE("L1 wake-ups report your own fills completely and correctly") {
+    auto p = std::make_unique<Probe>(); const auto raw = p->heard;
+    p->mask = kWakeFill;
+    p->on_tick = [](const Observation& o) { return quote(o, 35, 3, 5); };
+    const Played m = play(11, 500, list(std::move(p)));
+    Qty pos = 0; Cash cash = 0; int n = 0;
+    for (const Wake& w : raw->wakes) {
+        CHECK(w.trades.empty() && w.rejects.empty());     // only the kind it asked for
+        for (const Fill& f : w.fills) {
+            const Qty q = f.side == Side::Buy ? f.qty : -f.qty;
+            pos += q; cash -= q * f.px; ++n;
+            CHECK(f.oid > 0);
+        }
+    }
+    CHECK(n > 100);
+    for (const auto& o : m.res.outcomes)
+        if (o.id == kFirstProbe) { CHECK(o.position == pos); CHECK(o.cash == cash); }
+    CHECK(raw->signal_changed == 0);                      // a wake-up never redraws the signal
+}
+
+TEST_CASE("L1 wake-ups: a refused order is reported to its owner only") {
+    auto a = std::make_unique<Probe>(); auto b = std::make_unique<Probe>();
+    const auto ra = a->heard, rb = b->heard;
+    a->mask = b->mask = kWakeReject;
+    a->on_tick = [](const Observation&) { Action x; x.orders = {{Side::Buy, OrderType::Limit, 9'000, 101}}; return x; };  // over the limit of 100
+    play(3, 50, list(std::move(a), std::move(b)));
+    CHECK(ra->wakes.size() == 50);
+    for (const Wake& w : ra->wakes) { REQUIRE(w.rejects.size() == 1); CHECK(w.rejects[0].reason == 1); CHECK(w.rejects[0].qty == 101); }
+    CHECK(rb->wakes.empty());
+}
+
+TEST_CASE("L1 participants do one thing at a time: events batch while busy, slow code misses ticks") {
+    auto fast = std::make_unique<Probe>(); auto slow = std::make_unique<Probe>();
+    const auto rf = fast->heard, rs = slow->heard;
+    fast->mask = slow->mask = kWakeTrade;
+    fast->cost = 100;                                     // 0.1 us
+    slow->cost = 2'500'000;                               // 2.5 ticks per call
+    play(8, 400, list(std::move(fast), std::move(slow)));
+    std::size_t tf = 0, ts = 0;
+    for (const Wake& w : rf->wakes) tf += w.trades.size();
+    for (const Wake& w : rs->wakes) ts += w.trades.size();
+    CHECK(rf->ticks.size() == 400);
+    CHECK(rs->ticks.size() + rs->wakes.size() <= 400 * 10 / 25 + 5);   // busy 2.5 ticks per call
+    CHECK(rs->ticks.size() < 200);
+    CHECK(rs->wakes.size() * 3 < rf->wakes.size());       // far fewer, bigger batches...
+    CHECK(ts * 10 > tf * 9);                              // ...but nearly every trade still arrives
+    CHECK(ts <= tf);
+}
+
+TEST_CASE("L1 wake-ups are capped per tick, so a feedback loop cannot run away") {
+    auto p = std::make_unique<Probe>(); const auto raw = p->heard;
+    p->mask = kWakeReject;
+    p->cost = 1;
+    const auto bad = [] { Action x; x.orders = {{Side::Buy, OrderType::Limit, 9'000, 101}}; return x; };
+    p->on_tick = [bad](const Observation&) { return bad(); };
+    p->on_event = [bad](const Observation&, const Wake&) { return bad(); };   // every reject causes another
+    L1Config l1; l1.max_wakes_per_tick = 7;
+    play(4, 100, list(std::move(p)), l1);
+    std::vector<int> per(100, 0);
+    for (std::int64_t s : raw->wake_steps) ++per[static_cast<std::size_t>(s)];
+    for (int n : per) CHECK(n == 7);
+    CHECK(raw->ticks.size() == 100);
+}
+
+TEST_CASE("L1 wake-ups: listening without acting changes nothing, and matches reproduce") {
+    const auto run = [](unsigned mask, bool react) {
+        auto p = std::make_unique<Probe>();
+        p->mask = mask;
+        p->cost = 0;                                      // listening costs time; make it free here
+        p->on_tick = [](const Observation& o) { return quote(o, 70, 3, 5); };
+        if (react) p->on_event = [](const Observation& o, const Wake&) { return quote(o, 70, 3, 5); };
+        return play(21, 600, list(std::move(p)));
+    };
+    const auto same = [](const Played& a, const Played& b) {   // outcomes, not hashes: the tape logs queue
+        for (std::size_t i = 0; i < a.res.outcomes.size(); ++i)  // numbers, and wake-ups use some up
+            if (a.res.outcomes[i].id != b.res.outcomes[i].id || a.res.outcomes[i].cash != b.res.outcomes[i].cash ||
+                a.res.outcomes[i].position != b.res.outcomes[i].position) return false;
+        return true;
+    };
+    const Played quiet = run(0, false);
+    CHECK(same(run(kWakeTrade | kWakeFill | kWakeReject, false), quiet));
+    CHECK(!same(run(kWakeFill, true), quiet));
+    CHECK(run(kWakeFill, true).hash == run(kWakeFill, true).hash);
+}
+
+TEST_CASE("L1 wake-ups pay: a maker that requotes on fills beats its tick-only twin") {
+    Cash react = 0, wait = 0; int wins = 0;
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        auto a = std::make_unique<Probe>(); auto b = std::make_unique<Probe>();
+        a->on_tick = b->on_tick = [](const Observation& o) { return quote(o, 70, 3, 5); };
+        a->mask = kWakeFill;
+        a->on_event = [](const Observation& o, const Wake&) { return quote(o, 70, 3, 5); };
+        const bool first = seed & 1;                      // alternate seats
+        const Played m = first ? play(seed, 500, list(std::move(a), std::move(b)))
+                               : play(seed, 500, list(std::move(b), std::move(a)));
+        Cash pa = 0, pb = 0;
+        for (const auto& o : m.res.outcomes) {
+            if (o.id == kFirstProbe + (first ? 0 : 1)) pa = o.pnl;
+            if (o.id == kFirstProbe + (first ? 1 : 0)) pb = o.pnl;
+        }
+        react += pa; wait += pb; wins += pa > pb;
+    }
+    std::printf("    [wake-ups] mean pnl  requote-on-fill=%lld  tick-only=%lld  wins=%d/20\n",
+                (long long)(react / 20), (long long)(wait / 20), wins);
+    CHECK(react > wait);
+    CHECK(wins >= 15);
 }

@@ -44,6 +44,19 @@ class Strategy:
         ``on_step`` so an L0 strategy runs on L1 unchanged."""
         self.on_step(obs)
 
+    # Optional, Tier L1 only: define any of these to be woken between ticks. Events
+    # that happen while your code is busy arrive together as one list. ``obs`` is
+    # fresh except ``obs.signal``, which stays the one from the last tick.
+    def on_trade(self, obs, trades):
+        """Someone traded (``.px``, ``.qty``) — possibly you."""
+
+    def on_fill(self, obs, fills):
+        """Your own orders traded (``.order_id``, ``.side``, ``.px``, ``.qty``)."""
+
+    def on_reject(self, obs, rejects):
+        """Your orders were refused (``.reason``: 1 = position limit, 2 = invalid
+        price or quantity; plus ``.side``, ``.px``, ``.qty``)."""
+
     def on_end(self, result):
         pass
 
@@ -63,7 +76,26 @@ class Strategy:
         self.agent_id = agent_id
         self.on_start(config)
 
+    def _wake_mask(self) -> int:
+        """Which wake-ups this strategy defines (tp::WakeKind bits)."""
+        return sum(bit for name, bit in (("on_trade", 1), ("on_fill", 2), ("on_reject", 4))
+                   if getattr(type(self), name) is not getattr(Strategy, name))
+
     def _act(self, obs, rng) -> Action:
+        return self._call(obs, rng, self.on_md, obs)
+
+    def _wake(self, obs, wake, rng) -> Action:
+        return self._call(obs, rng, self._on_wake, obs, wake)
+
+    def _on_wake(self, obs, wake):
+        if wake.fills:
+            self.on_fill(obs, wake.fills)
+        if wake.rejects:
+            self.on_reject(obs, wake.rejects)
+        if wake.trades:
+            self.on_trade(obs, wake.trades)
+
+    def _call(self, obs, rng, fn, *args) -> Action:
         self._orders = []
         self._cancels = []
         self.obs = obs
@@ -72,11 +104,11 @@ class Strategy:
         self.cash = obs.cash
         meter = getattr(self, "_meter", None)   # Phase C: set by the runner
         if meter is not None:
-            meter.measure(self.on_md, obs)
+            meter.measure(fn, *args)
             self._last_cost_ns = meter.cost_ns
         else:
             self._last_cost_ns = -1   # never leak a stale metered cost
-            self.on_md(obs)
+            fn(*args)
         a = Action()
         a.orders = self._orders
         a.cancels = self._cancels

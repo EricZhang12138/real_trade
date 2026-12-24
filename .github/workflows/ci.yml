@@ -92,7 +92,7 @@ jobs:
           PYTHONPATH: arena/src
         run: |
           for t in test_arena test_web test_web_leagues test_parity \
-                   test_parity_l1 test_metered_l1 test_leagues test_meter_tamper; do
+                   test_parity_l1 test_l1_wakeups test_metered_l1 test_leagues test_meter_tamper; do
             echo "::group::$t"
             python "arena/tests/$t.py"
             echo "::endgroup::"

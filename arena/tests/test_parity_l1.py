@@ -17,6 +17,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 MM = ROOT / "kit" / "examples" / "example_strategy.py"
 EVT = HERE / "l1_event_strategy.py"
+WAKE = HERE / "l1_wake_strategy.py"
 
 _fail = 0
 def check(c, m):
@@ -60,9 +61,19 @@ def test_l1_event_parity():
         check(ih != 0 and ih == oh, f"L1 on_md-event parity seed={seed}  in={ih} out={oh}")
 
 
+def test_l1_wake_parity():
+    # on_trade / on_fill / on_reject: same events, same fields, same orders either side
+    WakeMaker = _load(WAKE, "WakeMaker")
+    for seed in (5, 123):
+        ih = run_l1_match(WakeMaker, seed=seed, steps=1200, latency_ns=700).log_hash
+        oh = _out_hash(WAKE, seed, 1200, 700)
+        check(ih != 0 and ih == oh, f"L1 wake-up parity seed={seed}  in={ih} out={oh}")
+
+
 def main():
     print("test_l1_shim_parity"); test_l1_shim_parity()
     print("test_l1_event_parity"); test_l1_event_parity()
+    print("test_l1_wake_parity"); test_l1_wake_parity()
     print(f"\n{'PASS' if _fail == 0 else 'FAIL'} — {_fail} failed check(s)")
     return 1 if _fail else 0
 

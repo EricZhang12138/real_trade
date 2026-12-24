@@ -55,6 +55,25 @@ struct RejectRecord {
     Qty     qty = 0;
 };
 
+// One fill of your own order (either side of the trade).
+struct Fill {
+    OrderId oid = 0;                       // your order
+    Side    side = Side::Buy;              // your side
+    Price   px = 0;
+    Qty     qty = 0;
+};
+
+// Tier L1 wake-up (docs/l1-event-wakeups-design.md): everything that happened
+// since this agent last ran, as one batch. Only the kinds in its wake_mask()
+// are ever filled in.
+struct Wake {
+    std::vector<Trade>        trades;      // public trades
+    std::vector<Fill>         fills;       // your own fills
+    std::vector<RejectRecord> rejects;     // your own refused orders
+    bool empty() const { return trades.empty() && fills.empty() && rejects.empty(); }
+};
+enum WakeKind : unsigned { kWakeTrade = 1, kWakeFill = 2, kWakeReject = 4 };
+
 struct AgentOutcome {
     AgentId     id = 0;
     std::string name;
@@ -84,6 +103,16 @@ public:
     // virtual ns, or -1 if this agent is unmetered (house bots, Phase-B
     // strategies) — the driver then falls back to the declared latency.
     virtual std::int64_t last_compute_ns() { return -1; }
+
+    // Tier L1 wake-ups, opt-in: the WakeKinds this agent wants to be woken for
+    // between ticks (0 = ticks only), and the callback that handles them. Read
+    // once, after on_match_start. L0 never calls either.
+    virtual unsigned wake_mask() { return 0; }
+    virtual Action   on_wake(const Observation&, const Wake&, Rng&) { return {}; }
+
+    // Tier L1: true = this agent models outside order flow, so its orders land
+    // at a random time within the tick instead of after a reaction latency.
+    virtual bool random_arrival() const { return false; }
 };
 
 } // namespace tp

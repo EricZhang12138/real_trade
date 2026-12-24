@@ -7,12 +7,14 @@ in-process (C++). The engine never executes untrusted code in its own process.
 import tradingplayground._core as _core
 from tradingplayground import Strategy, Side
 
-from .protocol import obs_to_dict, config_to_dict
+from .protocol import obs_to_dict, config_to_dict, wake_to_dict
 
 
 class RemoteStrategy(Strategy):
-    def __init__(self, proc, metered=None):
+    def __init__(self, proc, metered=None, wakes=False):
         self.proc = proc
+        self.wakes = wakes              # Tier L1: ask the host which wake-up hooks exist
+        self.hooks = 0                  # its answer (tp::WakeKind bits)
         self.failed = False
         self.metered = metered          # Phase C [D-C4]: None, True, or knob dict
         self._last_cost_ns = -1         # read by PyStrategyAgent after each act
@@ -25,16 +27,30 @@ class RemoteStrategy(Strategy):
                    "config": config_to_dict(config)}
             if self.metered:
                 msg["metered"] = self.metered if isinstance(self.metered, dict) else {}
+            if self.wakes:
+                msg["wakes"] = True
             self.proc.send(msg)
+            if self.wakes:
+                h = self.proc.recv().get("hooks", 0)
+                self.hooks = h & 7 if isinstance(h, int) else 0
         except Exception:
             self.failed = True
 
+    def _wake_mask(self):
+        return self.hooks
+
     def on_step(self, obs):
+        self._exchange({"type": "step", "obs": obs_to_dict(obs)})
+
+    def _on_wake(self, obs, wake):
+        self._exchange({"type": "wake", "obs": obs_to_dict(obs), **wake_to_dict(wake)})
+
+    def _exchange(self, msg):
         self._last_cost_ns = -1         # forfeit/crash falls back to declared
         if self.failed:
             return
         try:
-            self.proc.send({"type": "step", "obs": obs_to_dict(obs)})
+            self.proc.send(msg)
             reply = self.proc.recv()
         except Exception:
             self.failed = True        # timeout / crash -> forfeit remaining steps
@@ -97,7 +113,8 @@ def run_one_l1_match(players, config, sandbox, latencies=None, l1=None,
                      out_path="", budget_ms=0.0, metered=None, report=None):
     """Tier-L1 variant of run_one_match. ``latencies`` is a per-player declared
     compute latency (ns), aligned with ``players`` (0 / omitted = L1Config default).
-    The sandbox transport is identical to L0 — a tick wake is just a step.
+    The sandbox transport is L0's — a tick is just a step — plus a ``wake`` message
+    for strategies that define on_trade / on_fill / on_reject.
 
     ``metered`` (Phase C): truthy enables in-sandbox compute metering — each
     step reply carries a deterministic ``cost_ns`` that replaces the declared
@@ -107,7 +124,7 @@ def run_one_l1_match(players, config, sandbox, latencies=None, l1=None,
     for name, path in players:
         proc = sandbox.spawn(path)
         procs.append(proc)
-        strategies.append(RemoteStrategy(proc, metered=metered))
+        strategies.append(RemoteStrategy(proc, metered=metered, wakes=True))
         names.append(name)
     lats = list(latencies) if latencies is not None else [0] * len(players)
     try:

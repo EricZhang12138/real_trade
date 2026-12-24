@@ -23,6 +23,16 @@ def obs_to_dict(obs):
     }
 
 
+def wake_to_dict(wake):
+    """Tier L1 wake-up: what happened since the strategy last ran."""
+    side = lambda s: 0 if s == Side.BUY else 1      # noqa: E731
+    return {
+        "trades": [[t.px, t.qty] for t in wake.trades],
+        "fills": [[f.order_id, side(f.side), f.px, f.qty] for f in wake.fills],
+        "rejects": [[r.reason, side(r.side), r.px, r.qty] for r in wake.rejects],
+    }
+
+
 def config_to_dict(config):
     return {
         "num_steps": config.num_steps,

@@ -44,6 +44,9 @@ public:
         return a;
     }
 
+    // In L1 the flow is spread across the tick (L0 has no time within a step).
+    bool random_arrival() const override { return true; }
+
 private:
     BotSpec spec_;
 };
