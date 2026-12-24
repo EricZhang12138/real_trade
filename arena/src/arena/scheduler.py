@@ -18,13 +18,16 @@ from .config import (DEFAULT_LEAGUE, L1_FEED_NS, L1_HOUSE_COST_NS, L1_TICK_NS,
                      PLAYERS_PER_MATCH, RECENT_TRADES_K, STEP_BUDGET_MS,
                      STRATEGIES_DIR)
 from .models import ACTIVE, Match, Participant, Strategy
+from .sandbox import write_source
 from .worker import run_one_l1_match, run_one_match
 
 
 def strategy_file(st):
+    """The file a sandbox runs for this strategy. Written from the stored text
+    every time, so what runs is what was just checked (never a file left over
+    from an earlier database that happens to have the same name)."""
     p = STRATEGIES_DIR / f"strategy_{st.id}_v{st.version}.py"
-    if not p.exists():
-        p.write_text(st.code)
+    write_source(str(p), st.code)
     return str(p)
 
 
@@ -99,7 +102,7 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
             name=(f"{st.name} (#{st.id})" if st else o.name),
             seat=o.id, position=o.position, cash=o.cash, pnl=o.pnl, rank=o.rank,
             maker_volume=o.maker_volume, spread_earned=o.spread_earned,
-            cheat=(rep_by_sid.get(st.id, {}).get("cheat", "") if st else ""),
+            cheat=(rep_by_sid.get(st.id, {}).get("cheat", "")[:40] if st else ""),
             errors=(rep_by_sid.get(st.id, {}).get("errors", 0) if st else 0),
             error=(rep_by_sid.get(st.id, {}).get("error", "")[:200] if st else "")))
 

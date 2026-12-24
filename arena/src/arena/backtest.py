@@ -10,7 +10,7 @@ import statistics
 import tempfile
 
 from .config import SANDBOX_BACKEND, STEP_BUDGET_MS, STEP_TIMEOUT_S
-from .sandbox import get_sandbox
+from .sandbox import get_sandbox, write_source
 from .scheduler import build_match_config
 from .worker import run_one_match
 
@@ -27,8 +27,7 @@ def backtest_code(code, seeds=5, steps=1000, sandbox=None):
     fd, path = tempfile.mkstemp(suffix=".py")
     os.close(fd)
     try:
-        with open(path, "w") as f:
-            f.write(code)
+        write_source(path, code)
         runs = []
         for i in range(seeds):
             seed = 1 + i

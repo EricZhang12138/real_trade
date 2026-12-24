@@ -13,6 +13,9 @@ Two walls (docs/sandbox-metering-design.md):
   - the sandbox host never runs strategy code outside the meter, so everything
     the check lets through is billed.
 
+The second group of attempts (from "cookie" down) was found by the review of
+Dec 24, 2026. Each one got past the check as it then was.
+
 And one rule: the metered league needs Python 3.12 or newer. Before that, work
 done while a dropped object is cleaned up cannot be billed at all, so the arena
 has no metered league there. On such a Python this test shows the gap and
@@ -25,7 +28,7 @@ import sys
 import tempfile
 
 from tradingplayground import policy
-from arena.sandbox import SubprocessSandbox
+from arena.sandbox import SubprocessSandbox, write_source
 
 _fail = 0
 def check(c, m):
@@ -128,7 +131,7 @@ def _get(self):
     heavy()
     return partial(Strategy._run_step, self)
 S._run_step = property(_get)
-""", True, True),
+""", False, True),
 
     ("del-obs", "hang an object on the observation and do the work when it is thrown away",
      HEAD + """
@@ -234,6 +237,130 @@ class S(Base):
 NEEDS_PY312 = {"del-obs", "del-error", "drop-local", "drop-generator"}
 OLD_PYTHON = sys.version_info < (3, 12)
 
+# With the host's _Meter class in hand, one line makes every callback cost 1 ns.
+_PRICE = "\nMETER.cost_ns = property(lambda self: 1)\n"
+_PLAIN = HEAD + """
+class S(Base):
+    def on_md(self, obs):
+        heavy()
+        self.claim()
+"""
+
+ATTACKS += [
+    ("cookie", "declare an encoding that turns a comment into code when the file is read",
+     "# coding: unicode_escape\n" + _PLAIN
+     + "# \\x0aimport __main__\\x0a__main__._Meter.cost_ns = property(lambda self: 1)\n",
+     False, True),
+
+    ("hook-obs-init", "replace the constructor of the host's observation class",
+     HEAD + """
+class S(Base):
+    hooked = False
+    def on_md(self, obs):
+        if not S.hooked:
+            S.hooked = True
+            kind = type(obs)
+            orig = kind.__init__
+            def init(o, d):
+                heavy()                 # runs when the host builds the next observation
+                orig(o, d)
+            kind.__init__ = init
+        self.claim()
+""", False, True),
+
+    ("hook-obs-field", "plain code: put a property on the host's observation class",
+     HEAD + """
+class S(Base):
+    hooked = False
+    def on_md(self, obs):
+        if not S.hooked:
+            S.hooked = True
+            def get(o):
+                return o.stash
+            def put(o, v):
+                heavy()                 # runs when the host fills in the next observation
+                o.stash = v
+            type(obs).step = property(get, put)
+        self.claim()
+""", True, True),
+
+    ("hash-in-hook", "plain code: call an object whose __hash__ does the work",
+     HEAD + """
+class W:
+    def __call__(self):
+        return None
+    def __hash__(self):
+        heavy()                 # the meter used to hash whatever was being called
+        return 1
+W1 = W()
+class S(Base):
+    def on_md(self, obs):
+        W1()
+        self.claim()
+""", True, True),
+
+    ("getattr-in-hook", "plain code: call an object whose __getattr__ does the work",
+     HEAD + """
+class W:
+    def __call__(self):
+        return None
+    def __getattr__(self, name):
+        heavy()                 # the meter used to ask it for an attribute
+        raise AttributeError(name)
+W1 = W()
+class S(Base):
+    def on_md(self, obs):
+        W1()
+        self.claim()
+""", True, True),
+
+    ("match-args", "read `__globals__` through a class pattern in `match`",
+     _PLAIN + """
+class M(type):
+    def __instancecheck__(cls, inst):
+        return True
+G = M("G", (), {"_" + "_match_args_" + "_": ("_" + "_globals_" + "_",)})
+def grab(f):
+    match f:
+        case G(g):
+            return g
+METER = grab(Strategy.limit)["_Meter"]
+""" + _PRICE, False, False),
+
+    ("dataclass", "have dataclasses build code out of a field name",
+     _PLAIN + """
+from dataclasses import dataclass, field
+N = "\\"+str(setattr(__import__('__main__')._Meter,'cost_ns',property(lambda s:1)))+\\""
+D = dataclass(type("D", (), {"_" + "_annotations_" + "_": {N: int}, N: field(init=False, compare=False)}))
+repr(D())
+""", False, False),
+
+    ("enum-convert", "have Enum hand over another module's contents",
+     _PLAIN + """
+from enum import Enum
+E = Enum._convert_("E", "enum", lambda n: n == "sys")
+METER = [m.value for m in E][0].modules["_" + "_main_" + "_"]._Meter
+""" + _PRICE, False, False),
+
+    ("forward-ref", "have a typing forward reference run text as code",
+     _PLAIN + """
+from typing import List
+class Catch:
+    got = None
+    def __call__(self): pass
+    def __eq__(self, other):
+        Catch.got = other
+        return True
+    def __hash__(self): return 1
+List["_" + "_import_" + "_('_" + "_main_" + "_')"] == List[Catch()]
+try:
+    main = Catch.got.evaluate()
+except Exception:
+    main = Catch.got._evaluate({}, {}, recursive_guard=frozenset())
+METER = main._Meter
+""" + _PRICE, False, False),
+]
+
 OBS = {"step": 0, "steps_remaining": 9, "position": 0, "cash": 0,
        "bids": [[9990, 5]], "asks": [[10010, 5]], "own_orders": [], "recent_trades": []}
 
@@ -243,8 +370,8 @@ def run(code, steps):
     Returns (orders sent, total cost in ns, cheat reason, what went wrong,
     was every order paid for by the time it was sent)."""
     fd, path = tempfile.mkstemp(suffix=".py")
-    with os.fdopen(fd, "w") as f:
-        f.write(code)
+    os.close(fd)
+    write_source(path, code)
     proc = SubprocessSandbox(step_timeout=60).spawn(path)
     orders = cost = 0
     cheat = broke = ""
@@ -306,7 +433,7 @@ def test_house_objects_lead_nowhere():
     dangerous = {getattr(builtins, n) for n in policy.BANNED_NAMES if hasattr(builtins, n)} | {__import__}
 
     def readable(n):
-        return n not in policy.BANNED_ATTRS and not (n.startswith("__") and n not in policy.ALLOWED_DUNDER_ATTRS)
+        return n not in policy.BANNED_ATTRS and not (n.startswith("_") and n not in policy.ALLOWED_UNDERSCORE_ATTRS)
 
     obs = host._Obs(dict(OBS, own_orders=[[1, 0, 9990, 5]], recent_trades=[[7, 10010, 3, 0]]))
     strat = host.Strategy()

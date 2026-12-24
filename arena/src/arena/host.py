@@ -26,7 +26,6 @@ worker/web code.
 """
 import enum
 import gc
-import importlib.util
 import json
 import marshal
 import os
@@ -168,6 +167,7 @@ def _forbidden_callables():
 
 
 _FORBIDDEN = _forbidden_callables()
+_BUILTIN, _FUNCTION, _METHOD = types.BuiltinFunctionType, types.FunctionType, types.MethodType
 _HOST_GLOBALS = globals()    # identity gate for meter writes (see _Meter.__setattr__)
 
 
@@ -262,14 +262,22 @@ class _Meter:
                 object.__setattr__(self, "opcodes", self.opcodes + 1)
 
         def on_call(code, offset, callable_, arg0):
+            # Nothing is counted while this runs, so it must not run strategy
+            # code. Asking the thing being called for its hash (`in` a set) or
+            # for an attribute (hasattr) does exactly that when it is an object
+            # with its own __hash__ or __getattr__. So: its exact type first,
+            # then only questions a built-in answers by itself.
             if closing:
                 return
-            if callable_ in _FORBIDDEN:
+            kind = type(callable_)
+            if kind is _BUILTIN and callable_ in _FORBIDDEN:
                 object.__setattr__(self, "poisoned", self.poisoned or "forbidden-call")
             elif arg0 is self:
                 # the meter instance must never be an argument in strategy code
                 object.__setattr__(self, "poisoned", self.poisoned or "meter-touched")
-            if not hasattr(callable_, "__code__"):
+            # A Python function's instructions are counted as they run; anything
+            # else that is called pays the surcharge for a C call.
+            if not (kind is _FUNCTION or (kind is _METHOD and type(callable_.__func__) is _FUNCTION)):
                 object.__setattr__(self, "c_calls", self.c_calls + 1)
 
         mon.register_callback(mon.PROFILER_ID, mon.events.INSTRUCTION, on_instr)
@@ -436,22 +444,39 @@ def _clean(data):
     return orders, cancels
 
 
+def _step_args(msg):
+    return (_Obs(msg["obs"]),)
+
+
+def _wake_args(msg):
+    return (_Obs(msg["obs"]),
+            [_Trade(t) for t in msg["trades"]],
+            [_Fill(f) for f in msg["fills"]],
+            [_Reject(r) for r in msg["rejects"]])
+
+
 def _kernel(strat, box, collect, _describe=_describe, _copy=marshal.dumps, _collect=gc.collect):
     """One callback from start to finish. The ONLY place strategy code runs once
     a match has started, and with metering on, the thing that is measured.
 
-    `box` holds the one reference to this callback's function and arguments
-    (the observation and so on). It is emptied here, so everything the strategy
-    could have hung an object on dies inside this function. So does whatever it
-    returned or raised: what leaves is a byte copy of the answer and a string.
-    That matters because looking at or destroying an object can run strategy
-    code (.get, __del__), and code that runs after the meter has stopped is free.
+    `box` holds this callback's function, the message it is about, and the
+    function that turns the message into arguments (the observation and so on).
+    The arguments are built here, not by the caller: a strategy can reach the
+    classes they are made of (`type(obs)`) and hang its own code on them
+    (`type(obs).step = property(...)`), and that code runs when the next
+    observation is built. So building one is strategy code, like the rest.
+
+    Everything the strategy was given, returned or raised also dies here: what
+    leaves is a byte copy of the answer and a string. Looking at or destroying
+    an object can run strategy code (.get, __del__), and code that runs after
+    the meter has stopped is free.
 
     marshal makes the copy: it takes only exact built-in types (a dict subclass
     or an object posing as a number is refused), in one C call."""
-    fn, args = box.pop()
-    err = ""
+    fn, make, msg = box.pop()
+    args, err = None, ""
     try:
+        args = make(msg)
         out = fn(strat, *args)
     except Exception as e:
         out, err = None, _describe(e)
@@ -517,9 +542,19 @@ def _install_shim():
 
 
 def _load_strategy(path):
-    spec = importlib.util.spec_from_file_location("user_strategy", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    """Run the strategy file and return its Strategy class.
+
+    The file is read as UTF-8 text and that text is compiled: the same text,
+    read the same way, as the upload check read (tradingplayground.policy).
+    Importing the file instead would let Python decode it first as a
+    `# coding:` comment says, and with some codecs that turns a comment into
+    code the check never saw. It would also trust a cached .pyc next to it."""
+    with open(path, "rb") as f:
+        text = f.read().decode("utf-8")
+    code = compile(text, path, "exec", flags=0, dont_inherit=True)
+    mod = types.ModuleType("user_strategy")
+    mod.__file__ = path
+    exec(code, mod.__dict__)
     if hasattr(mod, "STRATEGY"):
         return mod.STRATEGY
     for v in vars(mod).values():
@@ -560,12 +595,18 @@ def main():
     # host's own functions, whatever a subclass defines or the module is made
     # to say later.
     step_fn, wake_fn = Strategy._run_step, Strategy._run_wake
+    step_args, wake_args = _step_args, _wake_args
     kernel, metered, clean, reply = _kernel, _metered, _clean, _reply
 
     def send(text):
         data = text.encode("ascii")
         while data:
             data = data[os.write(replies, data):]
+
+    # Before any strategy code exists, say which Python this is. The trusted
+    # side goes on only if it is the Python that checked the upload: the same
+    # grammar read the text, and the same meter will count it.
+    send('{"host":{"python":[%d,%d]}}\n' % sys.version_info[:2])
 
     gc.disable()                                # rule 3: no finalizer runs between callbacks
     _install_shim()
@@ -595,15 +636,9 @@ def main():
             if msg.get("wakes"):                # L1: the engine asks what to wake us for
                 send('{"hooks":%d}\n' % (_wake_mask(strat) & 7))
         elif kind in ("step", "wake"):
-            # The box holds the only reference to what the strategy is about to
-            # be given; _kernel empties it (rule 2).
-            if kind == "step":
-                box = [(step_fn, (_Obs(msg["obs"]),))]
-            else:
-                box = [(wake_fn, (_Obs(msg["obs"]),
-                                  [_Trade(t) for t in msg["trades"]],
-                                  [_Fill(f) for f in msg["fills"]],
-                                  [_Reject(r) for r in msg["rejects"]]))]
+            # Nothing a strategy could have hooked runs out here: _kernel builds
+            # the observation from the message, and empties the box (rule 2).
+            box = [(step_fn, step_args, msg) if kind == "step" else (wake_fn, wake_args, msg)]
             calls += 1
             collect = calls % _COLLECT_EVERY == 0
             # A bug in the strategy skips this callback, not the match; _kernel

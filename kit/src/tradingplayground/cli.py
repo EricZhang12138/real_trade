@@ -43,8 +43,8 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     # The arena accepts only a plain part of Python. Say so now, not at upload.
-    with open(args.strategy, encoding="utf-8") as f:
-        ok, problems = policy.check(f.read())
+    text, problem = policy.read_source(args.strategy)
+    ok, problems = policy.check(text) if problem is None else (False, [problem])
     if not ok:
         print("note: the arena would refuse this file (it still runs here):", file=sys.stderr)
         for p in problems[:5]:

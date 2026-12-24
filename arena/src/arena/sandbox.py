@@ -15,12 +15,53 @@ import sys
 import tempfile
 
 
+START_TIMEOUT_S = 30.0     # for a new sandbox to say hello (a container takes a moment)
+
+
+def write_source(path, code):
+    """Put a strategy's text where a sandbox will read it: as UTF-8, byte for
+    byte, replacing whatever was there. The sandbox runs this text and nothing
+    else, so it must be the text that was checked."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(code.encode("utf-8"))
+    os.replace(tmp, path)
+
+
 class SandboxProc:
     """One running strategy process. Line-based request/response over pipes."""
 
     def __init__(self, popen, step_timeout):
         self.p = popen
         self.step_timeout = step_timeout
+
+    def expect_host(self, timeout=START_TIMEOUT_S):
+        """Read the first line a new sandbox sends, before it has loaded any
+        strategy code: which Python it runs. It must be this one. The upload
+        check read the strategy with this Python's grammar, and the metered
+        league only exists on a Python whose meter can be trusted
+        (config.METERED_LEAGUE_OK), so a different Python in the sandbox would
+        quietly undo both."""
+        ready, _, _ = select.select([self.p.stdout], [], [], timeout)
+        line = self.p.stdout.readline() if ready else ""
+        try:
+            got = tuple(json.loads(line)["host"]["python"])
+        except Exception:
+            self.kill()
+            raise RuntimeError("the sandbox did not start") from None
+        if got != tuple(sys.version_info[:2]):
+            self.kill()
+            raise RuntimeError(
+                "the sandbox runs Python %s, the arena runs Python %d.%d: they must be the same"
+                % (".".join(str(x) for x in got), *sys.version_info[:2]))
+        return self
+
+    def kill(self):
+        try:
+            self.p.kill()
+            self.p.wait(timeout=2)
+        except Exception:
+            pass
 
     def send(self, msg):
         self.p.stdin.write(json.dumps(msg) + "\n")
@@ -97,7 +138,7 @@ class SubprocessSandbox:
             stderr=None if self.debug else subprocess.DEVNULL,
             text=True, bufsize=1, cwd=tempfile.mkdtemp(prefix="tp_sbx_"),
             env=_host_env(), preexec_fn=preexec)
-        return SandboxProc(p, self.step_timeout)
+        return SandboxProc(p, self.step_timeout).expect_host()
 
 
 @functools.lru_cache(maxsize=1)
@@ -151,7 +192,7 @@ class GvisorSandbox:
         ]
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, bufsize=1)
-        return SandboxProc(p, self.step_timeout)
+        return SandboxProc(p, self.step_timeout).expect_host()
 
 
 def get_sandbox(backend=None, **kw):
