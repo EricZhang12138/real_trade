@@ -7,7 +7,11 @@
 //
 // Usage: l2a_race [--ticks N] [--interval-ns N] [--seed S]
 //                 [--quoter-delay-ns N] [--s1-delay-ns N] [--s2-delay-ns N]
-//                 [--cores seq,quoter,s1,s2]   (e.g. 0,1,2,3 on the Orin Nano)
+//                 [--cores watcher,quoter,s1,s2[,matcher]]
+//
+// On the Orin Nano use --cores 0,1,2,3,4: the watcher (which decides arrival
+// order) and the bots share the fast cluster 0; the matcher goes on cluster 1,
+// where being slower cannot affect who was first.
 
 #include "tp/l2a_sdk.hpp"
 #include "tp/log.hpp"
@@ -20,6 +24,7 @@
 #include <cstring>
 #include <string>
 #include <sys/wait.h>
+#include <utility>
 #include <unistd.h>
 #include <vector>
 
@@ -56,12 +61,16 @@ public:
 protected:
     void on_tick(const tp::TickMd& t) override {
         if (delay_ > 0) busy_wait_ns(delay_);
-        if (t.ask_px > 0 && t.ask_px < t.fair) send_market(tp::Side::Buy, t.ask_qty);
-        if (t.bid_px > 0 && t.bid_px > t.fair) send_market(tp::Side::Sell, t.bid_qty);
+        // The tag carries the true send time, so the report can check that the
+        // engine kept the order in which the snipers really fired.
+        const auto now = static_cast<std::uint64_t>(clk_.now_ns());
+        if (t.ask_px > 0 && t.ask_px < t.fair) send_market(tp::Side::Buy, t.ask_qty, now);
+        if (t.bid_px > 0 && t.bid_px > t.fair) send_market(tp::Side::Sell, t.bid_qty, now);
     }
 
 private:
     std::int64_t delay_;
+    tp::HwClock  clk_;
 };
 
 std::int64_t arg_i64(int argc, char** argv, const char* name, std::int64_t dflt) {
@@ -98,9 +107,9 @@ int main(int argc, char** argv) {
     const std::int64_t d_quoter = arg_i64(argc, argv, "--quoter-delay-ns", 100'000);
     const std::int64_t d_s1 = arg_i64(argc, argv, "--s1-delay-ns", 0);
     const std::int64_t d_s2 = arg_i64(argc, argv, "--s2-delay-ns", 20'000);
-    int cores[4] = {-1, -1, -1, -1};
+    int cores[5] = {-1, -1, -1, -1, -1};
     if (const char* cs = arg_str(argc, argv, "--cores", nullptr)) {
-        std::sscanf(cs, "%d,%d,%d,%d", &cores[0], &cores[1], &cores[2], &cores[3]);
+        std::sscanf(cs, "%d,%d,%d,%d,%d", &cores[0], &cores[1], &cores[2], &cores[3], &cores[4]);
     }
 
     tp::MatchConfig cfg = tp::default_config(seed);
@@ -110,6 +119,7 @@ int main(int argc, char** argv) {
     l2.tick_interval_ns = interval;
     l2.num_ticks = ticks;
     l2.drain_ns = 10'000'000;
+    l2.watch_core = cores[0];
     const std::vector<std::string> names = {"quoter", "sniper-fast", "sniper-slow"};
 
     tp::L2aEngine eng(cfg, l2, names);
@@ -139,7 +149,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (cores[0] >= 0) tp::pin_this_thread(cores[0]);
+    if (cores[4] >= 0) tp::pin_this_thread(cores[4]);
     tp::MatchLog live_log;
     tp::L2aTape tape;
     const tp::MatchResult res = eng.run(&live_log, &tape);
@@ -148,7 +158,9 @@ int main(int argc, char** argv) {
     // Instrumented re-run of the tape: attribute each post-tick market order
     // to its agent and measure receipt-vs-tick latency.
     AgentStats stats[3];
+    std::int64_t pairs = 0, misordered = 0;   // same tick, both snipers fired: was the first one first?
     {
+        std::pair<int, std::uint64_t> first{0, 0};   // (agent, send time) of this tick's first sniper order
         tp::MatchCore core(cfg);
         core.init_agents(3);
         std::int64_t last_tick = -1;
@@ -158,7 +170,16 @@ int main(int argc, char** argv) {
             if (e.is_tick) {
                 core.set_fair(e.fair);
                 last_tick = e.ts;
+                first = {0, 0};
                 continue;
+            }
+            if (!e.msg.is_cancel && e.msg.order.type == tp::OrderType::Market) {
+                if (first.first == 0) first = {e.msg.agent, e.tag};
+                else if (first.first > 0 && first.first != e.msg.agent) {
+                    ++pairs;
+                    if (e.tag < first.second) ++misordered;
+                    first = {-1, ~0ULL};             // one pair per tick
+                }
             }
             tr.clear();
             rj.clear();
@@ -203,6 +224,15 @@ int main(int argc, char** argv) {
     const bool replay_ok = replay_log.hash() == live_log.hash();
     std::printf("\ntape        : %zu events, hash %" PRIu64 ", replay %s\n", tape.events.size(),
                 live_log.hash(), replay_ok ? "IDENTICAL" : "MISMATCH");
+
+#if defined(__linux__)   // macOS gives each process its own view of the counter
+    std::printf("order       : %" PRId64 " of %" PRId64 " same-tick sniper pairs applied in the wrong order\n",
+                misordered, pairs);
+#else
+    (void)pairs; (void)misordered;
+#endif
+    std::printf("watcher     : %" PRIu64 " tied passes, %" PRIu64 " stalls\n", eng.tied_passes(),
+                eng.stream_stalls());
 
     const bool faster_won = stats[1].wins > stats[2].wins;
     std::printf("race        : fast sniper wins %" PRId64 "/%" PRId64 " vs slow %" PRId64

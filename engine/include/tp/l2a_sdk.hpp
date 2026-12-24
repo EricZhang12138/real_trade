@@ -2,10 +2,7 @@
 #include <cstdint>
 #include "tp/clock.hpp"
 #include "tp/l2a_engine.hpp"
-
-#if defined(__linux__)
-#include <sched.h>
-#endif
+#include "tp/pin.hpp"
 
 // Participant-side SDK for Tier L2a (Phase D4). A bot is a process: pin it,
 // connect it, run it — the loop busy-polls the public feed and the private ack
@@ -15,18 +12,6 @@
 // protocol a Rust client would speak too.
 
 namespace tp {
-
-inline bool pin_this_thread(int core) {
-#if defined(__linux__)
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    CPU_SET(core, &set);
-    return sched_setaffinity(0, sizeof(set), &set) == 0;
-#else
-    (void)core;
-    return false;
-#endif
-}
 
 struct TickMd {
     std::int64_t ts = 0;
