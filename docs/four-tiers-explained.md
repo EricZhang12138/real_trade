@@ -47,13 +47,18 @@ one question differently: **who gets to be first?**
 | **L2a** You-host | real (ARM timer) | shared-memory rings | real tick-to-trade, equal HW | recorded tape | C++ |
 | **L2b** They-host | real (ARM timer) | TCP over a real wire | tick-to-trade **+ the wire** | recorded tape | C++ |
 
-Two vocabulary items used throughout:
+Three vocabulary items used throughout:
 
 - **Tick-to-trade** — the time from "new market data appears" to "your order reaches the matcher". The
   thing every tier above L0 is really measuring.
 - **Pick-off** — market data moves, a market maker's resting quote is now mispriced ("stale"), and whoever
   reaches it first trades at the old price for near-free profit. Pick-off races are the purest test of
   latency, so every tier's acceptance test is some form of pick-off race.
+- **The hidden price** — the asset has a *fair price* that no player is told, in any tier (since Dec 24,
+  2026). It values what everyone holds at the end. The house's *informed traders* are the only ones who
+  know it; their buying and selling is how it reaches the order book, and players read it from there
+  ([design](hidden-price-design.md)). The bots in the pick-off races below are our own informed bots: they
+  are given the match seed and follow the price themselves.
 
 ---
 
@@ -98,7 +103,8 @@ bit-identically. Three rules make that true:
 |---|---|---|
 | Match core | `engine/{include/tp,src}/match_core.*` | `apply(ts,seq,msg)`, validation, STP, fees |
 | Order book | `engine/src/book.cpp` | price-time FIFO book |
-| Market model | `engine/include/tp/market.hpp` | seeded mean-reverting fair price (integer) |
+| Market model | `engine/include/tp/market.hpp` | seeded fair price: a random walk in a band, hidden from players (integer) |
+| House bots | `engine/include/tp/bots.hpp` | market maker, noise traders, informed traders (the only ones who know the price) |
 | Tape | `engine/src/log.cpp` | JSONL + FNV-1a running hash |
 | RNG | `engine/include/tp/rng.hpp` | xoshiro256** + named sub-streams |
 
@@ -163,9 +169,9 @@ That cost is added to your order's arrival time. Do less work → arrive earlier
 | **Wake-ups between ticks**, opt-in: `on_trade`, `on_fill`, `on_reject`. One thing at a time: events that arrive while your code is busy wait and come as one batch | lets a strategy react to its own fills as L2 bots do, without letting slow code run several handlers at once. Noise traders' orders are spread across the tick so there is something to react to ([design](l1-event-wakeups-design.md)) |
 | **Tamper-resistant metering** (D-C5): the meter is owned by the host, never by the strategy object; invoking any hook-control / frame-introspection function trips a wire; hooks are verified after every step; tampering forfeits the match | strategy code shares the process with the meter, so a cheater could forge a zero cost. Key insight: *re-run-and-compare detects nothing* — a deterministic cheater reproduces its own forged costs. The meter itself had to become unreachable and tamper-evident |
 
-**Proof it works:** two strategies with identical trading logic, one with a pointless 30k-iteration loop —
-the tight one earns +196k where the wasteful twin loses −142k, and outranks it ~1052 vs ~948 on the league
-board. The forging attack produces a *bit-identical* match to its clean twin (inert), and a hook-killer
+**Proof it works:** two market makers posting identical quotes, one after a pointless 30k-iteration loop —
+the tight one earns +27k where the wasteful twin loses −12k (its quotes are always a tick out of date), and
+outranks it ~1052 vs ~948 on the league board. The forging attack produces a *bit-identical* match to its clean twin (inert), and a hook-killer
 never trades again from its first tamper.
 
 **Key parts:** driver `engine/src/l1_engine.cpp` + `events.hpp` (the (ts,seq) priority queue); meter

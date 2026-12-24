@@ -18,7 +18,7 @@ bots → own ring buffers → WATCHER ──one ordered stream──▶ MATCHER 
 | id | decision | why |
 |---|---|---|
 | **D-W1** | **The watcher does nothing but look and timestamp.** It checks each buffer, stamps an order the moment it appears, and appends it to one queue. | The "looks simultaneous" window shrinks from however long matching takes to one pass over the buffers. |
-| **D-W2** | **Ticks go through the same queue.** The watcher stamps them; the matcher moves the fair price and publishes. | One place decides the order of everything, so the tape is always in time order. |
+| **D-W2** | **Ticks go through the same queue.** The watcher stamps them; the matcher moves the (hidden) fair price and publishes the top of the book. | One place decides the order of everything, so the tape is always in time order. |
 | **D-W3** | **True ties stay random.** Two orders seen in the same pass are 50/50 (random start and direction). | No clock can separate them. A fixed rule would always favour the same bot. |
 | **D-W4** | **A full queue makes the watcher wait;** nothing is dropped or reordered. `stream_stalls()` counts it. | Losing an order is worse than a late stamp, and the count shows if it ever happens. |
 | **D-W5** | **Cores on the Jetson: watcher + 3 bots on cluster 0, matcher on core 4.** | The race needs equal, fast cores. The matcher can be slower: the order is already decided. |

@@ -27,7 +27,7 @@ spreading the noise traders' orders across the tick (D-W2).
 | **D-W1** | **Three optional hooks:** `on_trade(obs, trades)` for public trades, `on_fill(obs, fills)` and `on_reject(obs, rejects)` for your own orders. `on_md` on ticks stays as is. | Matches what L2 bots get. `on_reject` also closes today's gap where L1 never tells you an order was refused. |
 | **D-W2** | **Noise traders' orders arrive at a seeded random time within the tick**, drawn by the L1 driver from a new `l1:arrival` stream. The house market maker still requotes at +1 µs. | Gives the hooks something to react to. A separate stream leaves L0 and its golden hash untouched. |
 | **D-W3** | **One thing at a time.** A strategy is busy until its metered cost has elapsed. Events that arrive meanwhile wait, then come as one batch. | Otherwise slow code could run several handlers at once, which would defeat the metering. It also limits the number of calls. |
-| **D-W4** | **No new `signal` on a wake-up:** `obs` is fresh, but the signal stays the one from the last tick. | Each new draw is another noisy look at the fair price. A strategy could trade just to get more draws and average the noise away. |
+| **D-W4** | ~~No new `signal` on a wake-up.~~ **Obsolete since Dec 24:** there is no signal at all ([hidden-price-design.md](hidden-price-design.md)). | – |
 | **D-W5** | **Opt-in.** Only strategies that define a hook get the extra wake-ups. House bots stay tick-only. | Existing strategies keep working with no edits. |
 | **D-W6** | **At most 64 extra wake-ups per player per tick;** later events wait for the next tick. | Two bots reacting to each other could otherwise loop for the whole tick. |
 | **D-W7** | **Wake-ups are events in the existing `(ts, seq)` queue** (the unused `Deliver` kind). Players woken by the same event go in seeded shuffled order. | Same seed, same match. Same tie-fairness rule as ticks. |
@@ -67,3 +67,20 @@ Two market makers with **identical settings**, one also requoting on its fills. 
 - In Python through the metered sandbox, reacting wins 7 of 8 (`arena/tests/test_l1_wakeups.py`).
 
 Not included: `on_timer`, reacting house bots, fair price moving between ticks.
+
+## After the price was hidden (Dec 24)
+
+The numbers above are from the old market, where each maker quoted around a private signal. Nobody is told the
+price now ([design](hidden-price-design.md)), so the twins quote around the middle of everyone else's quotes.
+Re-measured, C++, 20 seeds × 500 ticks (half-spread / skew / size):
+
+| Settings | Reacts to fills | Tick only | Reacting wins |
+|---|---|---|---|
+| 25 / 4 / 5 | 5,026 | 2,618 | 18 of 20 |
+| 35 / 4 / 5 | 8,209 | 7,963 | 11 of 20 |
+| 45 / 4 / 5 | 4,602 | 5,428 | 8 of 20 |
+
+- **Which way round it is has flipped:** reacting now pays at a tight spread and gains nothing at a wide one. A
+  wide quote is rarely the one being hit, so there is nothing to react to.
+- Reacting to every trade, not only your own fills, wins 20 of 20 at 25 / 4 / 5.
+- In Python through the metered sandbox, reacting to fills still wins 7 of 8.

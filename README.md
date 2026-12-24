@@ -137,5 +137,6 @@ docker compose -f arena/docker-compose.yml down -v                # stop + wipe
 ## Notes
 
 - **Determinism** is the core guarantee: a match replays identically from its seed; a sandboxed strategy reproduces an in-process one bit-for-bit.
+- **Nobody is told the price.** The asset's fair price is hidden from every player in every tier. House bots that know it (informed traders) trade it into the order book, and players read it from there ([design](docs/hidden-price-design.md)). The match seed gives the price away, so it stays secret until a match is over.
 - **Sandbox:** `subprocess` (dev) is **not** a security boundary; `gvisor` (Linux, deploy) is the hardened one — needs a security review before public use.
 - **Database:** SQLite in dev, Postgres in prod; dev auth is email-only (prod adds a magic-link).

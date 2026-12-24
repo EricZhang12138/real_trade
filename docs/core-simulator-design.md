@@ -7,6 +7,10 @@ Dec 14, 2026 · Draft for sign-off
 > model (§6), determinism arithmetic (§2), agent data types (§7) and canonical log (§9) still hold across all
 > tiers. Read the tiers spec first for anything about timing, latency, transport or the async participant API.
 
+> **Dec 24, 2026: nobody is told the price any more** ([hidden-price-design.md](hidden-price-design.md)). The
+> per-agent `signal` (§5–§7, D2), the pull back to `MU` and the market maker that quotes around its signal are
+> gone. The fair price is a hidden random walk; informed house traders carry it into the book.
+
 Milestone 1 of the [PRD](../PRDs/Trading%20playground%20PRD.md): matching engine, market sim, house
 bots — all seeded. **Done when:** a match replays identically from its seed and tests pass.
 All numbers are config defaults (tuned in M2). **[D#]** = decisions listed in §12.

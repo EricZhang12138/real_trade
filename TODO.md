@@ -18,8 +18,11 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
 - Provision the league host (the Jetson is the prototype; a league needs a pool of isolated-core boxes).
 - Scheduler/worker integration: run L2a/L2b matches, store tapes as the match log, per-league ratings
   (the league plumbing from `arena-leagues-design.md` is ready for new league ids).
-- Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, private-signal MD, UDP/multicast market
+- Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, UDP/multicast market
   data, cancelling a player's resting orders when they disconnect.
+- **House bots for L2.** Nobody is told the price ([design](docs/hidden-price-design.md)), so an L2 match needs a
+  market maker, noise traders and informed traders, as programs that connect like players. The informed ones are
+  given the match seed. Today L2 has only the race demos, whose bots already work this way.
 - **Session reconnect/resume** — players can only join before the match starts, so a client that drops mid-match
   cannot rejoin (it is cleanly *refused*, not resumed; a regression test pins that everyone else is unaffected). Real players will disconnect;
   resume-vs-restart + MD resync is a protocol decision that shapes with the submission model.
@@ -58,6 +61,9 @@ remains is genuinely product/ops/legal:
 - [ ] **Security review** of the isolation (PRD gate). Include: the metering redundancy audit backstop
       (re-run sampled `l1m` matches, require identical tape hashes — covers the ctypes-level residual that
       remains after the frame-walk fix), and the L2b deploy posture (TLS, kill-switch, DDoS).
+- [ ] **Match seeds stay secret until the match is over.** Whoever has a seed can compute the hidden price
+      ([design](docs/hidden-price-design.md), D-P10). The sandbox no longer gets it and the web app draws seeds at
+      random; check that the deploy's logs, queue and admin pages don't show the seed of a match still running.
 - [ ] **Abuse controls**: rate-limit the untrusted-code endpoints (`/upload`, `/backtest`) and cap body
       size — currently unbounded per-IP. (CSRF is partly blunted by `SameSite`, but a token is still TODO.)
 - [ ] Email provider + **magic-link** sign-up with a verified identity (replace the spoofable dev
@@ -66,12 +72,19 @@ remains is genuinely product/ops/legal:
 - [ ] Legal sign-off on "game, not gambling / adults-only / minimal data" positioning (record consent,
       not just an unchecked box).
 
-## 4 · L1 wake-ups: finish the rollout
+## 4 · Reset ratings after the two market changes (needs the owner's OK)
 
-Built Dec 24, 2026 ([design + results](docs/l1-event-wakeups-design.md)): `on_trade` / `on_fill` / `on_reject`,
-and noise orders spread across the tick. What remains:
+Both built Dec 24, 2026:
 
-- Reset `l1m` ratings wherever they exist: the L1 market changed, so old and new results aren't comparable.
+- **L1 wake-ups** ([design + results](docs/l1-event-wakeups-design.md)): `on_trade` / `on_fill` / `on_reject`, and
+  noise orders spread across the tick. The L1 market changed.
+- **Nobody is told the price** ([design + results](docs/hidden-price-design.md)): no signal, a price that wanders,
+  informed house traders. Both markets changed, and a stored strategy that reads `obs.signal` now does nothing in a
+  match (uploading one again is refused, with the reason).
+
+What remains: reset `l0` and `l1m` ratings wherever they exist, and re-upload strategies written for the new rules.
+Old and new results aren't comparable. The L2b race across the network has not been re-run since (L2a on the Jetson
+has: unchanged).
 
 ---
 
@@ -84,4 +97,4 @@ exercised in `bench_ring`, never under `ctest`/TSan.
 **Parked on purpose (ideas, not to-dos):** `on_timer` wakeups;
 continuous event-driven house bots (old Phase X); per-opcode cost tables and cross-version bytecode
 normalization (uniform costing stands until demonstrably gamed); a C-accelerated tracer; per-league seasons /
-promotion-relegation; prebuilt kit wheels. If one becomes real work, it moves up into the list above.
+promotion-relegation; prebuilt kit wheels; immediate-or-cancel orders for players (the match core has them). If one becomes real work, it moves up into the list above.

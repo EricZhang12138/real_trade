@@ -50,7 +50,9 @@ Decided: **gVisor-hardened containers** (deploy), **full slice built runnable lo
   logged; repeated/validation failure ⇒ strategy deactivated.
 
 ## 4. Strategy protocol  (newline-delimited JSON, integers only)
-- `start`  → `{seed, agent_id, config}`; harness seeds its ported rng = `make_stream(seed,"agent",id)`.
+- `start`  → `{rng_seed, agent_id, config}`; harness seeds its ported rng = `Rng(rng_seed)`. `rng_seed` is
+  the engine's one-way `agent_seed(match seed, id)`. The match seed itself never enters the sandbox: it would
+  give away the hidden fair price ([hidden-price-design.md](hidden-price-design.md)).
 - `step`   → `{obs}`  ⇒  reply `{orders:[[side,type,px,qty]], cancels:[id]}`.
 - `end`    → `{result}`.
 - Chosen for debuggability and to match the integer-only log ethos; latency is a non-goal. **[D4]**

@@ -7,6 +7,9 @@ and promotes **low-latency** from a PRD non-goal to a first-class product axis. 
 market model (§6), determinism arithmetic (§2) and canonical log of that spec **carry over unchanged** — this
 spec changes only *how time advances* and *how a participant reaches the matcher*. **[D#]** = §12.
 
+> **Dec 24, 2026: nobody is told the price, in any tier** ([hidden-price-design.md](hidden-price-design.md)). Where
+> this spec says "signal" or a "signal tick", read: a tick with the top of the book. The fair price is never on a feed.
+
 ## 1. Goal — one engine, four tiers
 
 Four tiers of play on one shared core, selectable per match, from today's fair/reproducible/Python game up
