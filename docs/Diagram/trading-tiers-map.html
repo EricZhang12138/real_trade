@@ -36,6 +36,40 @@
   .spacer{flex:1}
   .btn{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 12px;font-size:12.5px;color:var(--ink)}
 
+  /* ---- opening view: the tiers as a tree ---- */
+  [hidden]{display:none!important}
+  .lead{color:var(--muted);font-size:13.5px;margin:4px 0 14px}
+  .tree{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);padding:26px 24px 22px}
+  .tnode{display:block;width:min(440px,100%);margin:0 auto;padding:13px 20px 14px;text-align:center;cursor:pointer;font:inherit;
+    color:var(--ink);background:var(--node);border:2.4px solid var(--c);border-radius:13px;transition:transform .15s,box-shadow .15s}
+  .tnode:hover{transform:translateY(-2px);box-shadow:0 8px 22px color-mix(in srgb,var(--c) 28%,transparent)}
+  .tnode:focus-visible,.tab:focus-visible,.btn:focus-visible{outline:3px solid var(--base);outline-offset:2px}
+  .tnode b{display:block;font-size:16px;color:var(--c)}
+  .tnode span{display:block;font-size:13.5px;margin-top:2px}
+  .tnode small{display:block;font-size:11.5px;color:var(--muted);margin-top:4px}
+  .tedge{display:grid;grid-template-columns:1fr auto 1fr;column-gap:22px;align-items:center;max-width:1000px;margin:0 auto}
+  .tedge .why{text-align:right}
+  .tedge h3{margin:0 0 2px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .tedge .gain h3{color:var(--c)}
+  .tedge p{margin:0 0 0 auto;font-size:13.5px;line-height:1.45;max-width:340px}
+  .tedge .gain p{margin:0}
+  .tline{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:128px}
+  .tline i{width:2.5px;flex:1 0 32px;background:var(--from)}
+  .tline i+em+i,.tline i:last-child{background:var(--c)}
+  .tline em{font-style:normal;font-weight:750;font-size:13px;padding:4px 13px;border-radius:999px;white-space:nowrap;
+    color:var(--c);border:1.6px solid var(--c);background:var(--bg)}
+  .tline::after{content:"";border:7px solid transparent;border-top:9px solid var(--c);border-bottom:0;margin-top:-1px}
+  .tfoot{text-align:center;color:var(--muted);font-size:12.5px;margin:20px 0 0}
+  @media(max-width:720px){
+    .tedge{grid-template-columns:auto 1fr;column-gap:12px}
+    .tedge .tline{grid-row:1/3;min-width:112px}
+    .tedge .why{text-align:left;padding-top:12px} .tedge .gain{padding-bottom:12px} .tedge p{margin:0}
+  }
+  .chain{display:flex;align-items:center;gap:0;flex-wrap:wrap}
+  .chain .link{display:flex;align-items:center;font-size:11px;font-weight:650;color:var(--muted);white-space:nowrap}
+  .chain .link::before,.chain .link::after{content:"";width:9px;height:2px;background:var(--shared);margin:0 4px}
+  .chain .link::before{margin-left:0} .chain .link::after{margin-right:0}
+
   .stage{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);padding:4px;margin-top:4px}
   svg{width:100%;height:auto;display:block}
 
@@ -105,6 +139,12 @@
 <div class="wrap">
   <header><h1>Execution tiers — one shared core, four clocks</h1></header>
 
+  <div id="treeView">
+    <p class="lead">Each step down makes the race more real. Click a tier to see how it works.</p>
+    <div class="tree" id="tree"></div>
+  </div>
+
+  <div id="tierView" hidden>
   <div class="tabs" id="tabs"></div>
 
   <div class="stage">
@@ -130,6 +170,7 @@
     <h2 id="exHead">Worked example</h2>
     <div id="exBody"></div>
     <p class="setup" style="margin-top:11px">Same idea in every tier: the shared Match Core always gets one ordered <code>(ts, seq, msg)</code> stream — only how the stamp is assigned changes (seeded dice → metered virtual time → hardware clock → + the wire). <span style="opacity:.8">L2a/L2b figures are readings from the <code>l2a_race</code>/<code>l2b_race</code> harnesses, not CI constants, taken before the watcher was added.</span></p>
+  </div>
   </div>
 </div>
 
@@ -499,6 +540,10 @@ function drawNodes(S,col){
     if(!S.gate) mk("path",{d:`M${X},${n.y+n.h/2} L240,${n.y+n.h/2-40}`,class:"edge dash","marker-end":"url(#ar)"},gMech);
   }
   if(S.gate) drawGateway(S,col,X);
+  else if(S.ackBack!==undefined){            // L2a: each bot writes its orders straight into its own ring buffer
+    mk("path",{d:`M238,${ORDY} L${X-1},${ORDY}`,class:"edge","marker-end":"url(#ar)"},gMech);
+    hotLabel((238+X-16)/2,ORDY-8,"orders","Orders","Each bot writes 64-byte orders straight into its own ring buffer in shared memory. No system call, about 192 ns per hop.",cssv(col));
+  }
   // nodes
   S.nodes.forEach(n=>{
     const r=mk("rect",{x:X,y:n.y,width:W,height:n.h,rx:11,fill:fillFor(n.kind),stroke:strokeFor(n.kind,col),
@@ -602,12 +647,46 @@ function render(tier){
   if(stepLbl) stepLbl.textContent=`· / ${stages.length}`;
 }
 
-/* ---------- tabs + controls ---------- */
+/* ---------- opening view: the tree ----------
+   why  = what the tier above could not do
+   add  = the one thing this tier adds (shown on the line)
+   gain = what gets better because of it */
+const TREE={
+ L0:{what:"Everyone acts at once, and dice decide who goes first.",facts:"Python · simulated · same seed, same match"},
+ L1:{what:"Simulated time: the more your code does, the later it acts.",facts:"Python · simulated · same seed, same match",
+   add:"+ latency",why:"In L0 speed can't matter: fast and slow code are treated the same.",
+   gain:"Efficient code gets there first, and you can react between ticks."},
+ L2a:{what:"Real time: C++ bots race on our machine.",facts:"C++ · real · replayed from a recording",
+   add:"+ real time",why:"L1's delay is only an estimate, counted from Python instructions.",
+   gain:"The delay is real, timed by a hardware clock, so everything that makes code fast counts."},
+ L2b:{what:"Real time over a network: players use their own machines.",facts:"C++ · real · replayed from a recording",
+   add:"+ real network",why:"In L2a every bot sits on our machine, with equal hardware and no distance.",
+   gain:"Distance and hardware count too, as on a real exchange."},
+};
+function el(tag,cls,text,p){ const e=document.createElement(tag); if(cls)e.className=cls; if(text)e.textContent=text; if(p)p.appendChild(e); return e; }
+const treeView=document.getElementById("treeView"), tierView=document.getElementById("tierView");
+function showTree(){ tierView.hidden=true; treeView.hidden=false; }
+function showTier(id){ render(id); treeView.hidden=true; tierView.hidden=false; scrollTo(0,0); }
+(function drawTree(){
+  const root=document.getElementById("tree");
+  ORDER.forEach((id,i)=>{ const t=TREE[id], c=`var(${SPEC[id].col})`;
+    if(i){ const e=el("div","tedge","",root); e.style.setProperty("--c",c); e.style.setProperty("--from",`var(${SPEC[ORDER[i-1]].col})`);
+      const w=el("div","why","",e); el("h3","","Why",w); el("p","",t.why,w);
+      const l=el("div","tline","",e); el("i","","",l); el("em","",t.add,l); el("i","","",l);
+      const g=el("div","gain","",e); el("h3","","What improves",g); el("p","",t.gain,g); }
+    const n=el("button","tnode","",root); n.style.setProperty("--c",c); n.onclick=()=>showTier(id);
+    el("b","",SPEC[id].name,n); el("span","",t.what,n); el("small","",t.facts,n); });
+  el("p","tfoot","All four use exactly the same match core. Only what happens around it changes.",root);
+})();
+
+/* ---------- tier view: chain + controls ---------- */
 const tabs=document.getElementById("tabs");
-ORDER.forEach(id=>{const b=document.createElement("button");b.className="tab";b.dataset.id=id;
-  const st=/FUTURE/.test(SPEC[id].status)?"⬜":"✅";
-  b.innerHTML=`<span class="d" style="background:var(${SPEC[id].col})"></span>${SPEC[id].name}<span class="st">${st}</span>`;
-  b.onclick=()=>render(id); tabs.appendChild(b);});
+const home=el("button","btn","◂ Tree",tabs); home.onclick=showTree;
+const chain=el("div","chain","",tabs);
+ORDER.forEach((id,i)=>{ if(i) el("span","link",TREE[id].add,chain);
+  const b=el("button","tab","",chain); b.dataset.id=id;
+  b.innerHTML=`<span class="d" style="background:var(${SPEC[id].col})"></span>${SPEC[id].name}`;
+  b.onclick=()=>render(id); });
 const sp=document.createElement("div");sp.className="spacer";tabs.appendChild(sp);
 const prev=document.createElement("button");prev.className="btn";prev.textContent="◀";
 stepLbl=document.createElement("span");
@@ -616,7 +695,7 @@ const next=document.createElement("button");next.className="btn";next.textConten
 prev.onclick=()=>{ if(stages.length){ si=(si-1+stages.length)%stages.length; drawStage(); } };
 next.onclick=()=>{ if(stages.length){ si=(si+1)%stages.length; drawStage(); } };
 tabs.append(prev,stepLbl,next);
-document.addEventListener("keydown",e=>{ if(e.key==="ArrowRight")next.onclick(); if(e.key==="ArrowLeft")prev.onclick(); });
+document.addEventListener("keydown",e=>{ if(tierView.hidden)return; if(e.key==="Escape")showTree(); if(e.key==="ArrowRight")next.onclick(); if(e.key==="ArrowLeft")prev.onclick(); });
 
 render("L0");
 </script>
