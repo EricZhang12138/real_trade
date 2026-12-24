@@ -1,43 +1,64 @@
-# L2b — Real, they host (Phase E) — Design Spec
+# L2b — players connect over the network
 
-Dec 22, 2026 · Draft for sign-off
+Dec 24, 2026 · **Built and measured on the Jetson.** Replaces the Dec 22 version, which bridged each player's
+connection into L2a's shared memory with three threads and two ring buffers per player.
 
-Implements Tier **L2b** from [execution-tiers-design.md](execution-tiers-design.md) §6/§10. L2b is L2a with the
-doorway swapped: same `L2aEngine` sequencer, same shm rings, same BroadcastLog, same tape/replay — plus a
-**network gateway** in front, and the deliberate inversion of L2a's fairness promise: hardware and network
-distance ARE the edge.
+## Design
 
-## Locked decisions
+```
+players ──network──▶ RECEIVER ──one ring buffer──▶ matcher ──one ring buffer──▶ SENDER ──network──▶ players
+```
 
-| id | decision | rationale |
+Three threads however many players join. No shared memory: players only ever have a network connection.
+
+| id | decision | why |
 |---|---|---|
-| **D-E1** | **The gateway is an `L2aClient` bridged to sockets.** Per remote participant the gateway holds one `L2aClient` (the existing shm handles) and two TCP connections; three bridge threads shuttle bytes: socket→order ring (rx), ack ring→socket (tx), BroadcastLog→socket (md). | Zero new transport in the engine. `L2aEngine`, the tape, `l2a_replay` are reused unchanged — "only the doorway changes" is literal. SPSC roles hold: one rx thread per order ring (single producer), one tx thread per ack ring (single consumer), per-thread MD cursors. |
-| **D-E2** | **Two sessions per participant** — an order session (OrderWire up, AckWire down) and an MD session (MdWire down), like a real exchange's order-entry + market-data split. Fixed 64-byte records on the wire, no framing bytes (the structs already are the protocol). TCP + `TCP_NODELAY`. | One socket would need a mux byte and break the 64 B frames; two keeps every read an exact record. TCP first — UDP MD multicast is a later realism upgrade. |
-| **D-E3** | **Session start = `HelloWire`** (64 B: magic, kind order/md, participant, token). Wrong token/participant/duplicate → disconnect. Order rx enforces a **per-second rate limit**; over-limit messages are dropped and acked `reject reason 3` (gateway-injected, never reaches the core or the tape). | Minimum viable auth + abuse control. TLS, kill-switch, DDoS posture are deploy hardening [E-open], not Phase E scope. |
-| **D-E4** | **Arrival = sequencer ring-pull, as in L2a.** The gateway does not stamp ingress ts in v1; a message's place in line is when the sequencer pulls it from the ring. Per-client bridge threads are symmetric, so gateway-internal skew is unbiased; the network edge (the thing L2b measures) lands in the ring earlier/later and is fully captured. | Keeps `SeqMsg` production in exactly one trusted place. Gateway ingress stamping (and MD over UDP) are the two known realism upgrades [E-open]. |
-| **D-E5** | **Reproducibility unchanged:** the tape records what the sequencer saw; `l2a_replay` reproduces an L2b match bit-identically. The feed is *not* latency-equalized — MD tx threads write per-socket and the wire does the rest. | The L2a/L2b split IS this inversion (tiers §12): L2a equalizes (fair), L2b embraces distance (real). |
+| **D-E1** | **One ring buffer for everyone's orders.** Only our receiver writes to it. | As on a real exchange. Per-player buffers are only needed where players write memory themselves (L2a). |
+| **D-E2** | **Orders are sorted by the time they reached this machine**, as recorded by the operating system (Linux). Ticks are placed in the same order. | Reading connections one by one loses the real order. The single buffer alone does not fix that; the arrival times do. |
+| **D-E3** | **Nothing is released until it is safe:** note the time, check every connection, then release everything that arrived before that time. A further 2 µs (`settle_ns`) covers messages already timed but not yet delivered. | Exact, with no guessing about how long to wait. `late()` counts anything that still slips through. |
+| **D-E4** | **The sender never waits for a player.** Whoever falls 1 MB behind is cut off. | With one sender, a single slow player could otherwise hold up everyone. |
+| **D-E5** | **Who hears news first is shuffled every time.** | One sender has to start with someone. |
+| **D-E6** | **Our own bots connect over the network too.** | One way in, same rules for all. |
+| **D-E7** | **`run()` returns only after every connected player has been sent End** (or had two seconds to take it). Clients also notice a lost connection at once. | The old gateway could shut down first and leave a player waiting for minutes. |
+| **D-E8** | **Two TCP connections per player** (orders, market data), 64-byte records, token login, per-second rate limit answered with reject reason 3. | Unchanged. Refused messages never reach the core or the tape. |
 
-## Shape
+The matching half (`l2_match.*`) is the same code for L2a and L2b, and so are the tape and the replay.
 
-```
-remote box                      gateway (host)                    host (as in L2a)
-C++ bot ── TCP order ──▶ rx thread ─▶ order ring ─▶ ┐
-        ◀─ TCP acks ──── tx thread ◀─ ack ring  ◀── ┤ L2aEngine: sweep → cntvct stamp
-        ◀─ TCP md ────── md thread ◀─ BroadcastLog ◀┘ (ts,seq) → MatchCore → tape
-```
+| File | What |
+|---|---|
+| `l2b_engine.hpp/.cpp` | receiver, sender, joining |
+| `arrival_sorter.hpp` | the "release when safe" rule (D-E3) |
+| `l2_match.hpp/.cpp` | matching, tape, replies; shared with L2a |
+| `l2b_client.hpp` | what a player's bot uses |
+| `apps/l2b_race.cpp` | `serve` / `client` race over a real network |
 
-New files: `tp/l2b_gateway.hpp/.cpp` (gateway), `tp/l2b_client.hpp` (socket client, same interface as
-`L2aClient`), `BasicBot<Client>` extracted from `L2aBot` so the same bot code runs on either transport,
-`tests/test_l2b.cpp`, `apps/l2b_race.cpp` (`serve` / `client` modes for the cross-machine run).
+## Results
 
-## Done-when (tiers §10 Phase E)
+Exchange on the Jetson, all players on the Mac over the USB network link. Every player sends one order at a random
+time within 40 µs of each tick, 4000 ticks. Two runs with 3 players, three with 8:
 
-A remote client competes through the gateway; the network edge is measurable (an on-box client beats a
-cross-link client for pick-offs; the Mac over the USB link vs a nano-local bot is the live demo); auth
-rejects bad tokens; the rate limiter drops floods without touching the tape; the recorded tape replays
-bit-identical. All existing suites stay green.
+| | Old gateway | New |
+|---|---|---|
+| Orders in the wrong order, 3 players | 2.9–3.8% | **0.6–1.1%** |
+| Orders in the wrong order, 8 players | 37–39% | **2.1%** |
+| ...sent more than 5 µs apart, 8 players | 29–40% | **0.0%** |
+| Order to reply, typical, 8 players | 538–555 µs | 512–532 µs |
+| Order to reply, slowest 1%, 8 players | 641–662 µs | 569–941 µs |
+| Players told the match is over, 8 players | 6–7 of 8 | 8 of 8 |
 
-## Open [E-open]
+Same bot near and far (`l2b_race`, 2 runs):
 
-All folded into [/TODO.md](../TODO.md): protocol gaps (ingress timestamps, UDP/multicast MD) and the
-submission model under item 1; TLS/kill-switch/DDoS under item 3's security review.
+| Bot | Reaction time | P&L |
+|---|---|---|
+| on the Jetson | 33–35 µs (was 81) | +16,805 / +12,232 |
+| on the Mac, across the link | 440–443 µs (was 496) | −4,293 / −9,591 |
+
+- **Orders less than 1 µs apart are still often swapped** (32% with 8 players). Part of that is the network itself: the
+  order they are sent in is not always the order they arrive in.
+- **Slowest 1% is sometimes worse with 8 players.** Not investigated yet.
+- **macOS** cannot say when a TCP message arrived, so there "arrived" means "when we read it".
+
+## Not included
+
+TLS, a kill switch, rejoining mid-match, cancelling a player's orders when they disconnect, and market data by UDP
+multicast. See [/TODO.md](../TODO.md).

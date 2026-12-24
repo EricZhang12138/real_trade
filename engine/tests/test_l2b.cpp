@@ -1,17 +1,20 @@
 #include "tp_test.hpp"
-#include "tp/l2b_gateway.hpp"
+#include "tp/arrival_sorter.hpp"
+#include "tp/l2b_engine.hpp"
 #include "tp/log.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <thread>
 #include <vector>
 
-// Phase E: the network doorway in front of the unchanged L2a engine. Testable
-// claims: a match works end-to-end over real localhost TCP and its tape
-// replays bit-identically; hellos with bad tokens are refused; floods are
-// dropped at the gateway (reason-3 reject) and never pollute the tape.
+// Tier L2b over real localhost TCP. Testable claims: a match works end to end
+// and its tape replays bit-identically; bad tokens are refused; floods are
+// refused at the door and never reach the tape; messages are put back in arrival
+// order; a slow player is cut off without holding up anyone else; everyone
+// connected is told the match is over.
 
 namespace {
 
@@ -43,9 +46,11 @@ private:
     bool buy_ = true;
 };
 
-tp::L2aConfig l2_cfg(const char* prefix, std::int64_t ticks) {
-    tp::L2aConfig l2;
-    l2.shm_prefix = prefix;
+tp::L2bConfig l2_cfg(std::uint16_t port, std::int64_t ticks, std::vector<std::uint64_t> tokens) {
+    tp::L2bConfig l2;
+    l2.order_port = port;
+    l2.md_port = static_cast<std::uint16_t>(port + 1);
+    l2.tokens = std::move(tokens);
     l2.tick_interval_ns = 500'000;
     l2.num_ticks = ticks;
     l2.drain_ns = 8'000'000;
@@ -56,42 +61,33 @@ tp::L2aConfig l2_cfg(const char* prefix, std::int64_t ticks) {
 
 TEST_CASE("l2b: a localhost match through the gateway replays bit-identically") {
     tp::MatchConfig cfg = tp::default_config(42);
-    tp::L2aConfig l2 = l2_cfg("/tp_t_l2b", 80);
     const std::vector<std::string> names = {"maker", "taker"};
-
-    tp::L2aEngine eng(cfg, l2, names);
+    tp::L2bEngine eng(cfg, l2_cfg(27611, 400, {11, 22}), names);
     REQUIRE(eng.valid());
-    tp::L2bConfig gw;
-    gw.order_port = 47611;
-    gw.md_port = 47612;
-    gw.tokens = {11, 22};
-    tp::L2bGateway gate(l2, gw, 2);
-    REQUIRE(gate.valid());
-    REQUIRE(gate.start());
+    REQUIRE(eng.start());
 
     std::atomic<bool> failed{false};
     std::thread maker([&] {
         NetMaker b;
-        if (!b.connect("127.0.0.1", 47611, 47612, 0, 11)) { failed = true; return; }
-        b.run(2'000'000'000); // 2 s liveness escape keeps a broken test finite
+        if (!b.connect("127.0.0.1", 27611, 27612, 0, 11)) { failed = true; return; }
+        if (!b.run(5'000'000'000)) failed = true;   // must end with a clean End, not a timeout
     });
     std::thread taker([&] {
         NetTaker b;
-        if (!b.connect("127.0.0.1", 47611, 47612, 1, 22)) { failed = true; return; }
-        b.run(2'000'000'000);
+        if (!b.connect("127.0.0.1", 27611, 27612, 1, 22)) { failed = true; return; }
+        if (!b.run(5'000'000'000)) failed = true;
     });
-    REQUIRE(gate.wait_ready(5'000));
+    REQUIRE(eng.wait_ready(5'000));
 
     tp::MatchLog live_log;
     tp::L2aTape tape;
     const tp::MatchResult live = eng.run(&live_log, &tape);
     maker.join();
     taker.join();
-    gate.stop();
 
     REQUIRE(!failed.load());
     CHECK(live.total_volume > 0);          // real trades crossed the wire
-    CHECK(eng.md_dropped() == 0);
+    CHECK(!eng.cut_off(0) && !eng.cut_off(1));
 
     tp::MatchLog replay_log;
     const tp::MatchResult replayed = tp::l2a_replay(cfg, names, tape, &replay_log);
@@ -101,39 +97,28 @@ TEST_CASE("l2b: a localhost match through the gateway replays bit-identically") 
 
 TEST_CASE("l2b: a wrong token is refused at hello; the right one is accepted") {
     tp::MatchConfig cfg = tp::default_config(7);
-    tp::L2aConfig l2 = l2_cfg("/tp_t_l2bA", 1);
-    tp::L2aEngine eng(cfg, l2, {"only"});
-    REQUIRE(eng.valid());
-    tp::L2bConfig gw;
-    gw.order_port = 47621;
-    gw.md_port = 47622;
-    gw.tokens = {777};
-    tp::L2bGateway gate(l2, gw, 1);
-    REQUIRE(gate.start());
+    tp::L2bEngine eng(cfg, l2_cfg(27621, 1, {777}), {"only"});
+    REQUIRE(eng.start());
 
-    tp::L2bClient bad = tp::L2bClient::connect("127.0.0.1", 47621, 47622, 0, 999);
+    tp::L2bClient bad = tp::L2bClient::connect("127.0.0.1", 27621, 27622, 0, 999);
     CHECK(!bad.valid());
-    tp::L2bClient good = tp::L2bClient::connect("127.0.0.1", 47621, 47622, 0, 777);
+    tp::L2bClient good = tp::L2bClient::connect("127.0.0.1", 27621, 27622, 0, 777);
     CHECK(good.valid());
-    gate.stop();
+    tp::L2bClient twice = tp::L2bClient::connect("127.0.0.1", 27621, 27622, 0, 777);
+    CHECK(!twice.valid());                    // the seat is taken
+    CHECK(!tp::L2bEngine(cfg, l2_cfg(27621, 1, {1, 2}), {"only"}).valid());   // one token per player
 }
 
 TEST_CASE("l2b: floods drop at the gateway with reason-3 acks, tape unaffected") {
     tp::MatchConfig cfg = tp::default_config(9);
-    tp::L2aConfig l2 = l2_cfg("/tp_t_l2bB", 20);
-    tp::L2aEngine eng(cfg, l2, {"spammer"});
-    REQUIRE(eng.valid());
-    tp::L2bConfig gw;
-    gw.order_port = 47631;
-    gw.md_port = 47632;
-    gw.max_msgs_per_sec = 50;
-    gw.tokens = {5};
-    tp::L2bGateway gate(l2, gw, 1);
-    REQUIRE(gate.start());
+    tp::L2bConfig l2 = l2_cfg(27631, 20, {5});
+    l2.max_msgs_per_sec = 50;
+    tp::L2bEngine eng(cfg, l2, {"spammer"});
+    REQUIRE(eng.start());
 
     std::atomic<std::int64_t> rate_rejects{0};
     std::thread bot([&] {
-        auto c = tp::L2bClient::connect("127.0.0.1", 47631, 47632, 0, 5);
+        auto c = tp::L2bClient::connect("127.0.0.1", 27631, 27632, 0, 5);
         if (!c.valid()) return;
         for (int i = 0; i < 400; ++i) c.send(tp::OrderWire::cancel(1)); // harmless no-ops
         tp::MdWire md;
@@ -142,19 +127,19 @@ TEST_CASE("l2b: floods drop at the gateway with reason-3 acks, tape unaffected")
             while (c.poll_ack(ak))
                 if (ak.kind == 1 && ak.reason == 3) ++rate_rejects;
             if (c.poll_md(md) && md.kind == 2) break;
+            if (c.closed()) break;
         }
         while (c.poll_ack(ak))
             if (ak.kind == 1 && ak.reason == 3) ++rate_rejects;
     });
-    REQUIRE(gate.wait_ready(5'000));
+    REQUIRE(eng.wait_ready(5'000));
 
     tp::MatchLog log;
     tp::L2aTape tape;
     eng.run(&log, &tape);
     bot.join();
-    gate.stop();
 
-    const std::uint64_t dropped = gate.rate_dropped(0);
+    const std::uint64_t dropped = eng.rate_dropped(0);
     CHECK(dropped > 0);                       // the limiter actually bit
     CHECK(rate_rejects.load() > 0);           // and the sender was told why
     std::uint64_t taped_msgs = 0;
@@ -166,62 +151,174 @@ TEST_CASE("l2b: floods drop at the gateway with reason-3 acks, tape unaffected")
     CHECK(replay_log.hash() == log.hash());
 }
 
-// A participant that drops its sockets mid-match must not wedge the gateway:
-// its session loops see the broken fd and return (SIGPIPE-guarded), stop()
-// still joins cleanly, the surviving participant keeps trading, and the tape
-// of what actually happened still replays bit-identically. (Session RECOVERY —
-// re-accepting the same slot — is deliberately out of scope here; the gateway
-// currently refuses a reconnect rather than resuming, which is safe but not yet
-// recoverable. See TODO item 1: L2b-as-a-league needs the reconnect protocol.)
-TEST_CASE("l2b: a participant dropping mid-match leaves the gateway and its peer intact") {
+// A participant that drops its sockets mid-match must not disturb anyone else:
+// the survivor keeps trading, run() returns, and the tape of what actually
+// happened still replays bit-identically. (Coming back mid-match is refused, not
+// resumed: TODO item 1, L2b as a league needs a reconnect protocol.)
+TEST_CASE("l2b: a participant dropping mid-match leaves the engine and its peer intact") {
     tp::MatchConfig cfg = tp::default_config(13);
-    tp::L2aConfig l2 = l2_cfg("/tp_t_l2bD", 80);
     const std::vector<std::string> names = {"maker", "dropper"};
-
-    tp::L2aEngine eng(cfg, l2, names);
-    REQUIRE(eng.valid());
-    tp::L2bConfig gw;
-    gw.order_port = 47641;
-    gw.md_port = 47642;
-    gw.tokens = {11, 22};
-    tp::L2bGateway gate(l2, gw, 2);
-    REQUIRE(gate.valid());
-    REQUIRE(gate.start());
+    tp::L2bEngine eng(cfg, l2_cfg(27641, 400, {11, 22}), names);
+    REQUIRE(eng.start());
 
     std::atomic<bool> failed{false};
     std::thread maker([&] {
         NetMaker b;
-        if (!b.connect("127.0.0.1", 47641, 47642, 0, 11)) { failed = true; return; }
-        b.run(2'000'000'000);
+        if (!b.connect("127.0.0.1", 27641, 27642, 0, 11)) { failed = true; return; }
+        if (!b.run(5'000'000'000)) failed = true;
     });
-    // Dropper: take against the maker for the first ~20 ticks (real volume
-    // crosses), then let the client fall out of scope — ~L2bClient closes both
-    // sockets ABRUPTLY with ~60 ticks of the match still to run.
+    // Dropper: take against the maker until it really has traded a few times,
+    // however slow this machine is, then let the client fall out of scope —
+    // ~L2bClient closes both sockets ABRUPTLY, mid-match.
+    std::atomic<int> fills{0};
     std::thread dropper([&] {
-        tp::L2bClient c = tp::L2bClient::connect("127.0.0.1", 47641, 47642, 1, 22);
+        tp::L2bClient c = tp::L2bClient::connect("127.0.0.1", 27641, 27642, 1, 22);
         if (!c.valid()) { failed = true; return; }
         tp::MdWire md;
-        int taken = 0;
-        while (taken < 20) {
-            if (!c.poll_md(md)) continue;
+        tp::AckWire ak;
+        while (fills < 5) {
+            while (c.poll_ack(ak)) if (ak.kind == 2) ++fills;
+            if (!c.poll_md(md)) { if (c.closed()) break; continue; }
             if (md.kind == 2) break;                 // match ended before we dropped
-            c.send(tp::OrderWire::market(tp::Side::Buy, 1, 100 + taken));
-            ++taken;
+            if (md.kind == 0) c.send(tp::OrderWire::market(tp::Side::Buy, 1, 100));
         }
-        // scope exit -> sockets close mid-match
     });
-    REQUIRE(gate.wait_ready(5'000));
+    REQUIRE(eng.wait_ready(5'000));
 
     tp::MatchLog live_log;
     tp::L2aTape tape;
     const tp::MatchResult live = eng.run(&live_log, &tape);
     maker.join();
     dropper.join();                              // already gone mid-match
-    gate.stop();                                 // must not hang/crash despite the dead session
 
     REQUIRE(!failed.load());
-    CHECK(live.total_volume > 0);                // the dropper's takes crossed the maker's quotes before it left
+    CHECK(fills.load() >= 5);                    // it traded before it left...
+    CHECK(live.total_volume >= fills.load());
+    CHECK(!eng.cut_off(1));                      // ...and left on its own, not because we cut it off
     tp::MatchLog replay_log;
     tp::l2a_replay(cfg, names, tape, &replay_log);
     CHECK(replay_log.hash() == live_log.hash()); // the tape stays coherent across the drop
+}
+
+TEST_CASE("l2b: the sorter releases messages in arrival order, and only once nothing earlier can come") {
+    tp::ArrivalSorter q;
+    std::vector<std::int64_t> got;
+    const auto out = [&](std::int64_t arrived, tp::Arrival&) { got.push_back(arrived); };
+    const tp::Arrival x{};
+    // Pass that started at 100: read in socket order, not arrival order.
+    q.add(90, x); q.add(40, x); q.add(130, x); q.add(70, x);
+    q.release(100, out);
+    CHECK((got == std::vector<std::int64_t>{40, 70, 90}));   // 130 is newer than the pass: something at 120 may be unread
+    q.add(120, x);
+    q.release(200, out);
+    CHECK((got == std::vector<std::int64_t>{40, 70, 90, 120, 130}));
+    CHECK(q.late() == 0);
+    q.add(50, x);                                            // older than what has already gone out
+    q.release(300, out);
+    CHECK(q.late() == 1);
+    CHECK(q.held() == 0);
+    // Equal times keep the order they were read in.
+    std::vector<int> who;
+    for (int i = 0; i < 5; ++i) { tp::Arrival a; a.agent = 4 - i; q.add(400, a); }
+    q.release(400, [&](std::int64_t, tp::Arrival& a) { who.push_back(a.agent); });
+    CHECK((who == std::vector<int>{4, 3, 2, 1, 0}));
+}
+
+TEST_CASE("l2b: every connected player is told the match is over, every time") {
+    // The old gateway could shut down with End still unsent, leaving a player
+    // waiting for its idle timeout.
+    std::atomic<int> clean{0};
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int r = 0; r < 15; ++r) {
+        tp::L2bConfig l2 = l2_cfg(static_cast<std::uint16_t>(27700 + 2 * r), 4, {1, 2, 3});
+        l2.drain_ns = 0;                                     // stop right after the last tick: the hard case
+        tp::L2bEngine eng(tp::default_config(3), l2, {"a", "b", "c"});
+        REQUIRE(eng.start());
+        std::vector<std::thread> bots;
+        for (int i = 0; i < 3; ++i) bots.emplace_back([&, i] {
+            NetTaker b;
+            if (b.connect("127.0.0.1", l2.order_port, l2.md_port, i, static_cast<std::uint64_t>(i + 1)) &&
+                b.run(10'000'000'000)) ++clean;
+        });
+        const bool ready = eng.wait_ready(5'000);
+        eng.run();
+        eng.stop();
+        for (auto& t : bots) t.join();
+        REQUIRE(ready);
+    }
+    CHECK(clean.load() == 45);
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(9));   // nobody sat out a timeout
+}
+
+TEST_CASE("l2b: a player who stops reading is cut off; the others are not held up") {
+    tp::MatchConfig cfg = tp::default_config(17);
+    tp::L2bConfig l2 = l2_cfg(27651, 400, {1, 2});
+    l2.max_backlog = 4'096;
+    const std::vector<std::string> names = {"maker", "asleep"};
+    tp::L2bEngine eng(cfg, l2, names);
+    REQUIRE(eng.start());
+    std::atomic<bool> maker_ok{false};
+    std::thread maker([&] {
+        NetMaker b;
+        maker_ok = b.connect("127.0.0.1", 27651, 27652, 0, 1) && b.run(10'000'000'000);
+    });
+    // Floods the exchange with orders whose rejects it never reads, until the
+    // kernel's buffers and then its backlog allowance are full.
+    std::thread asleep([&] {
+        auto c = tp::L2bClient::connect("127.0.0.1", 27651, 27652, 1, 2);
+        if (!c.valid()) return;
+        while (c.send(tp::OrderWire::limit(tp::Side::Buy, 0, 1, 7))) {}   // price 0: always refused
+    });
+    REQUIRE(eng.wait_ready(5'000));
+    tp::MatchLog live;
+    tp::L2aTape tape;
+    eng.run(&live, &tape);
+    const bool cut = eng.cut_off(1);
+    eng.stop();                                              // also frees the flooder if it wasn't cut off
+    maker.join();
+    asleep.join();
+    CHECK(cut);
+    CHECK(!eng.cut_off(0));
+    CHECK(maker_ok.load());
+    tp::MatchLog again;
+    tp::l2a_replay(cfg, names, tape, &again);
+    CHECK(again.hash() == live.hash());
+}
+
+TEST_CASE("l2b: the tape is in time order and keeps each player's own order") {
+    tp::MatchConfig cfg = tp::default_config(23);
+    const std::vector<std::string> names = {"a", "b", "c"};
+    tp::L2bEngine eng(cfg, l2_cfg(27661, 60, {1, 2, 3}), names);
+    REQUIRE(eng.start());
+    std::vector<std::thread> bots;
+    for (int i = 0; i < 3; ++i) bots.emplace_back([&, i] {
+        auto c = tp::L2bClient::connect("127.0.0.1", 27661, 27662, i, static_cast<std::uint64_t>(i + 1));
+        tp::MdWire md; tp::AckWire ak;
+        std::uint64_t n = 0;
+        while (c.valid() && !c.closed()) {
+            while (c.poll_ack(ak)) {}
+            if (!c.poll_md(md)) continue;
+            if (md.kind == 2) break;
+            if (md.kind == 0) for (int k = 0; k < 5; ++k) if (c.send(tp::OrderWire::market(tp::Side::Buy, 1, n + 1))) ++n;
+        }
+    });
+    const bool ready = eng.wait_ready(5'000);
+    tp::MatchLog log;
+    tp::L2aTape tape;
+    eng.run(&log, &tape);
+    eng.stop();
+    for (auto& t : bots) t.join();
+    REQUIRE(ready);
+    std::int64_t ts = 0;
+    std::uint64_t last[3] = {0, 0, 0};
+    int ticks = 0, msgs = 0;
+    for (const auto& e : tape.events) {
+        CHECK(e.ts >= ts);
+        ts = e.ts;
+        if (e.is_tick) { ++ticks; continue; }
+        ++msgs;
+        CHECK(e.tag == ++last[e.msg.agent]);
+    }
+    CHECK(ticks == 60);
+    CHECK(msgs > 100);
 }

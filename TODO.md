@@ -18,11 +18,10 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
 - Provision the league host (the Jetson is the prototype; a league needs a pool of isolated-core boxes).
 - Scheduler/worker integration: run L2a/L2b matches, store tapes as the match log, per-league ratings
   (the league plumbing from `arena-leagues-design.md` is ready for new league ids).
-- Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, private-signal MD,
-  gateway ingress timestamps, UDP/multicast market data.
-- **Session reconnect/resume** — the gateway latches a participant's order/MD slot on hello and never
-  releases it, so a client that drops mid-match cannot rejoin (it is cleanly *refused*, not resumed; a
-  regression test now pins that the gateway + its peer survive the drop). Real players will disconnect;
+- Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, private-signal MD, UDP/multicast market
+  data, cancelling a player's resting orders when they disconnect.
+- **Session reconnect/resume** — players can only join before the match starts, so a client that drops mid-match
+  cannot rejoin (it is cleanly *refused*, not resumed; a regression test pins that everyone else is unaffected). Real players will disconnect;
   resume-vs-restart + MD resync is a protocol decision that shapes with the submission model.
 - L2b legal/safety stance: remote connections revisit the PRD's isolation + legal position.
 
@@ -38,7 +37,10 @@ Acceptance already passed un-hardened; this is jitter quality (t2t p99 ~8 µs to
 - Re-run `l2a_race` + `bench_ring`; record the hardened jitter numbers.
 - The watcher split is validated on the Jetson ([results](docs/l2a-watcher-design.md)); use `--cores 0,1,2,3,4`. It showed
   that core 3 reacts slightly sooner than core 2 (~55/45 between equal bots). Re-check once clocks are locked, and
-  rotate players between cores in any league. The L2b figures (81/496 µs) still predate the split.
+  rotate players between cores in any league.
+
+- L2b with 8 players: the slowest 1% of replies was 569–941 µs against 641–662 µs with the old gateway. Find out why
+  it is sometimes worse ([results](docs/l2b-gateway-design.md)).
 
 ## 3 · Open-beta deploy checklist (M4 remainder — product/ops/legal, not code)
 

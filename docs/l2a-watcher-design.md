@@ -67,4 +67,5 @@ Same test, two runs of ~59,000 pairs per version, before the memory fix:
 - With only 2 bots the problem was small to begin with: 0.3–0.4% before, about 0.1% after.
 - The Mac cannot pin threads to cores, so treat these as before/after, not as absolute numbers.
 
-L0, L1, the match core, the tape format and replay are unchanged. L2b uses the same engine, so it gets this too.
+L0, L1, the match core, the tape format and replay are unchanged. L2b has its own version of the watcher: a receiver
+that reads the network instead of shared memory ([design](l2b-gateway-design.md)).
