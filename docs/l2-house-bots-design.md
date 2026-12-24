@@ -1,6 +1,7 @@
 # L2: the house bots join as programs
 
-Dec 24, 2026 · **Built.** Measured on the Mac. Follows [hidden-price-design.md](hidden-price-design.md).
+Dec 24, 2026 · **Built.** Measured on the Mac and on the Jetson. Follows
+[hidden-price-design.md](hidden-price-design.md).
 
 ## Problem
 
@@ -29,18 +30,23 @@ players (programs, not given it) ──────┘
 
 ## Result
 
-`l2_market`: the six house bots plus one example player that is not told the price. 1500 ticks of 1 ms, seed 42.
+`l2_market`: the six house bots plus one example player that is not told the price. 1500 ticks of 1 ms, seed 42,
+one run each. Real time, so the numbers move a little from run to run.
 
-| | L2a, shared memory | L2b, TCP on this machine | L0, for comparison |
+| | L2a, shared memory | L2b, TCP on one machine | L0, for comparison |
 |---|---|---|---|
-| Middle of the book vs hidden price, average gap | 38 ticks | 41 ticks | 39 ticks |
-| Informed traders (both) | +240,000 | +237,000 | |
-| Example player | +21,700 | +18,900 | |
+| Gap between the middle of the book and the hidden price, Mac | 38 ticks | 41 ticks | 39 ticks |
+| The same on the Jetson | 39 ticks | 38 ticks | |
+| Informed traders (both), Mac | +240,000 | +237,000 | |
+| Example player, Mac / Jetson | +21,700 / +21,100 | +18,900 / +30,200 | |
 | Recording replays to the same match | yes | yes | |
 
-- **Without the informed traders** the gap is 216 ticks and the example player loses 13,400.
-- **Three more seeds** (L2a): gap 36 to 41 ticks, every recording replays.
-- **The race demo is unaffected** by the new hook in the bot loop (Mac: 1396 to 6 with a 20 µs handicap).
+- **Without the informed traders** the gap is 216 ticks (Jetson: 228) and the example player loses.
+- **Three more seeds** (L2a, Mac): gap 36 to 41 ticks, every recording replays.
+- **The race demo is unaffected** by the new hook in the bot loop. On the Jetson, with a 20 µs handicap: 1861 to 5
+  and 1858 to 7, and the typical tick-to-trade is 1.63 µs, the same as before the hook.
+- **On the Jetson (gcc, Linux)** all 84 engine tests pass, also under the thread checker.
+- **Not tested:** house bots and players on different machines.
 
 ## Not included
 
