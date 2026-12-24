@@ -1,4 +1,6 @@
 #include "tp_test.hpp"
+#include "tp/heap_ring.hpp"
+#include <atomic>
 #include "tp/shm.hpp"
 #include "tp/spsc_ring.hpp"
 
@@ -136,4 +138,33 @@ TEST_CASE("shm: create/open share one region, owner cleans up") {
     Slot s{};
     REQUIRE(cons.try_pop(s));
     CHECK(s.payload == 42);
+}
+
+TEST_CASE("ring: a reader that joins while the writer is already running sees complete slots") {
+    // The reader starts from the live tail, so taking its handle has to
+    // synchronize with the writer. Reading it relaxed is a data race that only
+    // showed under TSan on Linux; the flag here is relaxed on purpose, so that
+    // nothing else hides it.
+    struct Item { std::uint64_t a, b, c, d; };
+    for (int round = 0; round < 50; ++round) {
+        const tp::HeapRing<Item> ring(1024);
+        std::atomic<bool> begun{false};
+        std::thread writer([&] {
+            tp::SpscRing<Item> w = ring.producer();
+            for (std::uint64_t i = 1; i <= 1000; ++i) {
+                while (!w.try_push(Item{i, i * 3, i * 5, i * 7})) {}
+                if (i == 100) begun.store(true, std::memory_order_relaxed);
+            }
+        });
+        while (!begun.load(std::memory_order_relaxed)) {}
+        tp::SpscRing<Item> r = ring.consumer();
+        bool whole = true;
+        Item x{};
+        for (std::uint64_t i = 1; i <= 1000; ++i) {
+            while (!r.try_pop(x)) {}
+            whole = whole && x.a == i && x.b == i * 3 && x.c == i * 5 && x.d == i * 7;
+        }
+        writer.join();
+        CHECK(whole);
+    }
 }

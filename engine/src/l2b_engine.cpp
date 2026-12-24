@@ -329,9 +329,11 @@ MatchResult L2bEngine::run(MatchLog* log, L2aTape* tape) {
     const HeapRing<Arrival>  in(l2_.queue_cap);
     const HeapRing<Outgoing> out(l2_.queue_cap);
     out_ = out.producer();
-    std::thread sender([&] { send(out.consumer()); });
+    const SpscRing<Arrival>  from_receiver = in.consumer();
+    const SpscRing<Outgoing> to_sender = out.consumer();
+    std::thread sender([&] { send(to_sender); });
     std::thread receiver([&] { receive(in.producer()); });
-    const MatchResult res = match_.run(in.consumer(), log, tape, /*yield_idle=*/true);
+    const MatchResult res = match_.run(from_receiver, log, tape, /*yield_idle=*/true);
     receiver.join();
     sender.join();
     return res;

@@ -113,8 +113,9 @@ void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
 MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
     if (!valid_) return match_.result(log);
     const HeapRing<Arrival> stream(l2_.stream_cap);
+    const SpscRing<Arrival> from_watcher = stream.consumer();
     std::thread watcher(&L2aEngine::watch, this, stream.producer(), clk_.now_ns());
-    const MatchResult res = match_.run(stream.consumer(), log, tape, /*yield_idle=*/false);
+    const MatchResult res = match_.run(from_watcher, log, tape, /*yield_idle=*/false);
     watcher.join();
     return res;
 }
