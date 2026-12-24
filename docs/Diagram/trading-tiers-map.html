@@ -39,31 +39,39 @@
   /* ---- opening view: the tiers as a tree ---- */
   [hidden]{display:none!important}
   .lead{color:var(--muted);font-size:13.5px;margin:4px 0 14px}
-  .tree{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);padding:26px 24px 22px}
-  .tnode{display:block;width:min(440px,100%);margin:0 auto;padding:13px 20px 14px;text-align:center;cursor:pointer;font:inherit;
+  .tree{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);padding:26px 28px 22px}
+  /* one row per tier: its place in the tree on the left, the story of that step on the right */
+  .trow{display:grid;grid-template-columns:minmax(300px,434px) 1fr;column-gap:40px;--c:var(--shared)}
+  .tcell{display:flex;flex-direction:column}
+  .tnode{display:block;width:100%;padding:13px 18px 14px;text-align:center;cursor:pointer;font:inherit;
     color:var(--ink);background:var(--node);border:2.4px solid var(--c);border-radius:13px;transition:transform .15s,box-shadow .15s}
   .tnode:hover{transform:translateY(-2px);box-shadow:0 8px 22px color-mix(in srgb,var(--c) 28%,transparent)}
   .tnode:focus-visible,.tab:focus-visible,.btn:focus-visible{outline:3px solid var(--base);outline-offset:2px}
   .tnode b{display:block;font-size:16px;color:var(--c)}
   .tnode span{display:block;font-size:13.5px;margin-top:2px}
   .tnode small{display:block;font-size:11.5px;color:var(--muted);margin-top:4px}
-  .tedge{display:grid;grid-template-columns:1fr auto 1fr;column-gap:22px;align-items:center;max-width:1000px;margin:0 auto}
-  .tedge .why{text-align:right}
-  .tedge h3{margin:0 0 2px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-  .tedge .gain h3{color:var(--c)}
-  .tedge p{margin:0 0 0 auto;font-size:13.5px;line-height:1.45;max-width:340px}
-  .tedge .gain p{margin:0}
-  .tline{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:128px}
-  .tline i{width:2.5px;flex:1 0 32px;background:var(--from)}
-  .tline i+em+i,.tline i:last-child{background:var(--c)}
+  .tline{flex:1;display:flex;flex-direction:column;align-items:center;min-height:112px}
+  .tline i{width:2.5px;flex:1 0 30px;background:var(--from)}
+  .tline i:last-child{background:var(--c)}
   .tline em{font-style:normal;font-weight:750;font-size:13px;padding:4px 13px;border-radius:999px;white-space:nowrap;
     color:var(--c);border:1.6px solid var(--c);background:var(--bg)}
+  .tdrop{width:2.5px;flex:1;margin:0 auto;background:var(--c)}   /* L0's text is taller than its box: carry the line down */
   .tline::after{content:"";border:7px solid transparent;border-top:9px solid var(--c);border-bottom:0;margin-top:-1px}
-  .tfoot{text-align:center;color:var(--muted);font-size:12.5px;margin:20px 0 0}
-  @media(max-width:720px){
-    .tedge{grid-template-columns:auto 1fr;column-gap:12px}
-    .tedge .tline{grid-row:1/3;min-width:112px}
-    .tedge .why{text-align:left;padding-top:12px} .tedge .gain{padding-bottom:12px} .tedge p{margin:0}
+  .tstory{border-left:3px solid var(--c);padding:1px 0 3px 18px;margin:20px 0 0;align-self:center;font-size:13.5px;line-height:1.5}
+  .trow:first-child .tstory{margin-top:0}
+  .tstory h3{margin:0 0 2px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .tstory h3.gain{color:var(--c);margin-top:9px}
+  .tstory p{margin:0}
+  .tstory ul{margin:0;padding:0;list-style:none}
+  .tstory li{padding-left:17px;position:relative}
+  .tstory li::before{content:"";position:absolute;left:2px;top:.62em;width:6px;height:6px;border-radius:50%;background:var(--c)}
+  .tstory .cost{color:var(--muted);margin-top:8px}
+  .tstory .cost b{font-weight:650}
+  .tfoot{text-align:center;color:var(--muted);font-size:12.5px;margin:22px 0 0}
+  @media(max-width:760px){
+    .trow{grid-template-columns:1fr}
+    .tline{min-height:84px;flex:none} .tdrop{display:none}
+    .tstory,.trow:first-child .tstory{margin:14px 0 14px}
   }
   .chain{display:flex;align-items:center;gap:0;flex-wrap:wrap}
   .chain .link{display:flex;align-items:center;font-size:11px;font-weight:650;color:var(--muted);white-space:nowrap}
@@ -648,20 +656,37 @@ function render(tier){
 }
 
 /* ---------- opening view: the tree ----------
-   why  = what the tier above could not do
    add  = the one thing this tier adds (shown on the line)
-   gain = what gets better because of it */
+   why  = what the tier above could not do
+   gain = what gets better because of it
+   cost = what you give up */
 const TREE={
- L0:{what:"Everyone acts at once, and dice decide who goes first.",facts:"Python · simulated · same seed, same match"},
+ L0:{what:"Everyone acts at once, and dice decide who goes first.",facts:"Python · simulated · same seed, same match",
+   whyHead:"The starting point",why:"A fair place to learn: only your strategy counts.",
+   gainHead:"What you get",gain:["Everyone sees the same order book at the same moment",
+     "Dice decide who goes first, so faster code gives no edge",
+     "Same seed, same match, every time"]},
  L1:{what:"Simulated time: the more your code does, the later it acts.",facts:"Python · simulated · same seed, same match",
    add:"+ latency",why:"In L0 speed can't matter: fast and slow code are treated the same.",
-   gain:"Efficient code gets there first, and you can react to every tick, trade, fill and reject."},
+   gain:["Speed counts: the less work your code does, the earlier your order arrives",
+     "You can react to every tick, trade, fill and reject, not just once per step",
+     "You're told when an order is refused, and why",
+     "Still repeatable: same seed, same match"],
+   cost:"the delay is an estimate, not a measurement."},
  L2a:{what:"Real time: C++ bots race on our machine.",facts:"C++ · real · replayed from a recording",
    add:"+ real time",why:"L1's delay is only an estimate, counted from Python instructions.",
-   gain:"The delay is real, timed by a hardware clock, so everything that makes code fast counts."},
+   gain:["The delay is real, timed by a hardware clock in 32 ns steps",
+     "Everything that makes code fast counts: C++, memory layout, CPU cache",
+     "All bots run at the same time, each on its own CPU core",
+     "Tiny differences show: a bot 100 ns faster wins 98% of races"],
+   cost:"real timing never repeats exactly, so a match can only be replayed from its recording."},
  L2b:{what:"Real time over a network: players use their own machines.",facts:"C++ · real · replayed from a recording",
    add:"+ real network",why:"In L2a every bot sits on our machine, with equal hardware and no distance.",
-   gain:"Distance and hardware count too, as on a real exchange."},
+   gain:["Players bring their own machine and connect over a real network",
+     "Distance and hardware count: 34 µs on our machine, 441 µs across the link",
+     "One ring buffer for everyone, sorted by when each order arrived, as on a real exchange",
+     "Safer for us: players never touch our memory"],
+   cost:"it's no longer equal. The better machine and the shorter wire win."},
 };
 function el(tag,cls,text,p){ const e=document.createElement(tag); if(cls)e.className=cls; if(text)e.textContent=text; if(p)p.appendChild(e); return e; }
 const treeView=document.getElementById("treeView"), tierView=document.getElementById("tierView");
@@ -669,13 +694,18 @@ function showTree(){ tierView.hidden=true; treeView.hidden=false; }
 function showTier(id){ render(id); treeView.hidden=true; tierView.hidden=false; scrollTo(0,0); }
 (function drawTree(){
   const root=document.getElementById("tree");
-  ORDER.forEach((id,i)=>{ const t=TREE[id], c=`var(${SPEC[id].col})`;
-    if(i){ const e=el("div","tedge","",root); e.style.setProperty("--c",c); e.style.setProperty("--from",`var(${SPEC[ORDER[i-1]].col})`);
-      const w=el("div","why","",e); el("h3","","Why",w); el("p","",t.why,w);
-      const l=el("div","tline","",e); el("i","","",l); el("em","",t.add,l); el("i","","",l);
-      const g=el("div","gain","",e); el("h3","","What improves",g); el("p","",t.gain,g); }
-    const n=el("button","tnode","",root); n.style.setProperty("--c",c); n.onclick=()=>showTier(id);
-    el("b","",SPEC[id].name,n); el("span","",t.what,n); el("small","",t.facts,n); });
+  ORDER.forEach((id,i)=>{ const t=TREE[id];
+    const row=el("div","trow","",root); row.style.setProperty("--c",`var(${SPEC[id].col})`);
+    const left=el("div","tcell","",row);
+    if(i){ row.style.setProperty("--from",`var(${SPEC[ORDER[i-1]].col})`);
+      const l=el("div","tline","",left); el("i","","",l); el("em","",t.add,l); el("i","","",l); }
+    const n=el("button","tnode","",left); n.onclick=()=>showTier(id);
+    el("b","",SPEC[id].name,n); el("span","",t.what,n); el("small","",t.facts,n);
+    if(!i) el("div","tdrop","",left);
+    const r=el("div","tstory","",row);
+    el("h3","",t.whyHead||"Why",r); el("p","",t.why,r);
+    el("h3","gain",t.gainHead||"What improves",r); const u=el("ul","","",r); t.gain.forEach(g=>el("li","",g,u));
+    if(t.cost){ const c=el("p","cost","",r); el("b","","The price: ",c); c.append(t.cost); } });
   el("p","tfoot","All four use exactly the same match core. Only what happens around it changes.",root);
 })();
 
