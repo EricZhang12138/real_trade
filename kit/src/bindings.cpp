@@ -195,10 +195,12 @@ MatchResult run_l1_match_players(nb::list strategies, nb::list names, nb::list l
 }  // namespace
 
 NB_MODULE(_core, m) {
-    nb::enum_<Side>(m, "Side")
+    // Integer enums, the same as the arena's sandbox gives a strategy, so code
+    // behaves alike in both: Side.BUY == 0, .name and .value work, int(side) works.
+    nb::enum_<Side>(m, "Side", nb::is_arithmetic())
         .value("BUY", Side::Buy)
         .value("SELL", Side::Sell);
-    nb::enum_<OrderType>(m, "OrderType")
+    nb::enum_<OrderType>(m, "OrderType", nb::is_arithmetic())
         .value("LIMIT", OrderType::Limit)
         .value("MARKET", OrderType::Market);
 

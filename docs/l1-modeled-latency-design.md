@@ -6,6 +6,10 @@ Dec 21, 2026 · Draft for sign-off
 > is no `signal` on a tick, the house quoter does not requote around one, and informed traders' orders land at
 > a random time in the tick, like noise. The timing model below is unchanged.
 
+> **Dec 24, 2026: the meter's defences were rebuilt** ([sandbox-metering-design.md](sandbox-metering-design.md)).
+> D-C5 below describes tripwires inside a measured call. Ten of twelve ways around them worked, so uploads are
+> now checked before they run and strategy code runs in one measured place only.
+
 Implements Tier **L1** from [execution-tiers-design.md](execution-tiers-design.md) §4. Builds on the Phase A
 seam: the shared `MatchCore::apply(ts, seq, msg)` (engine/include/tp/match_core.hpp) stays unchanged. This
 spec replaces L0's lock-step round + shuffle with a **virtual-time, event-driven driver**, and makes the

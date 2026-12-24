@@ -1,7 +1,7 @@
 # TODO — the only live list
 
-Dec 22, 2026. Everything engine-side is built and green: all four execution tiers (L0, L1-metered, L2a, L2b),
-the arena with per-tier leagues, and tamper-resistant metering. **These are the only four open items.**
+Dec 24, 2026. Everything engine-side is built and green: all four execution tiers (L0, L1-metered, L2a, L2b),
+the arena with per-tier leagues, and tamper-resistant metering. **These are the only three open items.**
 Anything previously marked "open/deferred" in other docs is folded in here, done, or deliberately parked (see
 the end). Design docs point here instead of keeping their own lists.
 
@@ -61,17 +61,13 @@ remains is genuinely product/ops/legal:
 - [ ] Linux hosting running the **gVisor** sandbox (`TP_SANDBOX=gvisor`; guard fails closed, and prod now
       refuses to boot on the subprocess sandbox). Add a web container / ASGI server / TLS + reverse proxy
       (none exist yet; `docker-compose.yml` is Postgres-only).
-- [ ] **Security review** of the isolation (PRD gate). Include: the metering redundancy audit backstop
-      (re-run sampled `l1m` matches, require identical tape hashes — covers the ctypes-level residual that
-      remains after the frame-walk fix), and the L2b deploy posture (TLS, kill-switch, DDoS).
+- [ ] **Security review** of the isolation (PRD gate). Include: the upload check that keeps a strategy from
+      reaching the meter ([design](docs/sandbox-metering-design.md)): it reads text, so it is a filter, not a
+      proof, and two tricks still work at run time without it. Re-running sampled `l1m` matches does not catch
+      a strategy that cheats the same way twice. And the L2b deploy posture (TLS, kill-switch, DDoS).
 - [ ] **Match seeds stay secret until the match is over.** Whoever has a seed can compute the hidden price
       ([design](docs/hidden-price-design.md), D-P10). The sandbox no longer gets it and the web app draws seeds at
       random; check that the deploy's logs, queue and admin pages don't show the seed of a match still running.
-- [ ] **Three gaps an independent review found (Dec 24), all older than the hidden-price change:**
-      a strategy can swap `sys.stdout` or `json.dumps` at import time, before the sandbox host uses them, and so
-      forge its metered cost; `Side` is an enum in the kit but a plain number in the sandbox, so code such as
-      `fill.side.value` works locally and fails in the arena (`== Side.BUY` works in both); and when a strategy
-      raises during a match, the step is skipped and nothing records why.
 - [ ] **Abuse controls**: rate-limit the untrusted-code endpoints (`/upload`, `/backtest`) and cap body
       size — currently unbounded per-IP. (CSRF is partly blunted by `SameSite`, but a token is still TODO.)
 - [ ] Email provider + **magic-link** sign-up with a verified identity (replace the spoofable dev
@@ -80,21 +76,10 @@ remains is genuinely product/ops/legal:
 - [ ] Legal sign-off on "game, not gambling / adults-only / minimal data" positioning (record consent,
       not just an unchecked box).
 
-## 4 · Reset ratings after the two market changes (needs the owner's OK)
-
-Both built Dec 24, 2026:
-
-- **L1 wake-ups** ([design + results](docs/l1-event-wakeups-design.md)): `on_trade` / `on_fill` / `on_reject`, and
-  noise orders spread across the tick. The L1 market changed.
-- **Nobody is told the price** ([design + results](docs/hidden-price-design.md)): no signal, a price that wanders,
-  informed house traders. Both markets changed, and a stored strategy that reads `obs.signal` now does nothing in a
-  match (uploading one again is refused, with the reason).
-
-What remains: reset `l0` and `l1m` ratings wherever they exist, and re-upload strategies written for the new rules.
-Old and new results aren't comparable. The L2b race across the network has not been re-run since (L2a on the Jetson
-has: unchanged).
-
 ---
+
+**Not re-run since the price was hidden (Dec 24):** the L2b race across the network (L2a on the Jetson has been:
+unchanged).
 
 **Testing/CI gaps worth closing (not deploy-gating):** no Jetson/aarch64 leg in CI (determinism's ARM
 gate is manual — a QEMU-user golden run would automate it); the cross-*process* shm ring is only

@@ -2,38 +2,59 @@
 
 Runs inside the sandbox. Shims ``tradingplayground`` with a pure-Python Strategy
 API (no native engine), loads the user's strategy, then serves the NDJSON
-protocol on stdin/stdout: start -> seed rng (and, if asked, say which L1 wake-up
-hooks exist); step / wake -> actions; end -> exit.
+protocol: start -> seed rng (and, if asked, say which L1 wake-up hooks exist);
+step / wake -> actions; end -> exit.
 
 The start message carries the seed of this strategy's own random stream, never
 the match seed: whoever has the match seed can work out the hidden fair price.
 
+Three rules keep a strategy from misreporting the work it does
+(docs/sandbox-metering-design.md):
+
+  1. The protocol runs on private copies of the two pipes. The strategy's own
+     stdout goes wherever stderr goes, so print() cannot write a reply.
+  2. Strategy code runs only inside _kernel: one host function that makes the
+     call, copies the answer out as plain data, and lets go of everything the
+     strategy made, before it returns. When metering is on, that whole
+     function is what is measured. Nothing of the strategy's is looked up,
+     called, compared or destroyed outside it.
+  3. Automatic garbage collection is off, so a finalizer cannot run between
+     callbacks. _kernel collects now and then, on the strategy's bill.
+
 Deploy ships only this file + rng.py into the sandbox image — never the trusted
 worker/web code.
 """
+import enum
+import gc
 import importlib.util
 import json
+import marshal
+import os
 import sys
 import types
 
 from arena.rng import Rng
 
 
-class Side:
+class Side(enum.IntEnum):
     BUY = 0
     SELL = 1
 
 
-class OrderType:
+class OrderType(enum.IntEnum):
     LIMIT = 0
     MARKET = 1
+
+
+_SIDES = (Side.BUY, Side.SELL)      # wire number -> Side, as the kit gives a strategy
 
 
 class _OpenOrder:
     __slots__ = ("id", "side", "px", "qty_open")
 
     def __init__(self, a):
-        self.id, self.side, self.px, self.qty_open = a
+        self.id, side, self.px, self.qty_open = a
+        self.side = _SIDES[side]
 
 
 class _Trade:
@@ -42,21 +63,24 @@ class _Trade:
     __slots__ = ("seq", "px", "qty", "aggressor")
 
     def __init__(self, t):
-        self.seq, self.px, self.qty, self.aggressor = t
+        self.seq, self.px, self.qty, side = t
+        self.aggressor = _SIDES[side]
 
 
 class _Fill:
     __slots__ = ("order_id", "side", "px", "qty")
 
     def __init__(self, f):
-        self.order_id, self.side, self.px, self.qty = f
+        self.order_id, side, self.px, self.qty = f
+        self.side = _SIDES[side]
 
 
 class _Reject:
     __slots__ = ("reason", "side", "px", "qty")
 
     def __init__(self, r):
-        self.reason, self.side, self.px, self.qty = r
+        self.reason, side, self.px, self.qty = r
+        self.side = _SIDES[side]
 
 
 class _Obs:
@@ -119,9 +143,9 @@ def _forbidden_callables():
     before the forbidden callable runs. Side effect: code that walks frames in
     on_md — including stdlib paths like warnings.warn — forfeits; metered
     strategies must not introspect."""
-    import gc
     f = [sys.settrace, sys.setprofile, sys._getframe,
          gc.get_objects, gc.get_referrers, gc.get_referents,
+         gc.enable, gc.set_threshold,        # automatic collection must stay off (see _kernel)
          exec, eval, compile]
     try:
         import _thread
@@ -373,38 +397,115 @@ def _describe(e):
     "AttributeError: '_Obs' object has no attribute 'signal'"."""
     try:
         name = type.__dict__["__name__"].__get__(type(e))
+        if type(name) is not str:               # a class name may be a str subclass, with its own methods
+            name = "error"
         args = BaseException.args.__get__(e)
-        msg = args[0] if args and type(args[0]) is str else ""
-        return (f"{name}: {msg}" if msg else name)[:200]
+        msg = args[0] if type(args) is tuple and args and type(args[0]) is str else ""
+        return (name + ": " + msg if msg else name)[:200]
     except Exception:
         return "error"
 
 
-def _metered_call(strat, meter, fn, *args):
-    """Host-owned metering [D-C5]: the meter never lives on the strategy
-    object (a forged `_meter`/`_last_cost_ns` attribute is inert) and the host
-    builds the reply itself. Any tamper evidence — a forbidden call, the meter
-    written to or touched as a call argument from strategy code, hooks not as
-    installed, or the impossible zero-opcode step — forfeits the rest of the
-    match: this step and every later one replies `cheat` with no orders.
+_MAX_ITEMS = 1024           # orders, or cancels, taken from one callback
+_INT_LIMIT = 1 << 62        # anything larger is not a price, a size or an order id
+_COLLECT_EVERY = 64         # callbacks between garbage collections (see _kernel)
 
-    A step that raises sends no orders but is still billed for the work it did
-    before raising. Otherwise raising would be a way to think for free."""
+
+def _clean(data):
+    """The orders and cancels in a callback's answer, checked.
+
+    `data` is the copy _kernel made (marshal bytes), so `out` here is built only
+    of exact built-in types and reading it runs no strategy code. Anything that
+    is not an order [side, type, px, qty] or an order id is dropped."""
+    orders, cancels = [], []
+    out = marshal.loads(data) if data else None
+    if type(out) is dict:
+        o, c = out.get("orders"), out.get("cancels")
+        if type(o) is list:
+            for x in o[:_MAX_ITEMS]:
+                if (type(x) is list and len(x) == 4
+                        and type(x[0]) is int and type(x[1]) is int
+                        and type(x[2]) is int and type(x[3]) is int
+                        and 0 <= x[0] <= 1 and 0 <= x[1] <= 1
+                        and -_INT_LIMIT < x[2] < _INT_LIMIT and -_INT_LIMIT < x[3] < _INT_LIMIT):
+                    orders.append([x[0], x[1], x[2], x[3]])
+        if type(c) is list:
+            for x in c[:_MAX_ITEMS]:
+                if type(x) is int and -_INT_LIMIT < x < _INT_LIMIT:
+                    cancels.append(x)
+    return orders, cancels
+
+
+def _kernel(strat, box, collect, _describe=_describe, _copy=marshal.dumps, _collect=gc.collect):
+    """One callback from start to finish. The ONLY place strategy code runs once
+    a match has started, and with metering on, the thing that is measured.
+
+    `box` holds the one reference to this callback's function and arguments
+    (the observation and so on). It is emptied here, so everything the strategy
+    could have hung an object on dies inside this function. So does whatever it
+    returned or raised: what leaves is a byte copy of the answer and a string.
+    That matters because looking at or destroying an object can run strategy
+    code (.get, __del__), and code that runs after the meter has stopped is free.
+
+    marshal makes the copy: it takes only exact built-in types (a dict subclass
+    or an object posing as a number is refused), in one C call."""
+    fn, args = box.pop()
+    err = ""
+    try:
+        out = fn(strat, *args)
+    except Exception as e:
+        out, err = None, _describe(e)
+    del args
+    try:
+        data = _copy(out)
+    except Exception:           # not plain data: there is no answer
+        data = None
+    del out
+    if collect:
+        _collect()              # cycles with finalizers: collected here, where it is paid for
+    return data, err
+
+
+def _metered(meter, strat, box, collect):
+    """Host-owned metering [D-C5]: the meter never lives on the strategy
+    object (a forged `_meter`/`_last_cost_ns` attribute is inert). Any tamper
+    evidence — a forbidden call, the meter written to or touched as a call
+    argument from strategy code, hooks not as installed, automatic garbage
+    collection switched back on, or the impossible zero-opcode step — forfeits
+    the rest of the match: this callback and every later one answers `cheat`
+    with no orders.
+
+    Returns (answer bytes, error text, cost in ns, cheat reason). A callback
+    that raises sends no orders but is still billed for the work it did first."""
+    if not meter.poisoned and gc.isenabled():
+        meter.poisoned = "gc-enabled"
     if not meter.poisoned:
-        err = ""
-        try:
-            out = meter.measure(fn, *args)
-        except Exception as e:
-            out, err = {}, _describe(e)
+        data, err = meter.measure(_kernel, strat, box, collect)
         if not meter.poisoned and meter.opcodes == 0:
-            meter.poisoned = "zero-count"   # the _run_* wrapper alone executes opcodes
+            meter.poisoned = "zero-count"   # _kernel alone executes opcodes
         if not meter.poisoned:
-            reply = {"orders": out.get("orders", []), "cancels": out.get("cancels", []),
-                     "cost_ns": meter.cost_ns}
-            if err:
-                reply["error"] = err
-            return reply
-    return {"orders": [], "cancels": [], "cost_ns": -1, "cheat": meter.poisoned}
+            return data, err, meter.cost_ns, ""
+    box.clear()
+    return None, "", -1, meter.poisoned
+
+
+def _plain(text):
+    """Text that needs no escaping inside a JSON string."""
+    return "".join(ch if " " <= ch <= "~" and ch not in '"\\' else "?" for ch in text[:200])
+
+
+def _reply(orders, cancels, cost=None, err="", cheat=""):
+    """One reply line. Written out by hand from numbers and plain text, so it
+    does not depend on anything a strategy could have changed (json, for one)."""
+    parts = ['"orders":[' + ",".join("[%d,%d,%d,%d]" % (a, b, c, d) for a, b, c, d in orders) + "]",
+             '"cancels":[' + ",".join("%d" % c for c in cancels) + "]"]
+    if cost is not None:
+        parts.append('"cost_ns":%d' % cost)
+    if err:
+        parts.append('"error":"%s"' % _plain(err))
+    if cheat:
+        parts.append('"cheat":"%s"' % _plain(cheat))
+    return "{" + ",".join(parts) + "}\n"
 
 
 def _install_shim():
@@ -427,16 +528,55 @@ def _load_strategy(path):
     return cls
 
 
+def _private_pipes():
+    """Take the protocol off stdin/stdout before any strategy code runs.
+
+    Returns (file to read requests from, fd to write replies to): private copies
+    of the two pipes. The strategy is left with a stdin that is empty and a
+    stdout that goes wherever stderr goes, so its print() is harmless."""
+    requests = os.fdopen(os.dup(0), "r", encoding="utf-8", newline="\n")
+    replies = os.dup(1)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    os.dup2(2, 1)
+    return requests, replies
+
+
+def _parser():
+    """Request parser: the C scanner itself where there is one, taken before
+    any strategy code runs."""
+    make = getattr(json.scanner, "c_make_scanner", None)
+    if make is None:
+        return json.loads
+    scan = make(json.JSONDecoder())
+    return lambda line: scan(line, 0)[0]
+
+
 def main():
+    requests, replies = _private_pipes()
+    parse = _parser()
+    # Everything used once strategy code exists is taken now, as a local: the
+    # host's own functions, whatever a subclass defines or the module is made
+    # to say later.
+    step_fn, wake_fn = Strategy._run_step, Strategy._run_wake
+    kernel, metered, clean, reply = _kernel, _metered, _clean, _reply
+
+    def send(text):
+        data = text.encode("ascii")
+        while data:
+            data = data[os.write(replies, data):]
+
+    gc.disable()                                # rule 3: no finalizer runs between callbacks
     _install_shim()
     strat = _load_strategy(sys.argv[1])()
-    out = sys.stdout
     meter = None                                # host-owned [D-C5], never on strat
+    calls = 0
     while True:
-        line = sys.stdin.readline()
+        line = requests.readline()
         if not line:
             break
-        msg = json.loads(line)
+        msg = parse(line)
         kind = msg["type"]
         if kind == "start":
             strat.rng = Rng(msg["rng_seed"])
@@ -451,26 +591,29 @@ def main():
                 strat.on_start(cfg)
             except Exception:
                 pass
+            gc.disable()                        # whatever import or on_start did
             if msg.get("wakes"):                # L1: the engine asks what to wake us for
-                out.write(json.dumps({"hooks": _wake_mask(strat)}) + "\n")
-                out.flush()
+                send('{"hooks":%d}\n' % (_wake_mask(strat) & 7))
         elif kind in ("step", "wake"):
-            try:
-                if kind == "step":
-                    call = (strat._run_step, _Obs(msg["obs"]))
-                else:
-                    call = (strat._run_wake, _Obs(msg["obs"]),
-                            [_Trade(t) for t in msg["trades"]],
-                            [_Fill(f) for f in msg["fills"]],
-                            [_Reject(r) for r in msg["rejects"]])
-                reply = _metered_call(strat, meter, *call) if meter is not None \
-                    else call[0](*call[1:])
-            except Exception as e:
-                # A bug in the strategy skips this step, not the match. The text
-                # is only for upload validation, which shows it to the author.
-                reply = {"orders": [], "cancels": [], "error": _describe(e)}
-            out.write(json.dumps(reply) + "\n")
-            out.flush()
+            # The box holds the only reference to what the strategy is about to
+            # be given; _kernel empties it (rule 2).
+            if kind == "step":
+                box = [(step_fn, (_Obs(msg["obs"]),))]
+            else:
+                box = [(wake_fn, (_Obs(msg["obs"]),
+                                  [_Trade(t) for t in msg["trades"]],
+                                  [_Fill(f) for f in msg["fills"]],
+                                  [_Reject(r) for r in msg["rejects"]]))]
+            calls += 1
+            collect = calls % _COLLECT_EVERY == 0
+            # A bug in the strategy skips this callback, not the match; _kernel
+            # reports it as `error` (upload validation shows it to the author).
+            if meter is None:
+                data, err = kernel(strat, box, collect)
+                send(reply(*clean(data), err=err))
+            else:
+                data, err, cost, cheat = metered(meter, strat, box, collect)
+                send(reply(*clean(data), cost=cost, err=err, cheat=cheat))
         elif kind == "end":
             try:
                 strat.on_end(msg.get("result"))

@@ -110,9 +110,11 @@ def test_reproducible():
 
 
 def test_pays():
+    # 800 ticks a match: at 400 the result sat on the pass mark (6 of 8), and
+    # metered costs differ a little between Python versions.
     wins = sum(_pnl(r, "p0" if s % 2 else "p1") > _pnl(r, "p1" if s % 2 else "p0")
                for s in range(1, 9)
-               for r in [_play([REACTS, MAKER] if s % 2 else [MAKER, REACTS], s)])
+               for r in [_play([REACTS, MAKER] if s % 2 else [MAKER, REACTS], s, steps=800)])
     print(f"        requote-on-fill beats its tick-only twin in {wins}/8 metered matches")
     check(wins >= 6, "reacting to fills pays, after paying for the extra compute")
 

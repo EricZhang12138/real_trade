@@ -89,4 +89,9 @@ class Participant(Base):
     # the rest of the match (reason, e.g. "meter-touched"/"forbidden-call"). Kept
     # so a forfeit is recorded and auditable, not silently discarded.
     cheat: Mapped[str] = mapped_column(String(40), default="")
+    # Callbacks of this strategy that raised in this match (each one was skipped,
+    # the match went on), and what the first of them said. Shown on the match
+    # page, so the author can see why their strategy did nothing.
+    errors: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(String(200), default="")
     match: Mapped["Match"] = relationship(back_populates="participants")

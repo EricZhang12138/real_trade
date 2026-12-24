@@ -86,13 +86,15 @@ jobs:
       - name: Kit tests
         run: |
           python kit/tests/test_kit.py
+          python kit/tests/test_policy.py
           python kit/tests/test_metering.py
-      - name: Arena tests (sandbox, parity, leagues, metering, anti-tamper, web)
+      - name: Arena tests (sandbox, parity, leagues, metering, anti-tamper, forgery, web)
         env:
           PYTHONPATH: arena/src
         run: |
           for t in test_arena test_web test_web_leagues test_parity \
-                   test_parity_l1 test_l1_wakeups test_metered_l1 test_leagues test_meter_tamper; do
+                   test_parity_l1 test_l1_wakeups test_metered_l1 test_leagues test_meter_tamper \
+                   test_metering_forgery; do
             echo "::group::$t"
             python "arena/tests/$t.py"
             echo "::endgroup::"

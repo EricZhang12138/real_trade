@@ -12,7 +12,7 @@ import secrets
 
 from tradingplayground import L1Config, default_config
 
-from . import scoring
+from . import scoring, validation
 from .config import (DEFAULT_LEAGUE, L1_FEED_NS, L1_HOUSE_COST_NS, L1_TICK_NS,
                      LOGS_DIR, MATCH_STEPS, NS_PER_C_CALL, NS_PER_OPCODE,
                      PLAYERS_PER_MATCH, RECENT_TRADES_K, STEP_BUDGET_MS,
@@ -90,7 +90,7 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
     m.status = "done"
 
     # report[] is aligned with players[], which is built in `group` order.
-    cheat_by_sid = {st.id: report[k]["cheat"] for k, st in enumerate(group) if k < len(report)}
+    rep_by_sid = {st.id: report[k] for k, st in enumerate(group) if k < len(report)}
     seat_to_strategy = {house + k: st for k, st in enumerate(group)}
     for o in res.outcomes:
         st = seat_to_strategy.get(o.id)
@@ -99,7 +99,9 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
             name=(f"{st.name} (#{st.id})" if st else o.name),
             seat=o.id, position=o.position, cash=o.cash, pnl=o.pnl, rank=o.rank,
             maker_volume=o.maker_volume, spread_earned=o.spread_earned,
-            cheat=(cheat_by_sid.get(st.id, "") if st else "")))
+            cheat=(rep_by_sid.get(st.id, {}).get("cheat", "") if st else ""),
+            errors=(rep_by_sid.get(st.id, {}).get("errors", 0) if st else 0),
+            error=(rep_by_sid.get(st.id, {}).get("error", "")[:200] if st else "")))
 
     scoring.apply_match(session, group, res, house, league=league)
     session.commit()
@@ -116,6 +118,9 @@ def schedule_round(session, sandbox, round_seed=None, players_per_match=None, re
     players_per_match = players_per_match or PLAYERS_PER_MATCH
     steps = steps or MATCH_STEPS
     strats = session.query(Strategy).filter_by(status=ACTIVE).all()
+    # Uploads are checked on the way in. This catches code stored before a rule
+    # was added: what the arena would refuse today does not compete today.
+    strats = [st for st in strats if validation.check_source(st.code)[0]]
     if not strats:
         return []
 

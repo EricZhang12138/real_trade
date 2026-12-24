@@ -60,6 +60,22 @@ class S(Strategy):
     def on_step(self, obs):
         raise Nasty()
 """
+# Reaches for the operating system. The arena reads the code and refuses it
+# before running it (tradingplayground.policy).
+USES_OS = """import os
+from tradingplayground import Strategy
+class S(Strategy):
+    def on_step(self, obs):
+        pass
+"""
+# Works on the first step (so it is accepted), raises on some later ones.
+SOMETIMES_RAISES = """from tradingplayground import Strategy, Side
+class S(Strategy):
+    def on_step(self, obs):
+        if obs.step % 5 == 3:
+            raise ValueError("my bug at step " + str(obs.step))
+        self.market(Side.BUY if obs.position <= 0 else Side.SELL, 1)
+"""
 SYNTAX = "def oops(:\n  pass\n"
 NO_STRATEGY = "x = 1\n"
 SLOW = """from tradingplayground import Strategy
@@ -81,6 +97,8 @@ def test_validation():
     check(not ok and "buyer" in why, f"rejects a strategy that asks who traded ({why})")
     ok, why = validation.validate_code(USES_CONFIG, sb)
     check(ok, f"self.config and self.agent_id work in on_step, as in the kit ({why})")
+    ok, why = validation.validate_code(USES_OS, sb)
+    check(not ok and "`import os` is not allowed" in why, f"refuses code that reaches outside, before running it ({why})")
     ok, why = validation.validate_code(NASTY_ERROR, sb)
     check(not ok and why.endswith("first step: Nasty"),
           f"an exception that cannot be printed is reported by name, and the host survives ({why})")
@@ -127,10 +145,32 @@ def test_schedule_and_score():
           f"rounds without a seed get random ones ({r1[0].seed}, {r2[0].seed})")
 
 
+def test_errors_are_recorded():
+    # A strategy that raises is not dropped from the match: the callback is
+    # skipped. The match keeps a count and the first message, for its author.
+    s = get_session()
+    sb = SubprocessSandbox(step_timeout=10)
+    ok, why = validation.validate_code(SOMETIMES_RAISES, sb)
+    check(ok, f"a strategy that only raises later is accepted ({why})")
+    u = User(email="buggy@x.com"); s.add(u); s.flush()
+    st = Strategy(owner_id=u.id, name="buggy", code=SOMETIMES_RAISES, status=ACTIVE); s.add(st); s.flush()
+    s.add(Rating(strategy_id=st.id, rating=1000.0))
+    s.commit()
+    created = scheduler.schedule_round(s, sb, round_seed=9, players_per_match=4, repeats=1, steps=100)
+    rows = {p.name.split(" ")[0]: p for p in created[0].participants}
+    bug = rows["buggy"]
+    check(bug.errors == 20 and bug.error == "ValueError: my bug at step 3",
+          f"its 20 failed callbacks are counted, with the first message ({bug.errors}, {bug.error!r})")
+    check(bug.position != 0 or bug.cash != 0, "and it still traded on the other steps")
+    check(all(p.errors == 0 and p.error == "" for n, p in rows.items() if n != "buggy"),
+          "nobody else is marked")
+
+
 def main():
     print("test_validation"); test_validation()
     print("test_match_seeds"); test_match_seeds()
     print("test_schedule_and_score"); test_schedule_and_score()
+    print("test_errors_are_recorded"); test_errors_are_recorded()
     print(f"\n{'PASS' if _fail == 0 else 'FAIL'} — {_fail} failed check(s)")
     return 1 if _fail else 0
 

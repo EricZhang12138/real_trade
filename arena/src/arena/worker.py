@@ -19,6 +19,8 @@ class RemoteStrategy(Strategy):
         self.metered = metered          # Phase C [D-C4]: None, True, or knob dict
         self._last_cost_ns = -1         # read by PyStrategyAgent after each act
         self.cheat = ""                 # D-C5: host meter tripwire reason, if any
+        self.errors = 0                 # callbacks that raised (each one was skipped)
+        self.first_error = ""           # what the first of them said
 
     def on_start(self, config):
         try:
@@ -64,6 +66,14 @@ class RemoteStrategy(Strategy):
             self.cheat = str(reply["cheat"])
             self.failed = True
             return
+        if reply.get("error"):
+            # The strategy raised: that callback is skipped, the match goes on.
+            # Kept so the match page can tell the author why nothing happened.
+            self.errors += 1
+            # The text comes from the sandbox: keep it short and plain before it
+            # is stored and shown.
+            self.first_error = self.first_error or \
+                str(reply["error"])[:200].encode("ascii", "replace").decode("ascii")
         # Tolerate a corrupt/hostile reply: anything but a sane int means
         # "unmetered" (-1) rather than an exception that drops the step.
         c = reply.get("cost_ns", -1)
@@ -86,10 +96,12 @@ class RemoteStrategy(Strategy):
 
 def _fill_report(report, names, strategies):
     """Expose each player's forfeit/cheat verdict (host meter tripwire, timeout,
-    or crash) to the caller — the C++ MatchResult carries outcomes but not this
-    trust signal, so without this it is silently discarded."""
+    or crash) and how many of its callbacks raised to the caller — the C++
+    MatchResult carries outcomes but not these, so without this they are
+    silently discarded."""
     if report is not None:
-        report[:] = [{"name": n, "cheat": s.cheat, "failed": s.failed}
+        report[:] = [{"name": n, "cheat": s.cheat, "failed": s.failed,
+                      "errors": s.errors, "error": s.first_error}
                      for n, s in zip(names, strategies)]
 
 
