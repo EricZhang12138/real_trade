@@ -103,7 +103,26 @@ liquidity — posting limit orders and letting others trade with you — earns i
 See `examples/example_strategy.py` for a market maker that beats the bots; start
 there and improve it.
 
-## 6. Research with past matches
+## 6. Reacting between ticks (Tier L1)
+
+On L1 you don't have to wait for the next tick. Define any of these and you are woken as it happens:
+
+| method | called when |
+| --- | --- |
+| `on_fill(self, obs, fills)` | your own orders traded (`.order_id`, `.side`, `.px`, `.qty`) |
+| `on_reject(self, obs, rejects)` | your orders were refused (`.reason`: 1 = position limit, 2 = invalid price or quantity) |
+| `on_trade(self, obs, trades)` | anyone traded, you included (`.px`, `.qty`) |
+
+- **Your time counts.** You do one thing at a time. While your code runs, new events wait, then arrive
+  together as one list. Code that takes longer than a tick misses ticks.
+- **`obs` is fresh, except `obs.signal`:** you only get a new signal on a tick.
+- **At most 64 wake-ups per tick;** anything later waits for the next tick.
+- L0 ignores these methods.
+
+`examples/reactive_maker.py` is a market maker that requotes on every fill. Run it with
+`run_l1_match(ReactiveMaker, metered=True)`.
+
+## 7. Research with past matches
 
 A saved log (`--out match.jsonl`, or `data/sample_match.jsonl`) is downloadable
 data you can study offline:

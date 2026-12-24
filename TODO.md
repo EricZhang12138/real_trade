@@ -1,7 +1,7 @@
 # TODO — the only live list
 
 Dec 22, 2026. Everything engine-side is built and green: all four execution tiers (L0, L1-metered, L2a, L2b),
-the arena with per-tier leagues, and tamper-resistant metering. **These are the only three open items.**
+the arena with per-tier leagues, and tamper-resistant metering. **These are the only four open items.**
 Anything previously marked "open/deferred" in other docs is folded in here, done, or deliberately parked (see
 the end). Design docs point here instead of keeping their own lists.
 
@@ -64,10 +64,20 @@ remains is genuinely product/ops/legal:
 **Testing/CI gaps worth closing (not deploy-gating):** no Jetson/aarch64 leg in CI (determinism's ARM
 gate is manual — a QEMU-user golden run would automate it); the cross-*process* shm ring is only
 exercised in `bench_ring`, never under `ctest`/TSan.
+## 4 · L1 wake-ups: finish the rollout
+
+Built Dec 24, 2026 ([design + results](docs/l1-event-wakeups-design.md)): `on_trade` / `on_fill` / `on_reject`,
+and noise orders spread across the tick. What remains:
+
+- Reset `l1m` ratings wherever they exist: the L1 market changed, so old and new results aren't comparable.
+- Re-check the new L1 golden hash (`15305422781939548976`) on the Jetson.
 
 ---
 
-**Parked on purpose (ideas, not to-dos):** continuous Poisson noise arrivals; `on_trade`/`on_timer` wakeups;
+
+---
+
+**Parked on purpose (ideas, not to-dos):** `on_timer` wakeups;
 continuous event-driven house bots (old Phase X); per-opcode cost tables and cross-version bytecode
 normalization (uniform costing stands until demonstrably gamed); a C-accelerated tracer; per-league seasons /
 promotion-relegation; prebuilt kit wheels. If one becomes real work, it moves up into the list above.

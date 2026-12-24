@@ -41,14 +41,25 @@ struct PyStrategyAgent : Agent {
     void on_match_start(const MatchConfig& c, AgentId id) override {
         if (nb::hasattr(strat, "_on_start")) strat.attr("_on_start")(c, id);
     }
+    // L1 wake-ups: which of on_trade / on_fill / on_reject the strategy defines.
+    unsigned wake_mask() override {
+        return nb::hasattr(strat, "_wake_mask") ? nb::cast<unsigned>(strat.attr("_wake_mask")()) : 0u;
+    }
     // The strategy (or its sandbox proxy) stashes the metered cost of each
     // callback as `_last_cost_ns`; -1 / absent = unmetered -> declared latency.
     std::int64_t last_compute_ns() override { return cost_ns; }
     Action act(const Observation& o, Rng& r) override {
+        return guarded(o, [&] { return strat.attr("_act")(o, nb::cast(r, nb::rv_policy::reference)); });
+    }
+    Action on_wake(const Observation& o, const Wake& w, Rng& r) override {
+        return guarded(o, [&] { return strat.attr("_wake")(o, w, nb::cast(r, nb::rv_policy::reference)); });
+    }
+    template <class Call>
+    Action guarded(const Observation& o, Call&& call) {
         cost_ns = -1;
         try {
             const auto t0 = std::chrono::steady_clock::now();
-            nb::object res = strat.attr("_act")(o, nb::cast(r, nb::rv_policy::reference));
+            nb::object res = call();
             if (nb::hasattr(strat, "_last_cost_ns"))
                 cost_ns = nb::cast<std::int64_t>(strat.attr("_last_cost_ns"));
             if (budget_ms > 0.0) {
@@ -224,6 +235,21 @@ NB_MODULE(_core, m) {
             if (o.book.bids.empty() || o.book.asks.empty()) return std::nullopt;
             return (o.book.bids.front().px + o.book.asks.front().px) / 2; });
 
+    nb::class_<Fill>(m, "Fill")
+        .def_ro("order_id", &Fill::oid)
+        .def_ro("side", &Fill::side)
+        .def_ro("px", &Fill::px)
+        .def_ro("qty", &Fill::qty);
+    nb::class_<RejectRecord>(m, "Reject")
+        .def_ro("reason", &RejectRecord::reason)    // 1 = position limit, 2 = invalid price/quantity
+        .def_ro("side", &RejectRecord::side)
+        .def_ro("px", &RejectRecord::px)
+        .def_ro("qty", &RejectRecord::qty);
+    nb::class_<Wake>(m, "Wake")
+        .def_ro("trades", &Wake::trades)
+        .def_ro("fills", &Wake::fills)
+        .def_ro("rejects", &Wake::rejects);
+
     nb::class_<NewOrder>(m, "NewOrder")
         .def(nb::init<Side, OrderType, Price, Qty>(),
              nb::arg("side"), nb::arg("type"), nb::arg("px"), nb::arg("qty"))
@@ -270,7 +296,8 @@ NB_MODULE(_core, m) {
         .def(nb::init<>())
         .def_rw("tick_interval_ns", &L1Config::tick_interval_ns)
         .def_rw("feed_latency_ns", &L1Config::feed_latency_ns)
-        .def_rw("default_compute_latency_ns", &L1Config::default_compute_latency_ns);
+        .def_rw("default_compute_latency_ns", &L1Config::default_compute_latency_ns)
+        .def_rw("max_wakes_per_tick", &L1Config::max_wakes_per_tick);
 
     m.def("default_config", &default_config, nb::arg("seed"));
     m.def("run_match", &run_match, nb::arg("strategy"), nb::arg("config"),

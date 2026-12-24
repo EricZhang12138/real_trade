@@ -96,7 +96,8 @@ to Python and returns `(Action, cost)`.
 ## 9. Open — all resolved or parked (Dec 22, 2026)
 
 - ~~Metered compute latency~~ — shipped (Phase C, §10 below; tamper-resistance in D-C5).
-- Poisson noise arrivals and `on_timer`/`on_trade` wakeups — parked (see [/TODO.md](../TODO.md), end).
+- ~~`on_trade` wakeups and spread-out noise arrivals~~ — shipped, with `on_fill` / `on_reject`
+  ([l1-event-wakeups-design.md](l1-event-wakeups-design.md)). `on_timer` stays parked.
 - Live to-dos exist only in [/TODO.md](../TODO.md).
 
 ## 10. Phase C — metered compute (addendum, Dec 21 2026)

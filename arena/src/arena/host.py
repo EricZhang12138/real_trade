@@ -2,7 +2,8 @@
 
 Runs inside the sandbox. Shims ``tradingplayground`` with a pure-Python Strategy
 API (no native engine), loads the user's strategy, then serves the NDJSON
-protocol on stdin/stdout: start -> seed rng; step -> actions; end -> exit.
+protocol on stdin/stdout: start -> seed rng (and, if asked, say which L1 wake-up
+hooks exist); step / wake -> actions; end -> exit.
 
 Deploy ships only this file + rng.py into the sandbox image — never the trusted
 worker/web code.
@@ -37,6 +38,20 @@ class _Trade:
 
     def __init__(self, t):
         self.px, self.qty = t
+
+
+class _Fill:
+    __slots__ = ("order_id", "side", "px", "qty")
+
+    def __init__(self, f):
+        self.order_id, self.side, self.px, self.qty = f
+
+
+class _Reject:
+    __slots__ = ("reason", "side", "px", "qty")
+
+    def __init__(self, r):
+        self.reason, self.side, self.px, self.qty = r
 
 
 class _Obs:
@@ -276,6 +291,15 @@ class Strategy:
         runs on L1 unchanged."""
         self.on_step(obs)
 
+    def on_trade(self, obs, trades):
+        """Optional L1 wake-up: someone traded."""
+
+    def on_fill(self, obs, fills):
+        """Optional L1 wake-up: your own orders traded."""
+
+    def on_reject(self, obs, rejects):
+        """Optional L1 wake-up: your orders were refused."""
+
     def on_end(self, result):
         pass
 
@@ -288,17 +312,36 @@ class Strategy:
     def cancel(self, order_id):
         self._cancels.append(int(order_id))
 
-    def _run_step(self, obs):
+    def _begin(self, obs):
         self._orders = []
         self._cancels = []
         self.obs = obs
         self.position = obs.position
         self.cash = obs.cash
+
+    def _run_step(self, obs):
+        self._begin(obs)
         self.on_md(obs)
         return {"orders": self._orders, "cancels": self._cancels}
 
+    def _run_wake(self, obs, trades, fills, rejects):
+        self._begin(obs)
+        if fills:
+            self.on_fill(obs, fills)
+        if rejects:
+            self.on_reject(obs, rejects)
+        if trades:
+            self.on_trade(obs, trades)
+        return {"orders": self._orders, "cancels": self._cancels}
 
-def _metered_step(strat, meter, obs):
+
+def _wake_mask(strat):
+    """Which L1 wake-up hooks the strategy defines (tp::WakeKind bits)."""
+    return sum(bit for name, bit in (("on_trade", 1), ("on_fill", 2), ("on_reject", 4))
+               if getattr(type(strat), name) is not getattr(Strategy, name))
+
+
+def _metered_call(strat, meter, fn, *args):
     """Host-owned metering [D-C5]: the meter never lives on the strategy
     object (a forged `_meter`/`_last_cost_ns` attribute is inert) and the host
     builds the reply itself. Any tamper evidence — a forbidden call, the meter
@@ -306,9 +349,9 @@ def _metered_step(strat, meter, obs):
     installed, or the impossible zero-opcode step — forfeits the rest of the
     match: this step and every later one replies `cheat` with no orders."""
     if not meter.poisoned:
-        out = meter.measure(strat._run_step, obs)
+        out = meter.measure(fn, *args)
         if not meter.poisoned and meter.opcodes == 0:
-            meter.poisoned = "zero-count"   # _run_step alone executes opcodes
+            meter.poisoned = "zero-count"   # the _run_* wrapper alone executes opcodes
         if not meter.poisoned:
             return {"orders": out.get("orders", []), "cancels": out.get("cancels", []),
                     "cost_ns": meter.cost_ns}
@@ -356,11 +399,20 @@ def main():
                 strat.on_start(_Config(**msg.get("config", {})))
             except Exception:
                 pass
-        elif kind == "step":
+            if msg.get("wakes"):                # L1: the engine asks what to wake us for
+                out.write(json.dumps({"hooks": _wake_mask(strat)}) + "\n")
+                out.flush()
+        elif kind in ("step", "wake"):
             try:
-                obs = _Obs(msg["obs"])
-                reply = _metered_step(strat, meter, obs) if meter is not None \
-                    else strat._run_step(obs)
+                if kind == "step":
+                    call = (strat._run_step, _Obs(msg["obs"]))
+                else:
+                    call = (strat._run_wake, _Obs(msg["obs"]),
+                            [_Trade(t) for t in msg["trades"]],
+                            [_Fill(f) for f in msg["fills"]],
+                            [_Reject(r) for r in msg["rejects"]])
+                reply = _metered_call(strat, meter, *call) if meter is not None \
+                    else call[0](*call[1:])
             except Exception:
                 reply = {"orders": [], "cancels": []}
             out.write(json.dumps(reply) + "\n")
