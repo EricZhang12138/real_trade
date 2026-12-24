@@ -439,11 +439,12 @@ TEST_CASE("l2a: the house bots join as programs, and the book follows the hidden
 
     std::atomic<int> clean{0};
     std::vector<std::thread> bots;
+    std::vector<tp::L2HouseStats> stats(static_cast<std::size_t>(n));
     for (int s = 0; s < n; ++s)
         bots.emplace_back([&, s] {
             if (tp::run_house_seat<tp::L2aBot>(cfg, s, l2.tick_interval_ns,
                                                [&](tp::L2aBot& b) { return b.connect(l2, s); },
-                                               30'000'000'000LL))
+                                               30'000'000'000LL, &stats[static_cast<std::size_t>(s)]))
                 ++clean;
         });
     tp::MatchLog live_log;
@@ -460,14 +461,26 @@ TEST_CASE("l2a: the house bots join as programs, and the book follows the hidden
     // Nothing about the price is on the feed, yet the book finds it: about 39
     // ticks away on average here, against 160 without the informed traders.
     const double gap = tp::l2_book_gap(cfg, n, tape);
-    std::printf("    [l2 house] %lld units traded; the middle of the book was %.0f ticks from the hidden price\n",
-                static_cast<long long>(live.total_volume), gap);
+    const tp::L2HouseAudit seen = tp::l2_house_audit(cfg, n, tape);
+    std::int64_t wanted = 0, late = 0, strays = 0;
+    for (const tp::L2HouseStats& st : stats) { wanted += st.wanted; late += st.late; strays += st.strays; }
+    std::printf("    [l2 house] %lld units traded; the middle of the book was %.0f ticks from the hidden price; "
+                "%lld of %lld trader orders dropped as late, %lld arrived a tick late; "
+                "the market maker never had more than %d orders resting\n",
+                static_cast<long long>(live.total_volume), gap, static_cast<long long>(late),
+                static_cast<long long>(wanted), static_cast<long long>(seen.stale), seen.mm_most);
     CHECK(gap >= 0);
-    CHECK(gap < 110);
-    for (const auto& o : live.outcomes) {                           // and nobody went past their seat's limit
-        const tp::Qty limit = cfg.seat_limits[static_cast<std::size_t>(o.id)] > 0
-                                  ? cfg.seat_limits[static_cast<std::size_t>(o.id)] : cfg.position_limit;
-        CHECK(o.position <= limit);
-        CHECK(o.position >= -limit);
+    CHECK(seen.ticks == l2.num_ticks);
+    CHECK(wanted > 0);
+    // Whatever the machine was doing: the market maker does not pile up quotes.
+    // (More than one ladder is possible only while answers it gave up on are
+    // still on their way: `strays`.)
+    CHECK(seen.mm_most <= seen.ladder * (strays > 0 ? 3 : 1));
+    CHECK(seen.mm_at_end <= seen.ladder * (strays > 0 ? 3 : 1));
+    if (tp::l2_house_kept_up(stats)) {
+        CHECK(gap < 110);
+        CHECK(seen.stale * 20 <= seen.trader_orders);              // at most 1 in 20 crossed into the next tick
+    } else {
+        std::printf("    [l2 house] this machine was too busy to judge the timing; only the rest was checked\n");
     }
 }

@@ -23,10 +23,12 @@ players (programs, not given it) ──────┘
 | **D-H1** | **House bots are ordinary participants.** They join over shared memory (L2a) or TCP (L2b), in the seats before the players'. Same rules as their L0 and L1 twins. | The owner's earlier decision: our own bots connect like everyone else. Nothing special in the engine. |
 | **D-H2** | **They are given the match config, seed included,** and follow the price from it. The market maker does not use it. | Hidden-price D-P9. Nothing extra on any wire. |
 | **D-H3** | **They rest when the feed is quiet** (20 µs at a time) instead of spinning a core. The bot loop in the SDK gets a hook for that. | Six more spinning programs would want six more cores, and none of them is racing anyone. |
-| **D-H4** | **Noise and informed traders send each order at a random moment within the tick.** | As in L1. Otherwise all house orders land right after each tick, and timing alone gives them away. |
+| **D-H4** | **A trader's order goes out at a random moment in the first 80% of its tick, or not at all.** Past 90% of the tick it is dropped. | As in L1, so that timing does not give the house orders away. And an order is priced from its own tick's price: once that tick is over it is stale. |
 | **D-H5** | **Immediate-or-cancel orders on the L2 wire**, for everyone. | The two traders need them so they never pay more than they meant to. A player may want one too. |
 | **D-H6** | **A seat can have its own position limit:** 1,000 for the market maker and the informed traders. It is part of the match config. | In L0 and L1 the engine asks the bot. In L2 it cannot, and replaying the recording has to give the same match. |
-| **D-H7** | **The market maker tracks its resting orders from the answers it gets,** and requotes only when its ladder changes. | There is no shared view of its orders in L2. If answers stop coming for 4 ticks it stops waiting for them. |
+| **D-H7** | **The market maker tracks its resting orders from the answers it gets,** and requotes only when its ladder changes. If answers stop coming for 4 ticks it goes on without them, and cancels any such order the moment its answer does turn up. | There is no shared view of its orders in L2. An order it forgot would stay in the book for good. |
+| **D-H8** | **A bot that was held up acts on the present.** Finding five ticks waiting, the market maker requotes once, for the last. A trader sends nothing for the ticks that are over. | Real time is the one thing L0 and L1 never had. The first version got this wrong (see Reviewed). |
+| **D-H9** | **Each bot counts what it dropped.** `l2_market` prints it. The tests judge timing only when the bots kept up (at most one order in ten dropped). | A real-time match depends on the machine. This tells a slow machine apart from a bug. |
 
 ## Result
 
@@ -35,17 +37,52 @@ one run each. Real time, so the numbers move a little from run to run.
 
 | | L2a, shared memory | L2b, TCP on one machine | L0, for comparison |
 |---|---|---|---|
-| Gap between the middle of the book and the hidden price, Mac | 38 ticks | 41 ticks | 39 ticks |
-| The same on the Jetson | 39 ticks | 38 ticks | |
-| Informed traders (both), Mac | +240,000 | +237,000 | |
-| Example player, Mac / Jetson | +21,700 / +21,100 | +18,900 / +30,200 | |
+| Gap between the middle of the book and the hidden price, Mac / Jetson | 39 / 40 ticks | 39 / 39 ticks | 39 ticks |
+| Informed traders (both), Mac / Jetson | +209,000 / +218,000 | +208,000 / +214,000 | |
+| Example player, Mac / Jetson | +34,000 / +25,200 | +23,900 / +31,600 | |
+| Trader orders dropped as late, Mac / Jetson | 2 / 2 of about 3,340 | 1 / 4 | |
 | Recording replays to the same match | yes | yes | |
 
-- **Without the informed traders** the gap is 216 ticks (Jetson: 228) and the example player loses.
-- **Three more seeds** (L2a, Mac): gap 36 to 41 ticks, every recording replays.
-- **The race demo is unaffected** by the new hook in the bot loop. On the Jetson, with a 20 µs handicap: 1861 to 5
-  and 1858 to 7, and the typical tick-to-trade is 1.63 µs, the same as before the hook.
-- **On the Jetson (gcc, Linux)** all 84 engine tests pass, also under the thread checker.
+- **Without the informed traders** the gap is 214 ticks (Jetson: 219) and the example player loses.
+- **Three more seeds** (L2a, Mac): gap 36 to 42 ticks, every recording replays.
+- **The race demo is unaffected** by the new hook in the bot loop. On the Jetson, with a 20 µs handicap: 1853 to 6
+  and 1849 to 11, and the typical tick-to-trade is 1.63 µs, the same as before the hook.
+- **All 90 engine tests pass** on the Mac and on the Jetson (gcc, Linux), also under the thread checker.
+
+## Reviewed
+
+An independent review, Dec 24. The rules matched the L0 and L1 bots line by line, and it found no races. What it
+found was time: a bot that had been held up handled every tick it had missed as if it were the present.
+
+| what went wrong | fixed by |
+|---|---|
+| The market maker counted ticks read, not time. Reading five at once, it gave up on its unanswered orders, sent a second ladder, and forgot the first. | D-H7, D-H8 |
+| A trader sent last tick's order when the next tick arrived, priced from a price that was gone. After a hold-up it sent one stale order per missed tick. | D-H4, D-H8 |
+| Both live tests failed when the machine was busy, and could not see either fault. | D-H9, and six tests that drive one bot with a clock the test sets |
+| `l2_market` with more than about 320,000 ticks filled the feed log and went quiet without saying so. | the log is sized for the match; a full log or a bot that was cut off fails the run |
+
+Measured on the Mac, 600 ticks, same probe before and after. A full set of the market maker's quotes is 6 orders.
+
+| | before | after |
+|---|---|---|
+| Market maker held up 4 ms: most orders resting, left over at the end | 18, 11 | 6, 4 |
+| Whole process frozen 12 ms: most orders resting | 15 | 6 |
+| ... informed trades on the wrong side of the price | 16 of 304 | 0 of 344 |
+| 10 busy loops on 10 cores, TCP: most orders resting | 38 | 6 |
+| ... informed trades on the wrong side of the price | 15 of 314 | 2 of 311 |
+| 24 busy loops: most orders resting, left over at the end | 104, 70 | 6, 6 |
+| The whole test suite under 16 to 24 busy loops | 6 of 8 runs failed (the reviewer's runs) | 0 of 8 failed |
+
+## Limits
+
+- **On a busy machine the house traders trade less.** They drop what they cannot send in time: about half their
+  orders under 16 busy loops on 10 cores. The gap then widens (44 to 147 ticks in those runs). A league needs
+  cores for its house bots, like for its players.
+- **If answers to the market maker's orders are lost, those orders stay in the book.** It can cancel an order only
+  once it has been told the order's id. Answers are lost when a bot stops reading for longer than its answer
+  buffer holds. The protocol has no cancel-all yet ([TODO.md](../TODO.md)).
+- **A recording does not carry the seat limits.** Replaying it needs the same match config. `l2_market` has it; a
+  league will have to store it with the recording.
 - **Not tested:** house bots and players on different machines.
 
 ## Not included
