@@ -24,12 +24,15 @@ struct OpenOrder {
 
 // Everything an agent sees for one step. Plain owned data, no engine pointers,
 // so the same interface later serializes across a process boundary unchanged.
+// There is no price signal in here: the fair price is hidden from every player,
+// who has only the book and the trades to go on (docs/hidden-price-design.md).
+// What reaches a player of a Trade is its price, size and taker_side, never who
+// traded (kit/src/bindings.cpp, arena/protocol.py).
 struct Observation {
     std::int64_t step = 0;
     std::int64_t steps_remaining = 0;
     BookSnapshot book;                     // identical for every agent this step
     std::vector<Trade> recent_trades;      // trades from the last recent_trades_k steps
-    Price signal = 0;                      // this agent's noisy estimate of fair value
     Qty   position = 0;
     Cash  cash = 0;
     std::vector<OpenOrder> own_orders;
@@ -38,7 +41,7 @@ struct Observation {
 struct NewOrder {
     Side      side = Side::Buy;
     OrderType type = OrderType::Limit;
-    Price     px = 0;                      // ignored for Market
+    Price     px = 0;                      // ignored for Market; the worst acceptable price for Ioc
     Qty       qty = 0;
 };
 
@@ -113,6 +116,11 @@ public:
     // Tier L1: true = this agent models outside order flow, so its orders land
     // at a random time within the tick instead of after a reaction latency.
     virtual bool random_arrival() const { return false; }
+
+    // House bots only: > 0 = this agent's own position limit, in place of the
+    // match's. The house market maker and informed traders need room to follow
+    // the price wherever it goes. Read once, after on_match_start (L0 and L1).
+    virtual Qty position_limit() const { return 0; }
 };
 
 } // namespace tp

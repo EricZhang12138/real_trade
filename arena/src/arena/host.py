@@ -5,6 +5,9 @@ API (no native engine), loads the user's strategy, then serves the NDJSON
 protocol on stdin/stdout: start -> seed rng (and, if asked, say which L1 wake-up
 hooks exist); step / wake -> actions; end -> exit.
 
+The start message carries the seed of this strategy's own random stream, never
+the match seed: whoever has the match seed can work out the hidden fair price.
+
 Deploy ships only this file + rng.py into the sandbox image — never the trusted
 worker/web code.
 """
@@ -13,7 +16,7 @@ import json
 import sys
 import types
 
-from arena.rng import make_stream
+from arena.rng import Rng
 
 
 class Side:
@@ -34,10 +37,12 @@ class _OpenOrder:
 
 
 class _Trade:
-    __slots__ = ("px", "qty")
+    """A public trade. ``aggressor`` is the side that crossed: Side.BUY means a
+    buyer took a resting ask. Who traded is never shown."""
+    __slots__ = ("seq", "px", "qty", "aggressor")
 
     def __init__(self, t):
-        self.px, self.qty = t
+        self.seq, self.px, self.qty, self.aggressor = t
 
 
 class _Fill:
@@ -58,7 +63,6 @@ class _Obs:
     def __init__(self, d):
         self.step = d["step"]
         self.steps_remaining = d["steps_remaining"]
-        self.signal = d["signal"]
         self.position = d["position"]
         self.cash = d["cash"]
         self.bids = [tuple(x) for x in d["bids"]]
@@ -79,6 +83,27 @@ class _Obs:
         if self.bids and self.asks:
             return (self.bids[0][0] + self.asks[0][0]) // 2
         return None
+
+    # The same three, ignoring your own resting orders.
+    def _others_best(self, levels, side):
+        for px, qty in levels:
+            mine = sum(o.qty_open for o in self.own_orders if o.side == side and o.px == px)
+            if qty > mine:
+                return px
+        return None
+
+    @property
+    def others_bid(self):
+        return self._others_best(self.bids, Side.BUY)
+
+    @property
+    def others_ask(self):
+        return self._others_best(self.asks, Side.SELL)
+
+    @property
+    def others_mid(self):
+        b, a = self.others_bid, self.others_ask
+        return (b + a) // 2 if b is not None and a is not None else None
 
 
 class _Config(types.SimpleNamespace):
@@ -390,7 +415,7 @@ def main():
         msg = json.loads(line)
         kind = msg["type"]
         if kind == "start":
-            strat.rng = make_stream(msg["seed"], "agent", msg["agent_id"])
+            strat.rng = Rng(msg["rng_seed"])
             if "metered" in msg:                # Phase C [D-C4]: presence = on
                 m = msg["metered"] if isinstance(msg["metered"], dict) else {}
                 meter = _Meter(m.get("ns_per_opcode", 10),
@@ -413,8 +438,11 @@ def main():
                             [_Reject(r) for r in msg["rejects"]])
                 reply = _metered_call(strat, meter, *call) if meter is not None \
                     else call[0](*call[1:])
-            except Exception:
-                reply = {"orders": [], "cancels": []}
+            except Exception as e:
+                # A bug in the strategy skips this step, not the match. The text
+                # is only for upload validation, which shows it to the author.
+                reply = {"orders": [], "cancels": [],
+                         "error": f"{type(e).__name__}: {e}"[:200]}
             out.write(json.dumps(reply) + "\n")
             out.flush()
         elif kind == "end":

@@ -13,9 +13,10 @@
 
 namespace tp {
 
+// A market tick. It does not carry the fair price: nobody is sent that. Our own
+// informed bots follow it from the match seed (tp/market.hpp, FairFollower).
 struct TickMd {
     std::int64_t ts = 0;
-    Price fair = 0;
     Price bid_px = 0;  // best levels as of the tick (0 = empty side)
     Qty   bid_qty = 0;
     Price ask_px = 0;
@@ -66,7 +67,6 @@ public:
             if (md.kind == 0) {
                 TickMd t;
                 t.ts = md.ts;
-                t.fair = md.a;
                 t.bid_px = md.b; t.bid_qty = md.c;
                 t.ask_px = md.d; t.ask_qty = md.e;
                 on_tick(t);

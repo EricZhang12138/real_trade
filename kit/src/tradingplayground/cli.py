@@ -47,15 +47,13 @@ def main(argv=None):
         _print_standings(run_match(Strat, seed=args.seed, steps=args.steps, out=args.out))
         return 0
 
-    pnls, wins = [], 0
+    pnls = []
     for i in range(args.matches):
-        r = run_match(Strat, seed=args.seed + i, steps=args.steps)
-        pnls.append(r.pnl)
-        wins += (r.rank == 1)
+        pnls.append(run_match(Strat, seed=args.seed + i, steps=args.steps).pnl)
     print(f"{args.matches} matches (seeds {args.seed}..{args.seed + args.matches - 1}):")
     print(f"  mean pnl   = {statistics.mean(pnls):.0f}")
     print(f"  median pnl = {statistics.median(pnls):.0f}")
-    print(f"  win rate   = {wins / args.matches:.0%}  (rank 1 of field)")
+    print(f"  worst      = {min(pnls)}")
     print(f"  profitable = {sum(x > 0 for x in pnls) / args.matches:.0%} of matches")
     return 0
 

@@ -6,19 +6,29 @@
 
 namespace tp {
 
+// The house bots (tp/bots.hpp). Only the informed trader knows the fair price.
 struct BotSpec {
-    enum class Kind : std::uint8_t { Quoter, Noise };
+    enum class Kind : std::uint8_t { Quoter, Noise, Informed };
     Kind        kind = Kind::Noise;
     std::string name;
 
-    // Quoter (market maker) params
-    Qty   quote_size     = 5;
-    Price half_spread    = 30;
-    Price inventory_skew = 1;    // ticks the mid is shifted per unit of inventory
+    // Quoter (market maker): a ladder of quotes around a centre that starts at
+    // the opening price and moves against its inventory.
+    Qty   quote_size     = 5;    // per level
+    Price half_spread    = 30;   // centre to the best quote
+    Price inventory_skew = 4;    // ticks the centre moves per unit of inventory
+    int   levels         = 3;    // quotes per side, inventory_skew * quote_size apart
 
-    // Noise trader params
+    // Noise and informed traders: how often they act and how much they take
     int arrival_pct    = 50;     // percent chance of acting each step
-    Qty max_order_size = 5;
+    Qty max_order_size = 5;      // order size is 1..max_order_size
+
+    // Informed trader: acts only on quotes that are wrong by at least this much
+    Price edge = 10;
+
+    // 0 = the match's position limit. The market maker and the informed traders
+    // get more, so they can follow the price wherever it goes.
+    Qty position_limit = 0;
 };
 
 // Every tunable market rule lives here (serialized into each match log header).
@@ -27,14 +37,17 @@ struct MatchConfig {
     std::uint64_t seed = 1;
     std::int64_t  num_steps = 2000;
 
-    // Market model (fixed-point; prices in ticks)
-    Price mu   = 10000;          // long-run mean / band center
+    // Market model (fixed-point; prices in ticks). By default the fair price is
+    // a random walk inside [fmin, fmax]: where it is now is the best guess of
+    // where it ends, so knowing it is worth something. A pull back to mu
+    // (kappa_num > 0) is still available, but then mu itself is the value and
+    // the informed traders, who trade away from it, lose money.
+    Price mu   = 10000;          // opening price (public)
     Price fmin = 8000;
     Price fmax = 12000;
-    std::int64_t kappa_num = 1;  // mean-reversion rate = kappa_num / kappa_den
+    std::int64_t kappa_num = 0;  // pull toward mu per step = kappa_num / kappa_den (0 = none)
     std::int64_t kappa_den = 100;
     std::int64_t shock_sigma  = 20;
-    std::int64_t signal_sigma = 50;
 
     // Risk
     Qty position_limit = 100;

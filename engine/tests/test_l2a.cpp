@@ -1,6 +1,7 @@
 #include "tp_test.hpp"
 #include "tp/l2a_engine.hpp"
 #include "tp/log.hpp"
+#include "tp/market.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -79,9 +80,12 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
     std::atomic<bool> failed{false};
 
     // Maker: on every tick, cancel yesterday's quotes and re-quote fair +/- 2.
+    // The feed does not carry the fair price; this is one of our own bots, so
+    // it follows it from the match seed.
     std::thread maker([&] {
         auto c = tp::L2aClient::connect(l2, 0);
         if (!c.valid()) { failed = true; return; }
+        tp::FairFollower follow(cfg);
         std::vector<tp::OrderId> live;
         tp::MdWire md;
         tp::AckWire ak;
@@ -93,7 +97,8 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
             if (md.kind != 0) continue;
             for (tp::OrderId id : live) c.send(tp::OrderWire::cancel(id));
             live.clear();
-            const tp::Price fair = md.a;
+            if (md.a != 0) failed = true;         // nothing about the fair price is on the feed
+            const tp::Price fair = follow.next();
             c.send(tp::OrderWire::limit(tp::Side::Buy, fair - 2, 2, 1));
             c.send(tp::OrderWire::limit(tp::Side::Sell, fair + 2, 2, 2));
         }

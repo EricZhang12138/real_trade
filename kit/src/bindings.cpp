@@ -83,9 +83,21 @@ struct PyStrategyAgent : Agent {
     }
 };
 
+// The best price on one side of the book that is not only the player's own
+// order. A strategy that quotes around obs.mid would otherwise chase itself.
+std::optional<Price> others_best(const std::vector<LevelView>& levels, const Observation& o, Side side) {
+    for (const LevelView& l : levels) {
+        Qty mine = 0;
+        for (const OpenOrder& x : o.own_orders)
+            if (x.side == side && x.px == l.px) mine += x.qty_open;
+        if (l.qty > mine) return l.px;
+    }
+    return std::nullopt;
+}
+
 MatchResult run_match(nb::object strategy, MatchConfig cfg, const std::string& out_path,
                       double budget_ms) {
-    auto bots = make_house_agents(cfg);       // house bots: MM + noise traders
+    auto bots = make_house_agents(cfg);       // house bots: market maker, noise and informed traders
     bots.first.push_back(std::make_unique<PyStrategyAgent>(strategy, budget_ms));
     bots.second.push_back("you");
 
@@ -194,12 +206,13 @@ NB_MODULE(_core, m) {
         .def("below", &Rng::below, nb::arg("n"))
         .def("uniform", &Rng::uniform, nb::arg("lo"), nb::arg("hi"));
 
+    // Trades are anonymous: a player sees the price, the size and which side
+    // crossed, never who traded (with names, you would just follow the informed).
     nb::class_<Trade>(m, "Trade")
-        .def_ro("seq", &Trade::seq)
+        .def_ro("seq", &Trade::seq)                  // increases with time: tells new trades from ones already seen
         .def_ro("px", &Trade::px)
         .def_ro("qty", &Trade::qty)
-        .def_ro("buyer", &Trade::buyer)
-        .def_ro("seller", &Trade::seller);
+        .def_ro("aggressor", &Trade::taker_side);    // BUY = a buyer took a resting ask
 
     nb::class_<OpenOrder>(m, "OpenOrder")
         .def_ro("id", &OpenOrder::id)
@@ -210,7 +223,6 @@ NB_MODULE(_core, m) {
     nb::class_<Observation>(m, "Observation")
         .def_ro("step", &Observation::step)
         .def_ro("steps_remaining", &Observation::steps_remaining)
-        .def_ro("signal", &Observation::signal)
         .def_ro("position", &Observation::position)
         .def_ro("cash", &Observation::cash)
         .def_ro("recent_trades", &Observation::recent_trades)
@@ -233,7 +245,15 @@ NB_MODULE(_core, m) {
             return o.book.asks.front().px; })
         .def_prop_ro("mid", [](const Observation& o) -> std::optional<Price> {
             if (o.book.bids.empty() || o.book.asks.empty()) return std::nullopt;
-            return (o.book.bids.front().px + o.book.asks.front().px) / 2; });
+            return (o.book.bids.front().px + o.book.asks.front().px) / 2; })
+        // The same three, ignoring the player's own resting orders.
+        .def_prop_ro("others_bid", [](const Observation& o) { return others_best(o.book.bids, o, Side::Buy); })
+        .def_prop_ro("others_ask", [](const Observation& o) { return others_best(o.book.asks, o, Side::Sell); })
+        .def_prop_ro("others_mid", [](const Observation& o) -> std::optional<Price> {
+            const auto b = others_best(o.book.bids, o, Side::Buy);
+            const auto a = others_best(o.book.asks, o, Side::Sell);
+            if (!b || !a) return std::nullopt;
+            return (*b + *a) / 2; });
 
     nb::class_<Fill>(m, "Fill")
         .def_ro("order_id", &Fill::oid)
@@ -283,9 +303,8 @@ NB_MODULE(_core, m) {
         .def_rw("seed", &MatchConfig::seed)
         .def_rw("num_steps", &MatchConfig::num_steps)
         .def_rw("position_limit", &MatchConfig::position_limit)
-        .def_rw("signal_sigma", &MatchConfig::signal_sigma)
         .def_rw("shock_sigma", &MatchConfig::shock_sigma)
-        .def_rw("mu", &MatchConfig::mu)
+        .def_rw("mu", &MatchConfig::mu)                        // the opening price
         .def_rw("recent_trades_k", &MatchConfig::recent_trades_k)
         .def_rw("maker_fee_bps", &MatchConfig::maker_fee_bps)  // bps of notional; negative = maker rebate
         .def_rw("taker_fee_bps", &MatchConfig::taker_fee_bps)  // bps of notional charged to the aggressor
@@ -300,6 +319,11 @@ NB_MODULE(_core, m) {
         .def_rw("max_wakes_per_tick", &L1Config::max_wakes_per_tick);
 
     m.def("default_config", &default_config, nb::arg("seed"));
+    // The seed of one participant's own random stream. This, not the match
+    // seed, is what a sandboxed strategy is given: the match seed would let it
+    // work out the hidden fair price.
+    m.def("agent_rng_seed", [](std::uint64_t seed, std::uint64_t agent_id) { return agent_seed(seed, agent_id); },
+          nb::arg("seed"), nb::arg("agent_id"));
     m.def("run_match", &run_match, nb::arg("strategy"), nb::arg("config"),
           nb::arg("out_path") = std::string(), nb::arg("budget_ms") = 0.0);
     m.def("run_match_players", &run_match_players, nb::arg("strategies"), nb::arg("names"),

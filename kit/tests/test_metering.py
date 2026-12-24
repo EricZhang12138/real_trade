@@ -3,6 +3,9 @@
 The tiers-spec acceptance: two runs -> identical tape hash; tighter code ->
 lower latency -> better P&L. Both proven here through the in-proc meter (the
 sandbox host runs the identical algorithm; counts are environment-canonical).
+
+Nobody is told the price, so the twins are market makers: what speed buys them
+is quotes that are not out of date.
 """
 import sys
 
@@ -17,22 +20,30 @@ def check(cond, msg):
         _fail += 1
 
 
-class TightTaker(Strategy):
-    """Signal-taker, minimal work: lifts a stale ask / hits a stale bid."""
+class TightMaker(Strategy):
+    """Market maker, minimal work: quotes around the middle of everyone else's."""
+
+    def on_start(self, config):
+        self.mid = config.mu
 
     def on_md(self, obs):
-        if obs.asks and obs.asks[0][0] < obs.signal:
-            self.market(Side.BUY, 5)
-        elif obs.bids and obs.bids[0][0] > obs.signal:
-            self.market(Side.SELL, 5)
+        for o in obs.own_orders:
+            self.cancel(o.id)
+        m = obs.others_mid
+        if m is not None:
+            self.mid = m
+        ref = self.mid - 4 * obs.position
+        self.limit(Side.BUY, ref - 25, 5)
+        self.limit(Side.SELL, ref + 25, 5)
 
 
-class WastefulTaker(TightTaker):
-    """Same decisions, plus a pointless burn — the meter should price it."""
+class WastefulMaker(TightMaker):
+    """Same quotes, after a pointless burn — the meter should price it. The burn
+    costs more than a whole tick, so its quotes are always out of date."""
 
     def on_md(self, obs):
         n = 0
-        for _ in range(5000):
+        for _ in range(30000):
             n += 1
         super().on_md(obs)
 
@@ -40,18 +51,11 @@ class WastefulTaker(TightTaker):
 def _cfg(seed):
     c = default_config(seed)
     c.num_steps = 1500
-    c.signal_sigma = 0      # isolate latency as the only edge (B4's trick)
-    c.shock_sigma = 120     # fair moves exceed the house spread -> picks exist
-    c.position_limit = 1000
     return c
 
 
 def _l1():
-    l1 = L1Config()
-    # House bots refresh 50 us after a tick: tight (~a few us metered) beats
-    # the refresh and picks off; wasteful (~150 us metered) crosses fresh quotes.
-    l1.default_compute_latency_ns = 50_000
-    return l1
+    return L1Config()
 
 
 def test_meter_counts_work():
@@ -79,21 +83,21 @@ def test_meter_counts_work():
 
 
 def test_metered_match_is_reproducible():
-    a = run_l1_match(TightTaker, seed=7, steps=0, config=_cfg(7), l1=_l1(), metered=True)
-    b = run_l1_match(TightTaker, seed=7, steps=0, config=_cfg(7), l1=_l1(), metered=True)
+    a = run_l1_match(TightMaker, seed=7, steps=0, config=_cfg(7), l1=_l1(), metered=True)
+    b = run_l1_match(TightMaker, seed=7, steps=0, config=_cfg(7), l1=_l1(), metered=True)
     check(a.log_hash != 0, "metered match produces a real hash")
     check(a.log_hash == b.log_hash,
           f"metered match is run-to-run identical ({a.log_hash})")
 
 
 def test_tighter_code_wins():
-    tight = run_l1_match(TightTaker, seed=11, steps=0, config=_cfg(11), l1=_l1(),
+    tight = run_l1_match(TightMaker, seed=11, steps=0, config=_cfg(11), l1=_l1(),
                          metered=True)
-    waste = run_l1_match(WastefulTaker, seed=11, steps=0, config=_cfg(11), l1=_l1(),
+    waste = run_l1_match(WastefulMaker, seed=11, steps=0, config=_cfg(11), l1=_l1(),
                          metered=True)
     print(f"        tight pnl={tight.pnl}  wasteful pnl={waste.pnl}")
     check(tight.pnl > waste.pnl, "tighter code -> lower latency -> better P&L")
-    check(tight.pnl > 0, "the tight taker genuinely picks off stale quotes")
+    check(tight.pnl > 0, "the tight maker makes money")
 
 
 def main():

@@ -12,6 +12,8 @@
 //               cancel without it) and fills for both counterparties.
 //   MdWire    : sequencer -> everyone, over the single shared BroadcastLog.
 //               The public feed: market ticks, anonymous trades, end-of-match.
+//               The fair price is NOT on it; like everyone else, an L2 player
+//               has the book and the trades (docs/hidden-price-design.md).
 //
 // All three are one 64-byte cache line, trivially copyable, integers only,
 // fixed-width fields (no bare enums on the wire).
@@ -74,15 +76,14 @@ struct MdWire {
     std::int32_t aux = 0;   // trade: taker side (Side)
     std::int64_t ts = 0;    // sequencer clock
     std::int64_t a = 0, b = 0, c = 0, d = 0, e = 0;
-    // tick : a = fair, b/c = best bid px/qty, d/e = best ask px/qty (0 = none)
+    // tick : a = unused (0), b/c = best bid px/qty, d/e = best ask px/qty (0 = none)
     // trade: a = px, b = qty
     char pad[8] = {};
 
-    static MdWire tick(std::int64_t ts, Price fair,
-                       Price bid_px, Qty bid_qty, Price ask_px, Qty ask_qty) {
+    static MdWire tick(std::int64_t ts, Price bid_px, Qty bid_qty, Price ask_px, Qty ask_qty) {
         MdWire m;
         m.ts = ts;
-        m.a = fair; m.b = bid_px; m.c = bid_qty; m.d = ask_px; m.e = ask_qty;
+        m.b = bid_px; m.c = bid_qty; m.d = ask_px; m.e = ask_qty;
         return m;
     }
     static MdWire trade(std::int64_t ts, Price px, Qty qty, Side taker) {

@@ -8,6 +8,9 @@ native types execute different bytecode for the same source, by design):
   2. the meter actually bites — metered costs change arrivals vs the declared
      latency, and a wasteful strategy measurably loses vs its tight twin.
 
+Nobody is told the price, so the twins are market makers: what speed buys them
+is quotes that are not out of date.
+
 Run: PYTHONPATH=arena/src python arena/tests/test_metered_l1.py
 """
 import pathlib
@@ -32,9 +35,6 @@ def check(c, m):
 def _cfg(seed, steps):
     c = default_config(seed)
     c.num_steps = steps
-    c.signal_sigma = 0      # isolate latency as the only edge
-    c.shock_sigma = 120     # fair moves exceed the house spread -> picks exist
-    c.position_limit = 1000
     return c
 
 
@@ -60,16 +60,15 @@ def test_meter_changes_arrivals():
 
 
 def test_tighter_code_wins_sandboxed():
-    import tradingplayground._core as _core
-    l1 = _core.L1Config()
-    l1.default_compute_latency_ns = 400_000   # house refresh: between the twins' costs
-    tight = _run(TIGHT, 11, 1000, metered=True, l1=l1)
-    waste = _run(WASTE, 11, 1000, metered=True, l1=l1)
+    # Two makers posting the same quotes. The wasteful one's arrive more than a
+    # tick late, so its old quotes sit in the book at a stale price.
+    tight = _run(TIGHT, 11, 1000, metered=True)
+    waste = _run(WASTE, 11, 1000, metered=True)
     tp = next(o.pnl for o in tight.outcomes if o.name == "you")
     wp = next(o.pnl for o in waste.outcomes if o.name == "you")
     print(f"        tight pnl={tp}  wasteful pnl={wp}")
     check(tp > wp, "tighter code -> lower metered latency -> better P&L")
-    check(tp > 0, "the tight taker genuinely picks off stale quotes")
+    check(tp > 0, "the tight maker makes money")
 
 
 def main():

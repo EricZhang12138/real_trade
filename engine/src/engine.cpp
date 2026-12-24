@@ -13,26 +13,22 @@ Engine::Engine(MatchConfig cfg,
       bots_(std::move(agents)),
       names_(std::move(names)),
       core_(cfg_),
-      market_(cfg_, make_stream(cfg_.seed, "market")) {
+      market_(Market::of(cfg_)) {
     const int n = static_cast<int>(bots_.size());
     core_.init_agents(n);
     shuffle_rng_ = make_stream(cfg_.seed, "match:shuffle");
     for (int a = 0; a < n; ++a) {
-        streams_.push_back(make_stream(cfg_.seed, "agent", static_cast<std::uint64_t>(a)));
-        signal_rng_.push_back(make_stream(cfg_.seed, "signal", static_cast<std::uint64_t>(a)));
+        streams_.push_back(agent_stream(cfg_.seed, static_cast<std::uint64_t>(a)));
         bots_[static_cast<std::size_t>(a)]->on_match_start(cfg_, a);
+        if (const Qty own = bots_[static_cast<std::size_t>(a)]->position_limit(); own > 0)
+            core_.set_position_limit(a, own);
     }
 }
 
 void Engine::step_once(std::int64_t step, MatchLog* log) {
     const int n = static_cast<int>(bots_.size());
-    const Price fair = market_.advance();
+    const Price fair = market_.advance();             // hidden: no agent is handed it
     core_.set_fair(fair);                             // for maker metrics this step
-
-    std::vector<Price> signal(static_cast<std::size_t>(n));
-    for (int a = 0; a < n; ++a)
-        signal[static_cast<std::size_t>(a)] =
-            fair + noise(signal_rng_[static_cast<std::size_t>(a)], cfg_.signal_sigma);
 
     const BookSnapshot snap = core_.book().snapshot();
     std::vector<Trade> recent;
@@ -45,7 +41,6 @@ void Engine::step_once(std::int64_t step, MatchLog* log) {
         obs.steps_remaining = cfg_.num_steps - step - 1;
         obs.book = snap;
         obs.recent_trades = recent;
-        obs.signal = signal[static_cast<std::size_t>(a)];
         obs.position = core_.state(a).position;
         obs.cash = core_.state(a).cash;
         obs.own_orders = core_.book().orders_of(a);

@@ -26,7 +26,13 @@ TEST_CASE("different seeds produce different matches") {
 // (reordered draws, container swap, FP creeping in) fails loudly. The constant
 // is captured from a verified run; see GOLDEN below.
 TEST_CASE("golden: default_config(42) x 1000 steps is stable") {
-    constexpr std::uint64_t GOLDEN = 1414540268944863594ULL;   // captured 2026-12-14, Apple clang 17
+    // Re-pinned 2026-12-24 (was 1414540268944863594, captured 2026-12-14): nobody
+    // is told the fair price any more (docs/hidden-price-design.md). That changed
+    // the market on purpose: no signal draws, the fair price is a random walk,
+    // the house market maker quotes from its inventory, noise traders lean back
+    // to flat, two informed traders joined, and each participant's random stream
+    // is seeded one-way (agent_seed). Apple clang 17; must match gcc on Linux.
+    constexpr std::uint64_t GOLDEN = 9225908678382226453ULL;
     const std::uint64_t h = run_hash(42, 1000);
     std::printf("    [golden] default_config(42)x1000 hash=%llu\n", (unsigned long long)h);
     CHECK(h == GOLDEN);

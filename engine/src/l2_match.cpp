@@ -45,12 +45,13 @@ MatchResult build_result(const MatchCore& core, const std::vector<std::string>& 
 
 L2Match::L2Match(MatchConfig cfg, std::vector<std::string> names, L2Sink& sink)
     : names_(std::move(names)), sink_(sink), core_(cfg),
-      market_(cfg, make_stream(cfg.seed, "market")) {
+      market_(Market::of(cfg)) {
     core_.init_agents(static_cast<int>(names_.size()));
 }
 
-// A market tick: advance the seeded fair, broadcast it (with the best levels)
-// to everyone at once, then record. Broadcast first — the feed should not wait
+// A market tick: advance the seeded fair, broadcast the best levels to everyone
+// at once, then record. The fair itself stays here: it goes to the tape and the
+// maker metrics, never to the feed. Broadcast first — the feed should not wait
 // for string building.
 void L2Match::tick(MatchLog* log, L2aTape* tape, std::int64_t now) {
     const Price fair = market_.advance();
@@ -62,7 +63,7 @@ void L2Match::tick(MatchLog* log, L2aTape* tape, std::int64_t now) {
     Qty bq = 0, aq = 0;
     if (!snap.bids.empty()) { bpx = snap.bids[0].px; bq = snap.bids[0].qty; }
     if (!snap.asks.empty()) { apx = snap.asks[0].px; aq = snap.asks[0].qty; }
-    sink_.md(MdWire::tick(now, fair, bpx, bq, apx, aq));
+    sink_.md(MdWire::tick(now, bpx, bq, apx, aq));
 
     if (log) log->record_l2a_tick(now, fair, snap);
     if (tape) {
@@ -138,7 +139,7 @@ void L2Match::order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std
         sink_.ack(a, k);
     }
     for (const Trade& t : trades_) {
-        const Side taker_side = (t.buyer == a) ? Side::Buy : Side::Sell;
+        const Side taker_side = t.taker_side;
         sink_.md(MdWire::trade(ts, t.px, t.qty, taker_side));
 
         AckWire tf; // taker (the applied agent)

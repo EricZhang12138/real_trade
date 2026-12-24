@@ -42,8 +42,18 @@ class MatchCore {
 public:
     explicit MatchCore(MatchConfig cfg) : cfg_(std::move(cfg)) { clamp_config(cfg_); }
 
-    void init_agents(int n) { agents_.assign(static_cast<std::size_t>(n), AgentState{}); }
+    void init_agents(int n) {
+        agents_.assign(static_cast<std::size_t>(n), AgentState{});
+        limit_.assign(static_cast<std::size_t>(n), cfg_.position_limit);
+    }
     void set_fair(Price f) { cur_fair_ = f; }         // current fair, for maker metrics
+
+    // Everyone starts with the match's position limit. A driver may give one of
+    // its own house bots a different one (Agent::position_limit); players never.
+    void set_position_limit(AgentId a, Qty limit) {
+        limit_[static_cast<std::size_t>(a)] = clamp_i(limit, 0, kMaxPositionLimit);
+    }
+    Qty position_limit(AgentId a) const { return limit_[static_cast<std::size_t>(a)]; }
 
     // Apply one sequenced message, appending any resulting trades/rejects.
     // stp_cancels (optional) receives the ids of the caller's own resting
@@ -73,6 +83,7 @@ private:
 
     MatchConfig             cfg_;
     std::vector<AgentState> agents_;
+    std::vector<Qty>        limit_;         // per-agent position limit
     OrderBook               book_;
     OrderId                 next_oid_ = 1;
     Seq                     clock_ = 1;     // total event order (price-time priority + trades)

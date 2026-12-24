@@ -27,30 +27,30 @@ def check(c, m):
     _fail += 0 if c else 1
 
 
-# A latency-aware event strategy and a wasteful twin: identical decisions, but
-# the twin burns opcodes — under metering that is real virtual latency, so the
-# tight one should outrank it on the l1m board over enough matches.
-TIGHT = """from tradingplayground import Strategy, Side
-class S(Strategy):
-    def on_md(self, obs):
-        ba, bb = obs.best_ask, obs.best_bid
-        if ba is not None and ba < obs.signal:
-            self.market(Side.BUY, 3)
-        elif bb is not None and bb > obs.signal:
-            self.market(Side.SELL, 3)
+# A market maker and a wasteful twin: identical quotes, but the twin burns
+# opcodes first — under metering that is real virtual latency (more than a whole
+# tick here), so its quotes are always out of date and the tight one should
+# outrank it on the l1m board over enough matches.
+QUOTE = """        for o in obs.own_orders:
+            self.cancel(o.id)
+        m = obs.others_mid
+        if m is not None:
+            self.mid = m
+        ref = self.mid - 4 * obs.position
+        self.limit(Side.BUY, ref - 25, 5)
+        self.limit(Side.SELL, ref + 25, 5)
 """
-WASTE = """from tradingplayground import Strategy, Side
+HEAD = """from tradingplayground import Strategy, Side
 class S(Strategy):
+    def on_start(self, config):
+        self.mid = config.mu
     def on_md(self, obs):
-        n = 0
+"""
+TIGHT = HEAD + QUOTE
+WASTE = HEAD + """        n = 0
         for _ in range(30000):
             n += 1
-        ba, bb = obs.best_ask, obs.best_bid
-        if ba is not None and ba < obs.signal:
-            self.market(Side.BUY, 3)
-        elif bb is not None and bb > obs.signal:
-            self.market(Side.SELL, 3)
-"""
+""" + QUOTE
 
 
 def setup():

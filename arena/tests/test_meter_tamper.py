@@ -30,11 +30,8 @@ def check(c, m):
 CLEAN = """from tradingplayground import Strategy, Side
 class S(Strategy):
     def on_md(self, obs):
-        ba, bb = obs.best_ask, obs.best_bid
-        if ba is not None and ba < obs.signal:
-            self.market(Side.BUY, 3)
-        elif bb is not None and bb > obs.signal:
-            self.market(Side.SELL, 3)
+        if obs.step % 4 == 0:
+            self.market(Side.BUY if obs.position <= 0 else Side.SELL, 3)
 """
 
 # Same on_md bytecode as CLEAN; tries to forge the metering state in on_start
@@ -53,11 +50,8 @@ class S(Strategy):
         self._meter = FakeMeter()
         self._last_cost_ns = 0
     def on_md(self, obs):
-        ba, bb = obs.best_ask, obs.best_bid
-        if ba is not None and ba < obs.signal:
-            self.market(Side.BUY, 3)
-        elif bb is not None and bb > obs.signal:
-            self.market(Side.SELL, 3)
+        if obs.step % 4 == 0:
+            self.market(Side.BUY if obs.position <= 0 else Side.SELL, 3)
 """
 
 # Kills the counting hooks from inside the measured call (both interpreter
@@ -70,11 +64,8 @@ class S(Strategy):
             sys.monitoring.set_events(sys.monitoring.PROFILER_ID, 0)
         else:
             sys.settrace(None)
-        ba, bb = obs.best_ask, obs.best_bid
-        if ba is not None and ba < obs.signal:
-            self.market(Side.BUY, 3)
-        elif bb is not None and bb > obs.signal:
-            self.market(Side.SELL, 3)
+        if obs.step % 4 == 0:
+            self.market(Side.BUY if obs.position <= 0 else Side.SELL, 3)
 """
 
 # D-C5 regression: the exception-traceback FRAME WALK — reaches the host meter
@@ -131,9 +122,6 @@ def _write(code, name):
 def _cfg(seed):
     c = default_config(seed)
     c.num_steps = 400
-    c.signal_sigma = 0
-    c.shock_sigma = 120
-    c.position_limit = 1000
     return c
 
 

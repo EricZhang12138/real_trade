@@ -18,10 +18,23 @@ def check(c, m):
     print(f"  {'ok  ' if c else 'FAIL'}  {m}")
     _fail += 0 if c else 1
 
-GOOD = """from tradingplayground import Strategy, Side
+# A maker around the middle of everyone else's quotes (nobody is told the price).
+MAKER = """from tradingplayground import Strategy, Side
 class S(Strategy):
+    HS = {hs}
+    def on_start(self, config):
+        self.mid = config.mu
     def on_step(self, obs):
         for o in obs.own_orders: self.cancel(o.id)
+        if obs.others_mid is not None: self.mid = obs.others_mid
+        ref = self.mid - 4 * obs.position
+        self.limit(Side.BUY, ref - self.HS, 5); self.limit(Side.SELL, ref + self.HS, 5)
+"""
+GOOD = MAKER.format(hs=30)
+# Written for the old rules, when each strategy was sent a private price signal.
+OLD_SIGNAL = """from tradingplayground import Strategy, Side
+class S(Strategy):
+    def on_step(self, obs):
         self.limit(Side.BUY, obs.signal-30, 5); self.limit(Side.SELL, obs.signal+30, 5)
 """
 SYNTAX = "def oops(:\n  pass\n"
@@ -39,6 +52,8 @@ def test_validation():
     ok, _ = validation.validate_code(SYNTAX, sb);      check(not ok, "rejects a syntax error")
     ok, _ = validation.validate_code(NO_STRATEGY, sb); check(not ok, "rejects a file with no Strategy")
     ok, _ = validation.validate_code(SLOW, sb);        check(not ok, "rejects a step that never returns (timeout)")
+    ok, why = validation.validate_code(OLD_SIGNAL, sb)
+    check(not ok and "signal" in why, f"rejects a strategy that still reads obs.signal, and says why ({why})")
 
 
 def test_schedule_and_score():
@@ -48,11 +63,7 @@ def test_schedule_and_score():
     for i, name in enumerate(["m-wide", "m-mid", "m-tight"]):
         hs = (45, 30, 20)[i]
         u = User(email=f"u{i}@x.com"); s.add(u); s.flush()
-        code = (f"from tradingplayground import Strategy, Side\n"
-                f"class S(Strategy):\n"
-                f"    def on_step(self, obs):\n"
-                f"        for o in obs.own_orders: self.cancel(o.id)\n"
-                f"        self.limit(Side.BUY, obs.signal-{hs}, 5); self.limit(Side.SELL, obs.signal+{hs}, 5)\n")
+        code = MAKER.format(hs=hs)
         st = Strategy(owner_id=u.id, name=name, code=code, status=ACTIVE); s.add(st); s.flush()
         s.add(Rating(strategy_id=st.id, rating=1000.0))   # league defaults to l0
     s.commit()
@@ -61,7 +72,7 @@ def test_schedule_and_score():
     check(len(created) >= 1, f"a round produced matches ({len(created)})")
     check(s.query(Match).count() >= 1, "matches persisted")
     parts = created[0].participants
-    check(len(parts) == 4 + 3, "a match has 4 house bots (mm + 3 noise) + 3 players")
+    check(len(parts) == 6 + 3, "a match has 6 house bots (mm, 3 noise, 2 informed) + 3 players")
     rated = s.query(Rating).filter(Rating.matches_played > 0).count()
     check(rated == 3, "all three players were rated")
     # determinism: re-running the same match seed reproduces the log hash

@@ -6,7 +6,11 @@ PLAYER_NAME = "you"
 
 
 class Result:
-    """Friendly view of a finished match (your result + full standings)."""
+    """Friendly view of a finished match (your result + full standings).
+
+    ``rank`` counts the house bots too. The informed traders know the real price
+    and usually finish on top, so judge a strategy by its ``pnl`` over many
+    seeds, not by whether it ranked first."""
 
     def __init__(self, raw):
         self.raw = raw
@@ -27,6 +31,9 @@ class Result:
 
 def run_match(strategy, seed=1, steps=2000, out=None, config=None, budget_ms=0.0):
     """Run one seeded match: house bots + your strategy.
+
+    The house bots are a market maker, noise traders and informed traders (the
+    only ones who know the hidden fair price).
 
     ``strategy`` may be a Strategy subclass or an instance. Returns a ``Result``.
     Pass ``out="match.jsonl"`` to also write the full canonical log.

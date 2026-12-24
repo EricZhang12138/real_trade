@@ -12,8 +12,8 @@
   <b>Backtest</b> — {{ result.matches }} match(es) vs the house bots (field of {{ result.field }}):
   mean pnl <b>{{ "%.0f"|format(result.mean_pnl) }}</b>
   · median {{ "%.0f"|format(result.median_pnl) }}
-  · win rate <b>{{ "%.0f"|format(result.win_rate * 100) }}%</b>
-  · profitable {{ "%.0f"|format(result.profitable * 100) }}%
+  · worst {{ result.worst_pnl }}
+  · profitable <b>{{ "%.0f"|format(result.profitable * 100) }}%</b>
  </div>
  <table style="margin-bottom:16px">
   <tr><th>seed</th><th>rank</th><th>position</th><th>pnl</th></tr>

@@ -73,6 +73,35 @@ inline Rng make_stream(std::uint64_t master, std::string_view name, std::uint64_
     return Rng(mix);
 }
 
+// SipHash-2-4 of one 64-bit word under the key (k0, k1). One-way: seeing the
+// result (and the word) does not give the key away, short of trying every key.
+inline std::uint64_t siphash24(std::uint64_t k0, std::uint64_t k1, std::uint64_t m) {
+    const auto rotl = [](std::uint64_t x, int k) { return (x << k) | (x >> (64 - k)); };
+    std::uint64_t v0 = k0 ^ 0x736F6D6570736575ULL, v1 = k1 ^ 0x646F72616E646F6DULL;
+    std::uint64_t v2 = k0 ^ 0x6C7967656E657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
+    const auto round = [&] {
+        v0 += v1; v1 = rotl(v1, 13); v1 ^= v0; v0 = rotl(v0, 32);
+        v2 += v3; v3 = rotl(v3, 16); v3 ^= v2;
+        v0 += v3; v3 = rotl(v3, 21); v3 ^= v0;
+        v2 += v1; v1 = rotl(v1, 17); v1 ^= v2; v2 = rotl(v2, 32);
+    };
+    const std::uint64_t len = 8ULL << 56;        // the final block: message length in the top byte
+    v3 ^= m;   round(); round(); v0 ^= m;
+    v3 ^= len; round(); round(); v0 ^= len;
+    v2 ^= 0xFF;
+    round(); round(); round(); round();
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
+// The seed of one participant's own random stream. A sandboxed strategy is
+// handed this number, so it must not lead back to the match seed: whoever has
+// the match seed can work out the hidden fair price (docs/hidden-price-design.md).
+// Every other stream stays inside the engine and uses make_stream.
+inline std::uint64_t agent_seed(std::uint64_t master, std::uint64_t id) {
+    return siphash24(master, fnv1a64("agent"), id);
+}
+inline Rng agent_stream(std::uint64_t master, std::uint64_t id) { return Rng(agent_seed(master, id)); }
+
 // Zero-mean integer noise with std ~= sigma, via sum of 12 uniforms
 // (Irwin-Hall). Integers only, no transcendental functions -> fully portable.
 inline std::int64_t noise(Rng& rng, std::int64_t sigma) {

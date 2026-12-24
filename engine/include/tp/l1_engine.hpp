@@ -29,8 +29,8 @@ class MatchLog;           // defined in tp/log.hpp
 // queue, and arrival time (not a seed shuffle) breaks priority ties. Single-
 // threaded and seed-reproducible.
 //
-// Each MarketTick advances the continuous fair and wakes every participant with
-// the fresh market data; the orders a participant emits are scheduled to reach
+// Each MarketTick advances the hidden fair and wakes every participant with
+// the fresh book and trades; the orders a participant emits are scheduled to reach
 // the matcher at wake_ts + feed_latency + its compute latency. A faster
 // participant's orders therefore arrive first and win queue priority / pick-offs.
 //
@@ -82,7 +82,6 @@ private:
     Market                              market_;
     EventQueue                          q_;
     std::vector<Rng>                    streams_;        // agent:<id>
-    std::vector<Rng>                    signal_rng_;     // signal:<id>
     Rng                                 wake_rng_;       // l1:wake (per-tick wake shuffle)
     Rng                                 deliver_rng_;    // l1:deliver (order among agents woken together)
     std::vector<Rng>                    arrival_rng_;    // l1:arrival:<id> (random_arrival agents)
@@ -97,7 +96,6 @@ private:
         int          wakes = 0;           // wake-ups so far this tick
     };
     std::vector<WakeState>              wake_;
-    std::vector<Price>                  signal_;         // latest tick's signal; never redrawn on a wake-up
     std::deque<std::vector<Trade>>      recent_;         // trades over the last recent_trades_k ticks
     std::vector<Trade>                  cur_trades_;     // trades since the last tick roll
     std::int64_t                        now_ = 0;        // current virtual time

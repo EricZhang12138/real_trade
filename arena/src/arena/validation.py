@@ -1,7 +1,8 @@
 """Upload validation — always runs the untrusted code *in the sandbox*.
 
 Probes load + one step against a synthetic book: the strategy must load, define
-a Strategy, and return a well-formed action within the per-step budget.
+a Strategy, and return a well-formed action within the per-step budget, without
+raising.
 """
 import os
 import tempfile
@@ -10,7 +11,7 @@ from .config import SANDBOX_BACKEND, STEP_TIMEOUT_S
 from .sandbox import get_sandbox
 
 _SYNTHETIC_OBS = {
-    "step": 0, "steps_remaining": 9, "signal": 10000, "position": 0, "cash": 0,
+    "step": 0, "steps_remaining": 9, "position": 0, "cash": 0,
     "bids": [[9990, 5]], "asks": [[10010, 5]], "own_orders": [], "recent_trades": [],
 }
 
@@ -19,13 +20,16 @@ def validate_file(path, sandbox=None):
     sb = sandbox or get_sandbox(SANDBOX_BACKEND, step_timeout=STEP_TIMEOUT_S)
     proc = sb.spawn(path)
     try:
-        proc.send({"type": "start", "seed": 1, "agent_id": 0,
-                   "config": {"num_steps": 10, "position_limit": 100,
-                              "signal_sigma": 50, "mu": 10000}})
+        proc.send({"type": "start", "rng_seed": 1, "agent_id": 0,
+                   "config": {"num_steps": 10, "position_limit": 100, "mu": 10000}})
         proc.send({"type": "step", "obs": _SYNTHETIC_OBS})
         reply = proc.recv()
         if not isinstance(reply, dict) or "orders" not in reply:
             return False, "strategy did not return a valid action"
+        if reply.get("error"):
+            # In a match a step that raises is just skipped, so a strategy that
+            # fails on every step would be accepted and then never trade.
+            return False, f"strategy raised on its first step: {str(reply['error'])[:200]}"
         return True, "ok"
     except TimeoutError:
         return False, "strategy exceeded the per-step time limit"

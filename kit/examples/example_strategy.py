@@ -1,32 +1,45 @@
 """Example strategy: a simple market maker.
 
-You post a two-sided quote around your signal (a noisy estimate of the hidden
-fair value) and earn the spread when others trade with you. You lean the quote
-against your inventory so you drift back toward flat and stay inside the
-position limit.
+Nobody tells you what the asset is worth. All you can see is the order book and
+the trades. This strategy takes the middle of everyone else's quotes as the
+market's current guess, posts a buy below it and a sell above it, and earns the
+difference when others trade with it. It leans its quotes against its own
+inventory, so it drifts back toward flat and stays inside the position limit.
 
 Why make instead of take? A taker pays the spread on every trade; a maker earns
-it. This simple maker already beats the house bots most of the time.
+it. The catch: some of the house traders know the real price. When your quote is
+on the wrong side of it, they are the ones who trade with you. Quote too tight
+and they take your money; quote too wide and nobody trades with you. Try
+``half_spread=10`` to see the first, ``half_spread=60`` to see the second.
 
-Ideas to improve it: tune ``half_spread`` / ``inventory_skew``, scale ``size``
-with your confidence, widen quotes when your inventory is large, or pull a side
-entirely when you're near the position limit.
+Ideas to improve it: tune ``half_spread`` / ``inventory_skew``, pull one side
+when you are near the position limit, or watch ``obs.recent_trades`` (each has
+``.aggressor``: was it a buyer or a seller who crossed?) and decide whether the
+book has already moved enough.
 """
 from tradingplayground import Strategy, Side
 
 
 class MarketMaker(Strategy):
-    def __init__(self, half_spread=35, size=5, inventory_skew=3):
+    def __init__(self, half_spread=25, size=5, inventory_skew=4):
         self.half_spread = half_spread
         self.size = size
         self.inventory_skew = inventory_skew
+
+    def on_start(self, config):
+        self.mid = config.mu            # the opening price, until the book says otherwise
 
     def on_step(self, obs):
         # Refresh: drop last step's quotes before re-posting.
         for order in obs.own_orders:
             self.cancel(order.id)
 
-        # Center quotes on your signal, shifted against your inventory.
-        ref = obs.signal - self.inventory_skew * obs.position
+        # The middle of everyone else's quotes. (obs.mid would include your own
+        # quotes, and you would end up chasing yourself.)
+        if obs.others_mid is not None:
+            self.mid = obs.others_mid
+
+        # Center your quotes on it, shifted against your inventory.
+        ref = self.mid - self.inventory_skew * obs.position
         self.limit(Side.BUY,  ref - self.half_spread, self.size)
         self.limit(Side.SELL, ref + self.half_spread, self.size)

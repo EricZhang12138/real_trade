@@ -13,19 +13,19 @@ L1Engine::L1Engine(MatchConfig cfg, L1Config l1,
       bots_(std::move(agents)),
       names_(std::move(names)),
       core_(cfg_),
-      market_(cfg_, make_stream(cfg_.seed, "market")) {
+      market_(Market::of(cfg_)) {
     const int n = static_cast<int>(bots_.size());
     core_.init_agents(n);
     wake_rng_ = make_stream(cfg_.seed, "l1:wake");
     deliver_rng_ = make_stream(cfg_.seed, "l1:deliver");
     latency_.assign(static_cast<std::size_t>(n), l1_.default_compute_latency_ns);
     wake_.resize(static_cast<std::size_t>(n));
-    signal_.resize(static_cast<std::size_t>(n));
     for (int a = 0; a < n; ++a) {
-        streams_.push_back(make_stream(cfg_.seed, "agent", static_cast<std::uint64_t>(a)));
-        signal_rng_.push_back(make_stream(cfg_.seed, "signal", static_cast<std::uint64_t>(a)));
+        streams_.push_back(agent_stream(cfg_.seed, static_cast<std::uint64_t>(a)));
         arrival_rng_.push_back(make_stream(cfg_.seed, "l1:arrival", static_cast<std::uint64_t>(a)));
         bots_[static_cast<std::size_t>(a)]->on_match_start(cfg_, a);
+        if (const Qty own = bots_[static_cast<std::size_t>(a)]->position_limit(); own > 0)
+            core_.set_position_limit(a, own);
         wake_[static_cast<std::size_t>(a)].mask = bots_[static_cast<std::size_t>(a)]->wake_mask();
     }
 }
@@ -44,7 +44,6 @@ Observation L1Engine::make_obs(AgentId a, const BookSnapshot& snap,
     obs.steps_remaining = cfg_.num_steps - tick_index_ - 1;
     obs.book = snap;
     obs.recent_trades = recent;
-    obs.signal = signal_[static_cast<std::size_t>(a)];
     obs.position = core_.state(a).position;
     obs.cash = core_.state(a).cash;
     obs.own_orders = core_.book().orders_of(a);
@@ -97,8 +96,8 @@ void L1Engine::run_tick(AgentId a, const Observation& obs) {
     if (!wake_[ai].pending.empty()) queue_deliver(a);     // events left over from before the tick
 }
 
-// A market tick: roll recent trades, advance the continuous fair, then wake every
-// participant with the fresh data. Everyone woken at this tick sees the same book
+// A market tick: roll recent trades, advance the hidden fair, then wake every
+// participant with the fresh book and trades. Everyone woken at this tick sees the same book
 // snapshot; each one's emitted orders are scheduled to reach the matcher at
 // now + feed_latency + its own compute latency.
 void L1Engine::on_tick(MatchLog* log) {
@@ -116,10 +115,6 @@ void L1Engine::on_tick(MatchLog* log) {
     const BookSnapshot snap = core_.book().snapshot();
     if (log) log->record_l1_tick(now_, fair, snap);
     const std::vector<Trade> recent = recent_trades();
-
-    for (int a = 0; a < n; ++a)
-        signal_[static_cast<std::size_t>(a)] =
-            fair + noise(signal_rng_[static_cast<std::size_t>(a)], cfg_.signal_sigma);
 
     std::vector<AgentId> order(static_cast<std::size_t>(n));
     for (int a = 0; a < n; ++a) order[static_cast<std::size_t>(a)] = a;

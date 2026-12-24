@@ -22,7 +22,10 @@ class RemoteStrategy(Strategy):
 
     def on_start(self, config):
         try:
-            msg = {"type": "start", "seed": int(config.seed),
+            # The sandbox gets the seed of its own random stream, not the match
+            # seed: with the match seed a strategy could work out the fair price.
+            msg = {"type": "start",
+                   "rng_seed": _core.agent_rng_seed(int(config.seed), int(self.agent_id)),
                    "agent_id": int(self.agent_id),
                    "config": config_to_dict(config)}
             if self.metered:

@@ -11,13 +11,18 @@
 //   l2b_race serve  [--ticks N] [--interval-ns N] [--seed S] [--snipers K]
 //                   [--order-port P] [--md-port P] [--quoter-delay-ns N]
 //                   [--cores receiver,matcher,sender,quoter]
-//   l2b_race client <host> <participant> [--delay-ns N] [--core C]
+//   l2b_race client <host> <participant> [--delay-ns N] [--core C] [--seed S]
 //                   [--order-port P] [--md-port P] [--token T]
 //
 // Default tokens are 1000+participant on both sides, so a demo needs no setup.
+//
+// The fair price is not on the feed. The quoter and the snipers are our own
+// informed bots: they are given the match seed (--seed, the same on both sides)
+// and follow the price themselves (FairFollower).
 
 #include "tp/l2b_engine.hpp"
 #include "tp/log.hpp"
+#include "tp/market.hpp"
 
 #include <algorithm>
 #include <cinttypes>
@@ -40,40 +45,44 @@ std::int64_t arg_i64(int argc, char** argv, const char* name, std::int64_t dflt)
 // Same reference bots as l2a_race, over TCP.
 class Quoter : public tp::L2bBot {
 public:
-    explicit Quoter(std::int64_t delay_ns) : delay_(delay_ns) {}
+    Quoter(const tp::MatchConfig& cfg, std::int64_t delay_ns) : fair_(cfg), delay_(delay_ns) {}
 
 protected:
     void on_accept(tp::OrderId oid, std::uint64_t) override { live_.push_back(oid); }
     void on_canceled(std::int64_t, tp::OrderId oid) override {
         live_.erase(std::remove(live_.begin(), live_.end(), oid), live_.end());
     }
-    void on_tick(const tp::TickMd& t) override {
+    void on_tick(const tp::TickMd&) override {
+        const tp::Price fair = fair_.next();
         if (delay_ > 0) busy_wait_ns(delay_);
         for (tp::OrderId id : live_) send_cancel(id);
         live_.clear();
-        send_limit(tp::Side::Buy, t.fair - 1, 1);
-        send_limit(tp::Side::Sell, t.fair + 1, 1);
+        send_limit(tp::Side::Buy, fair - 1, 1);
+        send_limit(tp::Side::Sell, fair + 1, 1);
     }
 
 private:
+    tp::FairFollower fair_;
     std::int64_t delay_;
     std::vector<tp::OrderId> live_;
 };
 
 class Sniper : public tp::L2bBot {
 public:
-    explicit Sniper(std::int64_t delay_ns) : delay_(delay_ns) {}
+    Sniper(const tp::MatchConfig& cfg, std::int64_t delay_ns) : fair_(cfg), delay_(delay_ns) {}
 
 protected:
     void on_tick(const tp::TickMd& t) override {
+        const tp::Price fair = fair_.next();
         if (delay_ > 0) busy_wait_ns(delay_);
-        if (t.ask_px > 0 && t.ask_px < t.fair) send_market(tp::Side::Buy, t.ask_qty);
-        if (t.bid_px > 0 && t.bid_px > t.fair) send_market(tp::Side::Sell, t.bid_qty);
+        if (t.ask_px > 0 && t.ask_px < fair) send_market(tp::Side::Buy, t.ask_qty);
+        if (t.bid_px > 0 && t.bid_px > fair) send_market(tp::Side::Sell, t.bid_qty);
     }
     void on_fill(const tp::FillMd&) override { ++fills_; }
     void on_end() override { std::printf("sniper done: %" PRId64 " fills\n", fills_); }
 
 private:
+    tp::FairFollower fair_;
     std::int64_t delay_;
     std::int64_t fills_ = 0;
 };
@@ -115,7 +124,7 @@ int serve(int argc, char** argv) {
     if (!eng.start()) { std::fprintf(stderr, "could not listen on %u/%u\n", l2.order_port, l2.md_port); return 1; }
     std::thread quoter([&] {
         if (cores[3] >= 0) tp::pin_this_thread(cores[3]);
-        Quoter q(d_quoter);
+        Quoter q(cfg, d_quoter);
         if (q.connect("127.0.0.1", l2.order_port, l2.md_port, 0, l2.tokens[0])) q.run();
     });
 
@@ -193,9 +202,11 @@ int client(int argc, char** argv) {
     const auto oport = static_cast<std::uint16_t>(arg_i64(argc, argv, "--order-port", 27601));
     const auto mport = static_cast<std::uint16_t>(arg_i64(argc, argv, "--md-port", 27602));
     const auto token = static_cast<std::uint64_t>(arg_i64(argc, argv, "--token", 1000 + p));
+    // The match seed, as given to serve: it is what lets this bot follow the price.
+    const auto seed = static_cast<std::uint64_t>(arg_i64(argc, argv, "--seed", 42));
 
     if (core >= 0) tp::pin_this_thread(core);
-    Sniper s(delay);
+    Sniper s(tp::default_config(seed), delay);
     if (!s.connect(host, oport, mport, p, token)) {
         std::fprintf(stderr, "connect/auth failed (%s:%u participant %d)\n", host, oport, p);
         return 1;
