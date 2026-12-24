@@ -65,6 +65,9 @@ remains is genuinely product/ops/legal:
       reaching the meter ([design](docs/sandbox-metering-design.md)): it reads text, so it is a filter, not a
       proof, and two tricks still work at run time without it. Re-running sampled `l1m` matches does not catch
       a strategy that cheats the same way twice. And the L2b deploy posture (TLS, kill-switch, DDoS).
+- [ ] **The sandbox image runs Python 3.12 or newer, the same as the web app.** The metered league only exists
+      there ([design](docs/sandbox-metering-design.md), D-S9). The app decides from its own Python, so an older
+      one inside the image would bring the gap back.
 - [ ] **Match seeds stay secret until the match is over.** Whoever has a seed can compute the hidden price
       ([design](docs/hidden-price-design.md), D-P10). The sandbox no longer gets it and the web app draws seeds at
       random; check that the deploy's logs, queue and admin pages don't show the seed of a match still running.

@@ -14,7 +14,7 @@ from tradingplayground import L1Config, default_config
 
 from . import scoring, validation
 from .config import (DEFAULT_LEAGUE, L1_FEED_NS, L1_HOUSE_COST_NS, L1_TICK_NS,
-                     LOGS_DIR, MATCH_STEPS, NS_PER_C_CALL, NS_PER_OPCODE,
+                     LEAGUES, LOGS_DIR, MATCH_STEPS, NS_PER_C_CALL, NS_PER_OPCODE,
                      PLAYERS_PER_MATCH, RECENT_TRADES_K, STEP_BUDGET_MS,
                      STRATEGIES_DIR)
 from .models import ACTIVE, Match, Participant, Strategy
@@ -113,6 +113,11 @@ def schedule_round(session, sandbox, round_seed=None, players_per_match=None, re
     """Run one round. Leave ``round_seed`` out for a real round: it is then drawn
     at random, so nobody can know a match's seed ahead of time. Pass one only to
     make a round repeatable (tests, the demo)."""
+    if league not in LEAGUES:
+        # On Python older than 3.12 that is the metered league: its meter cannot
+        # be trusted there (see config.METERED_LEAGUE_OK), so it does not run.
+        raise RuntimeError(f"the league {league!r} does not exist on this Python "
+                           f"({platform.python_version()}); leagues here: {', '.join(LEAGUES)}")
     if round_seed is None:
         round_seed = secrets.randbits(62)
     players_per_match = players_per_match or PLAYERS_PER_MATCH
