@@ -7,8 +7,8 @@ Dec 21, 2026 · Draft for sign-off
 > a random time in the tick, like noise. The timing model below is unchanged.
 
 > **Dec 24, 2026: the meter's defences were rebuilt** ([sandbox-metering-design.md](sandbox-metering-design.md)).
-> D-C5 below describes tripwires inside a measured call. Ten of twelve ways around them worked, so uploads are
-> now checked before they run and strategy code runs in one measured place only.
+> D-C5 below describes tripwires inside a measured call. Nineteen of twenty-three ways around them worked, so
+> uploads are now checked before they run and strategy code runs in one measured place only.
 
 Implements Tier **L1** from [execution-tiers-design.md](execution-tiers-design.md) §4. Builds on the Phase A
 seam: the shared `MatchCore::apply(ts, seq, msg)` (engine/include/tp/match_core.hpp) stays unchanged. This

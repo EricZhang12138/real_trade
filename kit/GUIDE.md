@@ -164,16 +164,25 @@ only a plain part of Python is accepted. `tp-run` warns you when a file would be
 
 - **Imports:** `tradingplayground` (`Strategy`, `Side`, `OrderType`), `math`, `itertools`, `heapq`, `bisect`, and by
   name: `deque`, `defaultdict`, `Counter`, `OrderedDict`, `namedtuple` (collections); `lru_cache`, `cache`, `reduce`,
-  `partial` (functools); `mean`, `median`, `stdev` and friends (statistics); `dataclass`, `field`; `Enum`,
-  `IntEnum`; the usual `typing` names. Nothing else.
-- **No attributes that start with two underscores**, except `__init__` and `__name__`. You can still define
+  `partial` (functools); `mean`, `median`, `stdev` and friends (statistics); `Enum`, `IntEnum`. Nothing else.
+- **No `typing`, no `dataclasses`.** Type hints work without an import: `list[int]`, `int | None`. For a small
+  record use `namedtuple`, or write the class by hand.
+- **Attribute names may not start with an underscore.** Write `self.mid`, not `self._mid`. The exceptions are
+  `__init__` and `__name__`, and a namedtuple's `_replace`, `_asdict`, `_make` and `_fields`. You can still define
   methods such as `__init__` or `__repr__` on your own classes.
+- **No `.format()` on text.** Use an f-string: `f"{px:>8}"`.
+- **In `match`, name the fields:** `case Point(x=a, y=b)`, not `case Point(a, b)`.
 - **Not available:** `eval`, `exec`, `compile`, `open`, `input`, `getattr`, `setattr`, `delattr`, `globals`,
-  `locals`, `vars`, `dir`.
+  `locals`, `vars`, `dir`, `async` and `await`.
+- **Save the file as plain UTF-8.**
 - **`print()` goes nowhere in the arena.** It still prints locally.
 - **If your code raises,** that callback is skipped and the match goes on. The match page shows how often it
   happened and what the first error said. On the metered league you are still billed for the work done before the
   error.
+- **On the metered league every callback costs a little before your code runs:** 2 µs on a small book, about 10 µs
+  on a full one. That is the observation being built, and it is the same for everyone.
+
+The reasons are in `docs/sandbox-metering-design.md`.
 
 `Side.BUY` is `0` and `Side.SELL` is `1`, both locally and in the arena, so `==`, `.name`, `.value` and `int(side)`
 behave the same in both.

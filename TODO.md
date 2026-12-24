@@ -1,7 +1,8 @@
 # TODO — the only live list
 
 Dec 24, 2026. Everything engine-side is built and green: all four execution tiers (L0, L1-metered, L2a, L2b),
-the arena with per-tier leagues, and tamper-resistant metering. **These are the only three open items.**
+the arena with per-tier leagues, and metering that is hardened but not proven (see the owner decision in
+item 3). **These are the only three open items.**
 Anything previously marked "open/deferred" in other docs is folded in here, done, or deliberately parked (see
 the end). Design docs point here instead of keeping their own lists.
 
@@ -61,13 +62,20 @@ remains is genuinely product/ops/legal:
 - [ ] Linux hosting running the **gVisor** sandbox (`TP_SANDBOX=gvisor`; guard fails closed, and prod now
       refuses to boot on the subprocess sandbox). Add a web container / ASGI server / TLS + reverse proxy
       (none exist yet; `docker-compose.yml` is Postgres-only).
-- [ ] **Security review** of the isolation (PRD gate). Include: the upload check that keeps a strategy from
-      reaching the meter ([design](docs/sandbox-metering-design.md)): it reads text, so it is a filter, not a
-      proof, and two tricks still work at run time without it. Re-running sampled `l1m` matches does not catch
-      a strategy that cheats the same way twice. And the L2b deploy posture (TLS, kill-switch, DDoS).
-- [ ] **The sandbox image runs Python 3.12 or newer, the same as the web app.** The metered league only exists
-      there ([design](docs/sandbox-metering-design.md), D-S9). The app decides from its own Python, so an older
-      one inside the image would bring the gap back.
+- [ ] **Owner decision: measure the metered league from outside the interpreter?** Today the meter sits in the
+      same Python process as the strategy, and what keeps a strategy away from it is a check on the source text
+      ([design](docs/sandbox-metering-design.md)). On Dec 24 five ways around that check were found in one day.
+      All are closed, but a text filter cannot be shown to be complete. The sound fix is to run the strategy's
+      Python inside something that counts for us (WebAssembly, for one): nothing the strategy does can change
+      that count, and built-ins get billed for what they really do (today `sum()` over 2,000 numbers is billed
+      72 times less than the same loop). Until then, do not put anything of value on the `l1m` board.
+- [ ] **Security review** of the isolation (PRD gate). Include the upload check and the six tricks that still
+      work at run time without it ([design](docs/sandbox-metering-design.md)), and the L2b deploy posture (TLS,
+      kill-switch, DDoS). Re-running sampled `l1m` matches does not catch a strategy that cheats the same way
+      twice.
+- [ ] **Build the sandbox image with the same Python as the web app, 3.12 or newer.** A sandbox on another
+      Python is now refused when it starts, so a mismatch shows up as every match failing, not as a quiet gap.
+      Not yet run under gVisor.
 - [ ] **Match seeds stay secret until the match is over.** Whoever has a seed can compute the hidden price
       ([design](docs/hidden-price-design.md), D-P10). The sandbox no longer gets it and the web app draws seeds at
       random; check that the deploy's logs, queue and admin pages don't show the seed of a match still running.
