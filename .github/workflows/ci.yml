@@ -65,8 +65,10 @@ jobs:
         run: ctest --test-dir engine/build --output-on-failure --timeout 600
 
   # Kit (nanobind extension) + the full arena suite. The Python matrix is not
-  # cosmetic: 3.10 runs the settrace meter path, 3.13 the sys.monitoring one —
-  # both halves of the metering (and its tamper tripwires) get exercised.
+  # cosmetic: 3.13 runs the meter the metered league uses (sys.monitoring). 3.10
+  # runs the older one (sys.settrace), which cannot bill work done while an
+  # object is cleaned up: there the arena must switch the metered league off,
+  # and the tests check that it does (docs/sandbox-metering-design.md, D-S9).
   python:
     strategy:
       fail-fast: false

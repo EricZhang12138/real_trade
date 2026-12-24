@@ -95,10 +95,13 @@ def main():
                                            players_per_match=2, repeats=2, steps=1500)
         total += len(created)
     print(f"  ran {total} l0 matches")
-    created = scheduler.schedule_round(session, sandbox, round_seed=200,
-                                       players_per_match=2, repeats=1, steps=600,
-                                       league="l1m")
-    print(f"  ran {len(created)} l1m (metered) matches")
+    if "l1m" in LEAGUES:
+        created = scheduler.schedule_round(session, sandbox, round_seed=200,
+                                           players_per_match=2, repeats=1, steps=600,
+                                           league="l1m")
+        print(f"  ran {len(created)} l1m (metered) matches")
+    else:
+        print("  no l1m (metered) league on this Python: it needs 3.12 or newer")
 
     for lg in LEAGUES:
         print(f"\nLeaderboard [{lg}]:")

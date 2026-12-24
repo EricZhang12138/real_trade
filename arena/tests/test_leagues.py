@@ -70,6 +70,25 @@ def main():
     s = setup()
     sb = SubprocessSandbox(step_timeout=30)
 
+    if sys.version_info < (3, 12):
+        # Before 3.12 the meter cannot bill work done while an object is cleaned
+        # up, so the arena has no metered league there (config.METERED_LEAGUE_OK).
+        print("test_no_metered_league_on_old_python")
+        from arena.config import LEAGUES
+        check(LEAGUES == ("l0",), f"only the unmetered league exists on this Python ({LEAGUES})")
+        try:
+            scheduler.schedule_round(s, sb, round_seed=11, players_per_match=2, repeats=1,
+                                     steps=50, league="l1m")
+            refused = False
+        except RuntimeError as e:
+            refused = "does not exist on this Python" in str(e)
+        check(refused, "asking for a metered round is refused, with the reason")
+        created = scheduler.schedule_round(s, sb, round_seed=12, players_per_match=2,
+                                           repeats=1, steps=200, league="l0")
+        check(len(created) == 1 and created[0].league == "l0", "an l0 round still runs")
+        print(f"\n{'PASS' if _fail == 0 else 'FAIL'} — {_fail} failed check(s)")
+        return 1 if _fail else 0
+
     print("test_l1m_round")
     created = scheduler.schedule_round(s, sb, round_seed=11, players_per_match=2,
                                        repeats=1, steps=400, league="l1m")

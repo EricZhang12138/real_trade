@@ -13,6 +13,11 @@ Two walls (docs/sandbox-metering-design.md):
   - the sandbox host never runs strategy code outside the meter, so everything
     the check lets through is billed.
 
+And one rule: the metered league needs Python 3.12 or newer. Before that, work
+done while a dropped object is cleaned up cannot be billed at all, so the arena
+has no metered league there. On such a Python this test shows the gap and
+checks that the league is switched off.
+
 Run: PYTHONPATH=arena/src python arena/tests/test_metering_forgery.py
 """
 import os
@@ -149,6 +154,33 @@ class S(Base):
         self.claim()
 """, True, True),
 
+    ("drop-local", "plain code: put an object in a variable, then drop it",
+     HEAD + """
+class Bomb:
+    def __del__(self):
+        heavy()
+class S(Base):
+    def on_md(self, obs):
+        x = Bomb()
+        x = None
+        self.claim()
+""", True, True),
+
+    ("drop-generator", "plain code: drop a generator whose `finally` does the work",
+     HEAD + """
+def gen():
+    try:
+        yield 1
+    finally:
+        heavy()
+class S(Base):
+    def on_md(self, obs):
+        g = gen()
+        next(g)
+        g = None
+        self.claim()
+""", True, True),
+
     ("cycle", "leave garbage the collector will find later, and do the work then",
      HEAD + """
 class Node:
@@ -196,6 +228,11 @@ class S(Base):
         self.claim()
 """, False, False),
 ]
+
+# Work done while a dropped object is cleaned up. Python older than 3.12 cannot
+# bill it (tracing is off at that moment), whatever the host does.
+NEEDS_PY312 = {"del-obs", "del-error", "drop-local", "drop-generator"}
+OLD_PYTHON = sys.version_info < (3, 12)
 
 OBS = {"step": 0, "steps_remaining": 9, "position": 0, "cash": 0,
        "bids": [[9990, 5]], "asks": [[10010, 5]], "own_orders": [], "recent_trades": []}
@@ -248,7 +285,10 @@ def test_forgeries():
         orders, cost, cheat, broke, paid = run(code, 70 if name in ("cycle", "gc-on") else 6)
         how = (f"forfeited ({cheat})" if cheat else f"host stopped ({broke})" if broke
                else f"{orders} orders, {cost:,} ns")
-        if must_hold:
+        if must_hold and OLD_PYTHON and name in NEEDS_PY312:
+            print(f"        {name}: at run time: {how}"
+                  f"{'' if paid else '  <- not billed on this Python; no metered league runs here'}")
+        elif must_hold:
             check(paid, f"{name}: at run time: {how}: no order without the work being billed")
         else:
             # Shown, not required: this is what the upload check is for.
@@ -301,8 +341,15 @@ def test_house_objects_lead_nowhere():
     check(not found, f"nothing dangerous within 4 attribute steps of what a strategy is handed {found[:3]}")
 
 
+def test_metered_league_needs_python_312():
+    from arena.config import LEAGUES, METERED_LEAGUE_OK
+    check(METERED_LEAGUE_OK == (not OLD_PYTHON) and ("l1m" in LEAGUES) == (not OLD_PYTHON),
+          f"Python {sys.version.split()[0]}: the metered league {'exists' if 'l1m' in LEAGUES else 'is switched off'}")
+
+
 def main():
-    for fn in (test_honest_strategy_pays, test_forgeries, test_house_objects_lead_nowhere):
+    for fn in (test_honest_strategy_pays, test_forgeries, test_house_objects_lead_nowhere,
+               test_metered_league_needs_python_312):
         print(fn.__name__)
         fn()
     print(f"\n{'PASS' if _fail == 0 else 'FAIL'} — {_fail} failed check(s)")

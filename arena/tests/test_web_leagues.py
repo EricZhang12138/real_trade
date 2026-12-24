@@ -27,7 +27,11 @@ def main():
         check(r.status_code == 200, f"GET {url} -> {r.status_code}")
 
     body = c.get("/leaderboard").text
-    check("league=l0" in body and "league=l1m" in body, "league tabs render on the leaderboard")
+    if sys.version_info >= (3, 12):
+        check("league=l0" in body and "league=l1m" in body, "league tabs render on the leaderboard")
+    else:   # no metered league before Python 3.12 (arena.config.METERED_LEAGUE_OK)
+        check("league=l0" in body and "league=l1m" not in body,
+              "only the unmetered league has a tab on this Python")
     body = c.get("/leaderboard/mm?league=l1m").text
     check("league=l0" in body, "MM board keeps the tabs when filtered")
 

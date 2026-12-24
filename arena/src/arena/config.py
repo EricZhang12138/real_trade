@@ -1,6 +1,7 @@
 """Arena settings (env-overridable). Dev defaults run entirely on this box."""
 import os
 import pathlib
+import sys
 
 # Deploy mode. Dev defaults are convenient but NOT safe for a public host; set
 # TP_ENV=prod to turn on the fail-closed checks in check_prod_config().
@@ -61,7 +62,16 @@ RECENT_TRADES_K = int(os.environ.get("TP_RECENT_TRADES_K", "10"))  # steps of tr
 # separate ratings — P&L is not comparable across different physics.
 #   l0  — lock-step round (speed-neutral)
 #   l1m — L1 virtual-time, METERED compute: the work on_md does is the latency
-LEAGUES = ("l0", "l1m")
+#
+# The metered league needs Python 3.12 or newer. Before 3.12 the meter is built
+# on sys.settrace, and the interpreter switches tracing off at the very moment
+# a dropped object is cleaned up. A strategy can do its thinking there
+# (`x = Thing(); x = None` with a __del__) and none of it is billed. Nothing
+# inside the process can change that; 3.12's sys.monitoring does not have the
+# problem. So on an older Python there is no metered league at all
+# (docs/sandbox-metering-design.md, D-S9). The sandbox must run the same Python.
+METERED_LEAGUE_OK = sys.version_info >= (3, 12)
+LEAGUES = ("l0", "l1m") if METERED_LEAGUE_OK else ("l0",)
 DEFAULT_LEAGUE = "l0"
 
 # l1m season knobs. Metering slows real time 10-50x, so the sandbox step

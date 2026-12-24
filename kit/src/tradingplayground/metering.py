@@ -24,6 +24,11 @@ suppresses nested events).
 
 Real-time overhead is large (every instruction fires a Python callback) —
 fine for match-sized runs; virtual time is unaffected.
+
+On Python older than 3.12 this is an estimate only: the interpreter switches
+tracing off while it cleans up a dropped object, so work done in a __del__ (or
+in a generator's ``finally`` when the generator is dropped) is not counted.
+The arena runs its metered league only on 3.12 or newer for that reason.
 """
 import sys
 
