@@ -31,8 +31,10 @@ in a generator's ``finally`` when the generator is dropped) is not counted.
 The arena runs its metered league only on 3.12 or newer for that reason.
 """
 import sys
+import types
 
 _USE_MONITORING = sys.version_info >= (3, 12)
+_FUNCTION, _METHOD = types.FunctionType, types.MethodType
 
 
 class OpcodeMeter:
@@ -103,10 +105,14 @@ if _USE_MONITORING:
 
     def _on_call(code, offset, callable_, arg0):
         m = _active
-        # Python callables carry __code__ (their instructions are already
-        # counted); everything else is a C call and pays the surcharge.
-        if m is not None and not hasattr(callable_, "__code__"):
-            m.c_calls += 1
+        # A Python function's instructions are counted as they run; anything
+        # else that is called pays the surcharge for a C call. Told apart by
+        # exact type: asking the object (hasattr) would run its own code here,
+        # where nothing is counted.
+        if m is not None:
+            kind = type(callable_)
+            if not (kind is _FUNCTION or (kind is _METHOD and type(callable_.__func__) is _FUNCTION)):
+                m.c_calls += 1
 
     def _ensure_registered():
         global _registered

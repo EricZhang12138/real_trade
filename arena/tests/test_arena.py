@@ -166,7 +166,57 @@ def test_errors_are_recorded():
           "nobody else is marked")
 
 
+def test_the_sandbox_runs_the_text_that_was_checked():
+    import subprocess
+    import types
+    from arena.config import STRATEGIES_DIR
+    from arena.sandbox import SandboxProc, write_source
+
+    # The file a match runs is written from the stored text every time, as
+    # UTF-8 bytes. A file left over under the same name does not survive.
+    st = types.SimpleNamespace(id=987654, version=1, code=GOOD + "# caf\u00e9\r\n")
+    stale = STRATEGIES_DIR / "strategy_987654_v1.py"
+    stale.write_text("raise SystemExit('a stale file ran')\n")
+    path = scheduler.strategy_file(st)
+    check(open(path, "rb").read() == st.code.encode("utf-8"),
+          "a strategy's file is rewritten from the stored text, byte for byte")
+
+    # A file that declares another encoding: refused at upload, and the sandbox
+    # would not read it that way in any case.
+    hidden = "# coding: unicode_escape\n" + GOOD + "# \\x0araise SystemExit('the hidden line ran')\n"
+    ok, why = validation.validate_code(hidden, SubprocessSandbox())
+    check(not ok and "UTF-8" in why, f"a file that declares another encoding is refused: {why}")
+    fd, p = tempfile.mkstemp(suffix=".py")
+    os.close(fd)
+    write_source(p, hidden)
+    ok, why = validation.validate_file(p, SubprocessSandbox())
+    os.unlink(p)
+    check(ok, f"and run directly, its hidden line stays a comment ({why})")
+
+    # A new sandbox says which Python it runs before it loads anything. A
+    # different one (or none) is refused.
+    def fake(first_line):
+        popen = subprocess.Popen([sys.executable, "-c", f"print({first_line!r}, flush=True); input()"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        try:
+            SandboxProc(popen, 5).expect_host(timeout=20)
+            return "accepted"
+        except RuntimeError as e:
+            return str(e)
+        finally:
+            popen.kill()
+            popen.wait()
+            popen.stdin.close()
+            popen.stdout.close()
+    said = fake('{"host":{"python":[3,9]}}')
+    check("3.9" in said and "must be the same" in said, f"a sandbox on another Python is refused: {said}")
+    check(fake("hello") == "the sandbox did not start", "so is one that does not introduce itself")
+    here = '{"host":{"python":[%d,%d]}}' % sys.version_info[:2]
+    check(fake(here) == "accepted", "one on this Python is accepted")
+
+
 def main():
+    print("test_the_sandbox_runs_the_text_that_was_checked"); test_the_sandbox_runs_the_text_that_was_checked()
     print("test_validation"); test_validation()
     print("test_match_seeds"); test_match_seeds()
     print("test_schedule_and_score"); test_schedule_and_score()

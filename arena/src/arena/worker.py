@@ -111,12 +111,12 @@ def run_one_match(players, config, sandbox, out_path="", budget_ms=0.0, report=N
     ``report`` (optional list): filled with per-player {name, cheat, failed}
     after the match, aligned with ``players``."""
     procs, strategies, names = [], [], []
-    for name, path in players:
-        proc = sandbox.spawn(path)
-        procs.append(proc)
-        strategies.append(RemoteStrategy(proc))
-        names.append(name)
     try:
+        for name, path in players:
+            proc = sandbox.spawn(path)
+            procs.append(proc)
+            strategies.append(RemoteStrategy(proc))
+            names.append(name)
         return _core.run_match_players(strategies, names, config, out_path, float(budget_ms))
     finally:
         _fill_report(report, names, strategies)
@@ -136,13 +136,13 @@ def run_one_l1_match(players, config, sandbox, latencies=None, l1=None,
     latency for that event. Pass a dict to set ``ns_per_opcode``/``ns_per_c_call``.
     """
     procs, strategies, names = [], [], []
-    for name, path in players:
-        proc = sandbox.spawn(path)
-        procs.append(proc)
-        strategies.append(RemoteStrategy(proc, metered=metered, wakes=True))
-        names.append(name)
     lats = list(latencies) if latencies is not None else [0] * len(players)
     try:
+        for name, path in players:
+            proc = sandbox.spawn(path)
+            procs.append(proc)
+            strategies.append(RemoteStrategy(proc, metered=metered, wakes=True))
+            names.append(name)
         return _core.run_l1_match_players(strategies, names, lats, config,
                                           l1 if l1 is not None else _core.L1Config(),
                                           out_path, float(budget_ms))

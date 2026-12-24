@@ -10,7 +10,7 @@ class WakeMaker(Strategy):
         self.mid = config.mu
         self.seen = 0
 
-    def _quote(self, obs, size=5):
+    def quote(self, obs, size=5):
         for o in obs.own_orders:
             self.cancel(o.id)
         if obs.others_mid is not None:
@@ -21,7 +21,7 @@ class WakeMaker(Strategy):
 
     def on_md(self, obs):
         self.lean = self.rng.below(5) - 2
-        self._quote(obs)
+        self.quote(obs)
         if obs.step % 10 == 0:
             self.limit(Side.BUY, 9000, 101)          # over the position limit: always refused
 
@@ -29,7 +29,7 @@ class WakeMaker(Strategy):
         for f in fills:
             self.lean += (-1 if f.side == Side.BUY else 1) * f.qty + f.order_id % 2
             self.lean += 1 if f.px > self.mid else 0
-        self._quote(obs)
+        self.quote(obs)
 
     def on_trade(self, obs, trades):
         new = [t for t in trades if t.seq > self.seen]
@@ -37,7 +37,7 @@ class WakeMaker(Strategy):
         bought = sum(t.qty for t in new if t.aggressor == Side.BUY)
         if bought >= 4 and trades[-1].px > self.mid:
             self.lean += 3
-            self._quote(obs, 4)
+            self.quote(obs, 4)
 
     def on_reject(self, obs, rejects):
         for r in rejects:

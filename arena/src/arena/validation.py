@@ -13,7 +13,7 @@ import tempfile
 from tradingplayground import policy
 
 from .config import SANDBOX_BACKEND, STEP_TIMEOUT_S
-from .sandbox import get_sandbox
+from .sandbox import get_sandbox, write_source
 
 # One resting order of the strategy's own and one public trade, so code that
 # reads their fields is exercised: [id, side, px, qty] and [seq, px, qty, aggressor].
@@ -26,7 +26,7 @@ _SYNTHETIC_OBS = {
 
 def validate_file(path, sandbox=None):
     sb = sandbox or get_sandbox(SANDBOX_BACKEND, step_timeout=STEP_TIMEOUT_S)
-    proc = sb.spawn(path)
+    proc = sb.spawn(path)      # raises if the sandbox itself is broken: not the uploader's fault
     try:
         proc.send({"type": "start", "rng_seed": 1, "agent_id": 0,
                    "config": {"num_steps": 10, "position_limit": 100, "mu": 10000}})
@@ -64,8 +64,7 @@ def validate_code(code, sandbox=None):
     fd, path = tempfile.mkstemp(suffix=".py")
     os.close(fd)
     try:
-        with open(path, "w") as f:
-            f.write(code)
+        write_source(path, code)
         return validate_file(path, sandbox)
     finally:
         os.unlink(path)
