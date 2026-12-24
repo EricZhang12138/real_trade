@@ -2,6 +2,10 @@
 
 Dec 14, 2026 · Draft for sign-off
 
+> **Dec 24, 2026: nobody is told the price any more** ([hidden-price-design.md](hidden-price-design.md)).
+> `obs.signal` is gone, so the `SignalTaker` below no longer runs. The example market maker quotes around
+> `obs.others_mid`. Trades show `.px`, `.qty`, `.aggressor`, `.seq`. The current API is in `kit/GUIDE.md`.
+
 Milestone 2 of the [PRD](../PRDs/Trading%20playground%20PRD.md): the Python strategy interface, a local
 runner, an example strategy, sample data, and a short guide. **Done when:** an outside tester writes a
 strategy that beats the house bots using only the guide. M2 is the cheap demand test *before* the arena.

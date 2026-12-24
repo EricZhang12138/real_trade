@@ -85,7 +85,7 @@
       <text class="cap" x="370" y="96" text-anchor="middle">single-threaded · integer-only replay path · same seed ⇒ same match</text>
 
       <!-- fair price panel -->
-      <g data-info="Fair price — a hidden integer value the market advances each step (RNG stream 'market'). Each agent sees signal = fair + noise. Final PnL settles every agent at cash + position × final fair.">
+      <g data-info="Fair price — a hidden integer value the market advances each step (RNG stream 'market'). No agent is told it; the informed house traders know it and trade it into the book. Final PnL settles every agent at cash + position × final fair.">
         <rect class="numwrap" x="283" y="114" width="174" height="78" rx="10"/>
         <text class="lbl" x="296" y="133">FAIR PRICE · HIDDEN</text>
         <text class="big" id="fairVal" x="296" y="170">1000</text>
@@ -95,7 +95,7 @@
 
       <!-- edges -->
       <path class="edge" d="M246,200 L300,250"/>
-      <text class="edgelbl" x="248" y="236">fair + signal</text>
+      <text class="edgelbl" x="248" y="236">fair (hidden)</text>
       <path class="edge bi" d="M440,250 L490,200"/>
       <text class="edgelbl" x="505" y="235">orders ⇄ trades</text>
       <path class="edge bi" d="M300,332 L248,388"/>
@@ -109,10 +109,10 @@
       <text class="edgelbl" x="612" y="283" text-anchor="middle">records</text>
 
       <!-- Market -->
-      <g id="nMkt" data-info="Market — advances a hidden fair price each step (RNG 'market'). Each agent's signal = fair + Gaussian noise (RNG 'signal·a'), so everyone sees a slightly different estimate.">
+      <g id="nMkt" data-info="Market — advances a hidden fair price each step (RNG 'market'), a random walk. Players are never sent it or any estimate of it: they see only the book and the trades.">
         <rect class="box" x="70" y="130" width="176" height="70" rx="11"/>
         <text class="title" x="158" y="162" text-anchor="middle">Market</text>
-        <text class="cap" x="158" y="179" text-anchor="middle">fair price + per-agent signal</text>
+        <text class="cap" x="158" y="179" text-anchor="middle">hidden fair price</text>
       </g>
 
       <!-- Order book -->
@@ -137,10 +137,10 @@
       </g>
 
       <!-- Seeded RNG -->
-      <g id="nRng" data-info="Seeded RNG — one PRNG seeded from the match seed, split into named sub-streams: market, signal·a, agent·a, match:shuffle. Independent streams mean the same seed reproduces the match bit-for-bit.">
+      <g id="nRng" data-info="Seeded RNG — one PRNG seeded from the match seed, split into named sub-streams: market, agent·a, match:shuffle. Independent streams mean the same seed reproduces the match bit-for-bit.">
         <rect class="box" x="490" y="388" width="176" height="74" rx="11"/>
         <text class="title" x="578" y="416" text-anchor="middle">Seeded RNG</text>
-        <text class="mono" x="578" y="435" text-anchor="middle">market · signal · agent · shuffle</text>
+        <text class="mono" x="578" y="435" text-anchor="middle">market · agent · shuffle</text>
       </g>
 
       <!-- Match log -->
@@ -222,8 +222,8 @@
     if (animating) return;
     animating = true;
     timers = [
-      setTimeout(()=>{ pulse(nEls.nRng); begin('tkRng'); say('① <b>seed</b> — named RNG sub-streams: market · signal · agent · shuffle'); }, 0),
-      setTimeout(()=>{ pulse(nEls.nMkt); stepFair(); begin('tkMkt'); say('② <b>market advances</b> → fair = ' + fair + ' (each agent sees fair + noise)'); }, 650),
+      setTimeout(()=>{ pulse(nEls.nRng); begin('tkRng'); say('① <b>seed</b> — named RNG sub-streams: market · agent · shuffle'); }, 0),
+      setTimeout(()=>{ pulse(nEls.nMkt); stepFair(); begin('tkMkt'); say('② <b>market advances</b> → fair = ' + fair + ' (hidden: no agent is told)'); }, 650),
       setTimeout(()=>{ pulse(nEls.nPart); begin('tkObs'); say('③ <b>observe → act</b> — each agent turns its obs into orders / cancels'); }, 1300),
       setTimeout(()=>{ begin('tkAct'); }, 1650),
       setTimeout(()=>{ pulse(nEls.nBook); begin('tkOrd'); say('④ <b>match</b> — seeded shuffle, then price-time priority → trades + rejects'); }, 2050),

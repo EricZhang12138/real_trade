@@ -2,6 +2,10 @@
 
 Dec 21, 2026 · Draft for sign-off
 
+> **Dec 24, 2026: nobody is told the price any more** ([hidden-price-design.md](hidden-price-design.md)). There
+> is no `signal` on a tick, the house quoter does not requote around one, and informed traders' orders land at
+> a random time in the tick, like noise. The timing model below is unchanged.
+
 Implements Tier **L1** from [execution-tiers-design.md](execution-tiers-design.md) §4. Builds on the Phase A
 seam: the shared `MatchCore::apply(ts, seq, msg)` (engine/include/tp/match_core.hpp) stays unchanged. This
 spec replaces L0's lock-step round + shuffle with a **virtual-time, event-driven driver**, and makes the

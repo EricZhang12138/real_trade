@@ -119,7 +119,7 @@
     <!-- core subsystems -->
     <rect class="b-mech" x="292" y="198" width="186" height="52" rx="10"/>
     <text class="t2" x="385" y="221" text-anchor="middle">Market</text>
-    <text class="cap" x="385" y="238" text-anchor="middle">fair price + per-agent signal</text>
+    <text class="cap" x="385" y="238" text-anchor="middle">hidden fair price</text>
 
     <rect class="b-mech" x="532" y="198" width="186" height="52" rx="10"/>
     <text class="t2" x="625" y="221" text-anchor="middle">Order Book</text>
@@ -139,7 +139,7 @@
 
     <!-- internal flows -->
     <path class="edge" d="M385,250 L432,292"/>
-    <text class="lbl" x="360" y="276" text-anchor="middle">fair + signal</text>
+    <text class="lbl" x="360" y="276" text-anchor="middle">fair (hidden)</text>
     <path class="edge bi" d="M592,292 L612,250"/>
     <text class="lbl" x="658" y="274" text-anchor="middle">orders ⇄ trades</text>
     <path class="edge bi" d="M432,356 L398,400"/>
@@ -209,7 +209,7 @@
     <ellipse class="store" cx="835" cy="120" rx="65" ry="8"/>
     <text class="t2" x="835" y="146" text-anchor="middle">Match log</text><text class="cap" x="835" y="161" text-anchor="middle">record</text>
 
-    <path class="edge" d="M160,149 L215,149"/><text class="lbl" x="187" y="140" text-anchor="middle">fair+signal</text>
+    <path class="edge" d="M160,149 L215,149"/><text class="lbl" x="187" y="140" text-anchor="middle">fair</text>
     <path class="edge" d="M345,149 L400,149"/><text class="lbl" x="372" y="140" text-anchor="middle">Observation</text>
     <path class="edge" d="M530,149 L585,149"/><text class="lbl" x="557" y="140" text-anchor="middle">Action</text>
     <path class="edge" d="M715,149 L770,149"/><text class="lbl" x="742" y="140" text-anchor="middle">trades</text>
@@ -348,8 +348,8 @@
     <div class="card l-mech"><span class="badge">Mechanism</span>
       <h3>Market</h3>
       <div class="file">market.hpp</div>
-      <div class="role">Hidden fair price as a bounded mean-reverting process; emits an independent noisy signal per agent. All fixed-point.</div>
-      <div class="kv"><b>Keeps MM &amp; signal-trading viable</b> by keeping price in a band</div>
+      <div class="role">Hidden fair price: a random walk inside a band. No player is sent it or any estimate of it; informed house traders trade it into the book. All fixed-point.</div>
+      <div class="kv"><b>Settles everyone at the end:</b> cash + position × final fair</div>
     </div>
     <div class="card l-mech"><span class="badge">Mechanism</span>
       <h3>Order Book</h3>
@@ -361,12 +361,12 @@
       <h3>Participants (Agent contract)</h3>
       <div class="file">agent.hpp · bots.hpp</div>
       <div class="role">The boundary every player plugs into — plain serializable <code>Observation</code> → <code>Action</code>, no engine pointers. House bots and Python strategies both implement it.</div>
-      <div class="kv"><b>Built-in:</b> quoting market maker + noise traders</div>
+      <div class="kv"><b>Built-in:</b> market maker, noise traders, and informed traders (the only ones who know the fair price)</div>
     </div>
     <div class="card l-found"><span class="badge">Foundation</span>
       <h3>Seeded RNG</h3>
       <div class="file">rng.hpp · types.hpp</div>
-      <div class="role">The determinism source: one portable PRNG, our own integer distribution sampling, and named independent sub-streams (market, signal, agent, shuffle) off the master seed.</div>
+      <div class="role">The determinism source: one portable PRNG, our own integer distribution sampling, and named independent sub-streams (market, agent, shuffle) off the master seed.</div>
       <div class="kv"><b>Guarantees:</b> same seed ⇒ identical match on any OS</div>
     </div>
     <div class="card l-mech"><span class="badge">Output store</span>
@@ -395,7 +395,7 @@
       <h3>Strategy API</h3>
       <div class="file">tradingplayground/strategy.py</div>
       <div class="role">Subclass <code>Strategy</code>, implement <code>on_step(obs)</code>, queue with <code>self.limit / market / cancel</code>. <code>self.rng</code> gives deterministic randomness.</div>
-      <div class="kv"><b>obs:</b> signal, position, best bid/ask/mid, book, own orders, trades</div>
+      <div class="kv"><b>obs:</b> position, best bid/ask/mid, book, own orders, trades (no price signal)</div>
     </div>
     <div class="card l-kit"><span class="badge">Local runner</span>
       <h3>tp-run · run_match</h3>
@@ -406,7 +406,7 @@
     <div class="card l-kit"><span class="badge">Kit content</span>
       <h3>Example · guide · data</h3>
       <div class="file">examples/ · GUIDE.md · data/</div>
-      <div class="role">A market-maker example that beats the house bots (~100% profitable), the one-page guide a tester uses alone, and a sample JSONL log with <code>data.load()</code> for offline research.</div>
+      <div class="role">A market-maker example that makes money in every test match (nobody is told the price), the one-page guide a tester uses alone, and a sample JSONL log with <code>data.load()</code> for offline research.</div>
       <div class="kv"><b>Lesson baked in:</b> making earns the spread, taking pays it</div>
     </div>
   </div>

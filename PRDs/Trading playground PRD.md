@@ -53,9 +53,9 @@ Version 1 has eight parts. The simulator core (matching engine, order book and m
 
 | Area | Requirement |
 | --- | --- |
-| Market simulation | One invented asset per match. A hidden fair price follows a seeded random process. Each strategy gets its own noisy signal of that price. House bots (one quoting bot, several random traders) supply order flow. Positions settle at the final fair price. Each strategy has a position limit. |
+| Market simulation | One invented asset per match. A hidden fair price follows a seeded random process. No strategy is told the price or any estimate of it (changed Dec 24, 2026; it used to get a private noisy signal). House bots (one market maker, several random traders, and informed traders who know the price and trade it into the book) supply order flow. Positions settle at the final fair price. Each strategy has a position limit. |
 | Matching engine | Limit and market orders, cancels, partial fills, price-time priority. Matches run in steps: every strategy sees the same book each step, and orders are processed in a seeded random order. |
-| Strategy interface | A Python class with one method called each step. It receives the order book, recent trades, its own position, cash and signal. It returns orders and cancels. Each step has a time and memory limit. |
+| Strategy interface | A Python class with one method called each step. It receives the order book, recent trades, its own position and cash. It returns orders and cancels. Each step has a time and memory limit. |
 | Local runner | The arena's simulator, shipped as a prebuilt package for Windows, Mac and Linux, running offline against the house bots. Outputs profit and a full log. |
 | Datasets | Logs of past matches (book snapshots and trades) available to download for research. |
 | Arena | Upload and validation. Each strategy runs isolated, with no network access and capped resources. A scheduler runs many seeded matches per strategy per day. |
@@ -112,7 +112,7 @@ Risks:
 Open questions:
 
 - [ ] Is Python the only strategy language for version 1?
-- [ ] Market rules: the fair price process, signal noise, bot behaviour, match length and strategies per match.
+- [ ] Market rules: the fair price process, bot behaviour, match length and strategies per match.
 - [ ] How do Python strategies connect to the C++ core: an in-process binding, or a separate process with a message protocol?
 - [ ] Targets for the four success measures.
 - [ ] Dates and who builds each milestone.
