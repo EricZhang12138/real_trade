@@ -1,7 +1,7 @@
 // Phase E acceptance harness: the L2a race, but the snipers come in over TCP.
 //
-//   serve  — runs the engine + gateway on this box, with the quoter local
-//            (shm). Waits for the remote snipers, runs the match, prints the
+//   serve  — runs the engine on this box, plus our own quoter, which connects
+//            over TCP like everyone else. Waits for the snipers, runs the match, prints the
 //            same attempts/wins/tick-to-trade table as l2a_race, verifies the
 //            tape replays bit-identically.
 //   client — runs one sniper that connects to a serve instance. Run it on the
@@ -10,12 +10,13 @@
 // Usage:
 //   l2b_race serve  [--ticks N] [--interval-ns N] [--seed S] [--snipers K]
 //                   [--order-port P] [--md-port P] [--quoter-delay-ns N]
+//                   [--cores receiver,matcher,sender,quoter]
 //   l2b_race client <host> <participant> [--delay-ns N] [--core C]
 //                   [--order-port P] [--md-port P] [--token T]
 //
 // Default tokens are 1000+participant on both sides, so a demo needs no setup.
 
-#include "tp/l2b_gateway.hpp"
+#include "tp/l2b_engine.hpp"
 #include "tp/log.hpp"
 
 #include <algorithm>
@@ -36,8 +37,8 @@ std::int64_t arg_i64(int argc, char** argv, const char* name, std::int64_t dflt)
     return dflt;
 }
 
-// Same reference bots as l2a_race — the quoter on shm, the sniper over TCP.
-class Quoter : public tp::L2aBot {
+// Same reference bots as l2a_race, over TCP.
+class Quoter : public tp::L2bBot {
 public:
     explicit Quoter(std::int64_t delay_ns) : delay_(delay_ns) {}
 
@@ -93,47 +94,49 @@ int serve(int argc, char** argv) {
 
     tp::MatchConfig cfg = tp::default_config(seed);
     cfg.position_limit = 1'000'000;
-    tp::L2aConfig l2;
-    l2.shm_prefix = "/tp_l2b";
+    int cores[4] = {-1, -1, -1, -1};
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::strcmp(argv[i], "--cores") == 0)
+            std::sscanf(argv[i + 1], "%d,%d,%d,%d", &cores[0], &cores[1], &cores[2], &cores[3]);
+
+    tp::L2bConfig l2;
     l2.tick_interval_ns = interval;
     l2.num_ticks = ticks;
     l2.drain_ns = 20'000'000;
+    l2.order_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--order-port", 27601));
+    l2.md_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--md-port", 27602));
+    l2.receive_core = cores[0];
+    l2.send_core = cores[2];
+    for (int i = 0; i < n; ++i) l2.tokens.push_back(1000 + static_cast<std::uint64_t>(i));
     std::vector<std::string> names = {"quoter"};
     for (int i = 1; i < n; ++i) names.push_back("net-" + std::to_string(i));
 
-    tp::L2aEngine eng(cfg, l2, names);
-    if (!eng.valid()) { std::fprintf(stderr, "shm setup failed\n"); return 1; }
-
-    tp::L2bConfig gw;
-    gw.order_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--order-port", 47601));
-    gw.md_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--md-port", 47602));
-    for (int i = 0; i < n; ++i) gw.tokens.push_back(1000 + static_cast<std::uint64_t>(i));
-    for (int i = 1; i < n; ++i) gw.bridge.push_back(i);   // quoter stays local/shm
-    tp::L2bGateway gate(l2, gw, n);
-    if (!gate.valid() || !gate.start()) { std::fprintf(stderr, "gateway failed\n"); return 1; }
+    tp::L2bEngine eng(cfg, l2, names);
+    if (!eng.start()) { std::fprintf(stderr, "could not listen on %u/%u\n", l2.order_port, l2.md_port); return 1; }
+    std::thread quoter([&] {
+        if (cores[3] >= 0) tp::pin_this_thread(cores[3]);
+        Quoter q(d_quoter);
+        if (q.connect("127.0.0.1", l2.order_port, l2.md_port, 0, l2.tokens[0])) q.run();
+    });
 
     std::printf("waiting for %d sniper(s) on ports %u/%u (participants 1..%d)...\n",
-                snipers, gw.order_port, gw.md_port, n - 1);
+                snipers, l2.order_port, l2.md_port, n - 1);
     std::fflush(stdout);
-    if (!gate.wait_ready(120'000)) { std::fprintf(stderr, "clients never connected\n"); return 1; }
-
-    // Spawn the local quoter only once everyone is here: before the match
-    // there is no feed traffic, so an earlier spawn would need an unbounded
-    // idle wait (and an early serve exit would terminate on the joinable
-    // thread). In a live match ticks arrive every interval, so 10 s of silence
-    // means the engine is gone — exit rather than spin forever.
-    std::thread quoter([&] {
-        Quoter q(d_quoter);
-        if (q.connect(l2, 0)) q.run(10'000'000'000LL);
-    });
+    if (!eng.wait_ready(120'000)) {
+        std::fprintf(stderr, "clients never connected\n");
+        eng.stop();                 // closes the quoter's connection, so its run() returns
+        quoter.join();
+        return 1;
+    }
     std::printf("all connected — running %" PRId64 " ticks x %" PRId64 " ns\n", ticks, interval);
     std::fflush(stdout);
 
+    if (cores[1] >= 0) tp::pin_this_thread(cores[1]);
     tp::MatchLog live_log;
     tp::L2aTape tape;
     const tp::MatchResult res = eng.run(&live_log, &tape);
+    eng.stop();
     quoter.join();
-    gate.stop();
 
     // Instrumented tape re-run: attribute post-tick market orders per agent.
     struct St { std::int64_t attempts = 0, wins = 0; std::vector<std::int64_t> t2t; };
@@ -174,8 +177,10 @@ int serve(int argc, char** argv) {
     tp::MatchLog replay_log;
     tp::l2a_replay(cfg, names, tape, &replay_log);
     const bool ok = replay_log.hash() == live_log.hash();
-    std::printf("\ntape: %zu events · replay %s · md dropped %" PRIu64 "\n",
-                tape.events.size(), ok ? "IDENTICAL" : "MISMATCH", eng.md_dropped());
+    std::printf("\ntape: %zu events · replay %s · %" PRIu64 " messages read too late to sort\n",
+                tape.events.size(), ok ? "IDENTICAL" : "MISMATCH", eng.late());
+    for (int a = 0; a < n; ++a)
+        if (eng.cut_off(a)) std::printf("%s was cut off for falling behind\n", names[static_cast<std::size_t>(a)].c_str());
     return ok ? 0 : 1;
 }
 
@@ -185,8 +190,8 @@ int client(int argc, char** argv) {
     const int p = std::atoi(argv[3]);
     const std::int64_t delay = arg_i64(argc, argv, "--delay-ns", 0);
     const int core = static_cast<int>(arg_i64(argc, argv, "--core", -1));
-    const auto oport = static_cast<std::uint16_t>(arg_i64(argc, argv, "--order-port", 47601));
-    const auto mport = static_cast<std::uint16_t>(arg_i64(argc, argv, "--md-port", 47602));
+    const auto oport = static_cast<std::uint16_t>(arg_i64(argc, argv, "--order-port", 27601));
+    const auto mport = static_cast<std::uint16_t>(arg_i64(argc, argv, "--md-port", 27602));
     const auto token = static_cast<std::uint64_t>(arg_i64(argc, argv, "--token", 1000 + p));
 
     if (core >= 0) tp::pin_this_thread(core);

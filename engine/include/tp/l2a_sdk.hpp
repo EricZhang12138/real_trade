@@ -45,7 +45,8 @@ public:
 
     // Busy-poll until the end-of-match MD. Acks drain before each feed event,
     // so on_tick always sees the freshest private state. Returns true on a
-    // clean End; false if idle_timeout_ns (> 0) passed with no feed progress —
+    // clean End; false if the connection was lost (L2b: also when the exchange cut
+    // you off for falling behind) or idle_timeout_ns (> 0) passed with no feed —
     // the liveness escape for a crashed sequencer, without which a bot would
     // busy-burn its pinned core forever (End can never arrive).
     bool run(std::int64_t idle_timeout_ns = 0) {
@@ -55,6 +56,7 @@ public:
         for (;;) {
             drain_acks();
             if (!c_.poll_md(md)) {
+                if (c_.closed()) return false;
                 if (idle_timeout_ns > 0 && clk.now_ns() - last_progress > idle_timeout_ns)
                     return false;
                 continue;

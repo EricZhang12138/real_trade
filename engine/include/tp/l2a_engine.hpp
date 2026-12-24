@@ -6,15 +6,13 @@
 #include "tp/broadcast_log.hpp"
 #include "tp/clock.hpp"
 #include "tp/config.hpp"
+#include "tp/heap_ring.hpp"
+#include "tp/l2_match.hpp"
 #include "tp/l2a_wire.hpp"
-#include "tp/market.hpp"
-#include "tp/match_core.hpp"
 #include "tp/shm.hpp"
 #include "tp/spsc_ring.hpp"
 
 namespace tp {
-
-class MatchLog; // defined in tp/log.hpp
 
 // Real-time knobs for L2a. Market model, risk limits and fees still come from
 // MatchConfig; this governs timing, transport sizing and shm naming. The
@@ -35,32 +33,6 @@ struct L2aConfig {
     std::string participant_name(int i) const { return shm_prefix + "_p" + std::to_string(i); }
 };
 
-// The recorded match: every market tick (with the fair the seeded market
-// produced at that wall-clock moment) and every sequenced inbound message,
-// in authoritative (ts, seq) order. Real timing cannot be regenerated from a
-// seed, so THIS is what reproduces an L2a match (tiers design section 8):
-// l2a_replay() feeds it back through a fresh MatchCore and must re-produce a
-// bit-identical tape hash.
-struct L2aTapeEvent {
-    bool         is_tick = false;
-    std::int64_t ts = 0;
-    Price        fair = 0;  // tick only
-    SeqMsg       msg{};     // apply only
-    std::uint64_t tag = 0;  // apply only: the sender's OrderWire.tag. Tooling only, never hashed.
-};
-struct L2aTape {
-    std::vector<L2aTapeEvent> events;
-};
-
-// One entry of the single ordered stream between the two halves of the engine.
-struct alignas(64) Arrival {
-    enum class Kind : std::int32_t { Order, Tick, End };
-    Kind         kind = Kind::Order;
-    std::int32_t agent = 0;   // Order only
-    std::int64_t ts = 0;      // the authoritative stamp
-    OrderWire    w{};         // Order only
-};
-
 // Tier L2a driver: real wall-clock. The third sibling on the MatchCore seam —
 // same core, book, market model and tape as L0/L1; what changes is the clock
 // (HwClock) and the transport (shm rings in, shm broadcast out).
@@ -69,8 +41,8 @@ struct alignas(64) Arrival {
 //   watcher — only looks at the order rings and the clock. It stamps each
 //             message the moment it shows up and appends it to one ordered
 //             stream. Ticks are stamped into the same stream.
-//   matcher — the thread that calls run(). Takes the stream in order: applies,
-//             tapes, acks, broadcasts. However long that takes, it can no
+//   matcher — the thread that calls run(). Takes the stream in order (L2Match):
+//             applies, tapes, acks, broadcasts. However long that takes, it can no
 //             longer make two orders look simultaneous.
 //
 // Nothing blocks on a participant: full ack rings drop acks, the broadcast log
@@ -78,7 +50,7 @@ struct alignas(64) Arrival {
 // Two messages seen in the same pass (tens of ns) are a true tie; each pass
 // starts at a random ring in a random direction so ties are pairwise 50/50 —
 // plain rotation is not (see watch()).
-class L2aEngine {
+class L2aEngine : private L2Sink {
 public:
     // Creates the shm regions; participants may attach as soon as this
     // returns. The engine is the owner — regions unlink when it destructs.
@@ -104,23 +76,18 @@ public:
     MatchResult run(MatchLog* log = nullptr, L2aTape* tape = nullptr);
 
     // White-box for tests / tooling.
-    const std::vector<Price>& fair_trace() const { return fair_trace_; }
-    const OrderBook&          book() const { return core_.book(); }
-    const AgentState&         state(AgentId a) const { return core_.state(a); }
+    const std::vector<Price>& fair_trace() const { return match_.fair_trace(); }
+    const OrderBook&          book() const { return match_.core().book(); }
+    const AgentState&         state(AgentId a) const { return match_.core().state(a); }
 
 private:
     void watch(SpscRing<Arrival> out, std::int64_t t0);   // the watcher thread
-    void emit_tick(MatchLog* log, L2aTape* tape, std::int64_t now);
-    void apply_msg(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std::int64_t ts);
-    void push_md(const MdWire& m);   // reserves the final slot for End
-    MatchResult finish(MatchLog* log, Price final_fair);
+    void ack(AgentId to, const AckWire& k) override;
+    void md(const MdWire& m) override;   // reserves the final slot for End
 
-    MatchConfig cfg_;
     L2aConfig   l2_;
-    std::vector<std::string> names_;
     int         n_ = 0;
-    MatchCore   core_;
-    Market      market_;
+    L2Match     match_;
     HwClock     clk_;
 
     ShmRegion                md_region_;
@@ -130,14 +97,9 @@ private:
     std::vector<SpscRing<AckWire>>   ack_;  // producer side
     bool valid_ = false;
 
-    Seq                 next_seq_ = 1;
     std::uint64_t       md_dropped_ = 0;
     std::uint64_t       tied_passes_ = 0;    // watcher's; read after run()
     std::uint64_t       stream_stalls_ = 0;  // watcher's; read after run()
-    std::vector<Price>  fair_trace_;
-    std::vector<Trade>        trades_;   // scratch, kept warm across applies
-    std::vector<RejectRecord> rejects_;
-    std::vector<OrderId>      stp_;      // scratch: STP-dropped resting orders
 };
 
 // Participant-side transport: attach to the regions the sequencer created,
@@ -155,6 +117,7 @@ public:
         return true;
     }
     bool poll_ack(AckWire& out) { return acks_.try_pop(out); }
+    bool closed() const { return false; }   // shared memory has no connection to lose
 
 private:
     ShmRegion            md_region_;
@@ -165,12 +128,5 @@ private:
     std::uint64_t        cursor_ = 0;
     bool valid_ = false;
 };
-
-// Re-run a recorded match through a fresh MatchCore, re-recording the
-// canonical log. Deterministic: same tape -> same hash, which must equal the
-// live run's hash. `names` must match the live run (they shape the result
-// record).
-MatchResult l2a_replay(const MatchConfig& cfg, const std::vector<std::string>& names,
-                       const L2aTape& tape, MatchLog* log = nullptr);
 
 } // namespace tp

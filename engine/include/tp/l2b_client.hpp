@@ -4,6 +4,7 @@
 #include <utility>
 
 #include <arpa/inet.h>
+#include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -115,7 +116,10 @@ struct Frame {
         if (closed || fd < 0) return false;
         const ssize_t k = ::recv(fd, buf + have, sizeof(buf) - static_cast<std::size_t>(have),
                                  MSG_DONTWAIT);
-        if (k == 0) { closed = true; return false; }
+        if (k == 0 || (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            closed = true;
+            return false;
+        }
         if (k > 0) have += static_cast<int>(k);
         if (have < 64) return false;
         std::memcpy(out, buf, 64);
@@ -151,6 +155,7 @@ public:
     bool send(const OrderWire& w) { return ofd_ >= 0 && net::write_full(ofd_, &w, 64); }
     bool poll_md(MdWire& out) { return mbuf_.pull(mfd_, &out); }
     bool poll_ack(AckWire& out) { return obuf_.pull(ofd_, &out); }
+    bool closed() const { return mbuf_.closed; }   // the feed is gone: nothing more will come
 
 private:
     static int open_session(const char* host, std::uint16_t port, int kind, int participant,

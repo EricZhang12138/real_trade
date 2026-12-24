@@ -18,8 +18,9 @@ add_library(tp_core
   src/match_core.cpp
   src/engine.cpp
   src/l1_engine.cpp
+  src/l2_match.cpp
   src/l2a_engine.cpp
-  src/l2b_gateway.cpp
+  src/l2b_engine.cpp
   src/config.cpp
 )
 target_include_directories(tp_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

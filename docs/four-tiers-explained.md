@@ -222,42 +222,40 @@ bit-identically.
 
 ## 5 · L2b — Real time, they host: the wire is the edge
 
-*The rose tab.* The same engine, tape and physics as L2a — with the doorway swapped for a network gateway,
-and the fairness promise deliberately **inverted**: your hardware, your network, your problem. This is the
-tier that works like a real exchange.
+*The rose tab.* The same matching, tape and physics as L2a, but players connect over a network, and the fairness
+promise is deliberately **inverted**: your hardware, your network, your problem. This is the tier that works like a
+real exchange.
 
 ```
-  your box                              league host
-  C++ bot ══ TCP order session ══▶ ┌──────────────┐
-          ◀═ TCP acks ════════════ │   GATEWAY    │ ─▶ the SAME shm rings ─▶ the SAME
-          ◀═ TCP market data ═════ │ hello·token  │     L2a engine, sweep, stamp, tape
-                                   │ rate limit   │
-            the wire's latency     └──────────────┘
-            is real and YOURS
+  your box                 league host
+  C++ bot ══ orders ═════▶ RECEIVER ─▶ one ring buffer ─▶ matcher ─▶ one ring buffer ─▶ SENDER ══▶ every player
+            the wire       login · rate limit ·            same code as L2a             never waits ·
+            is YOURS       sort by arrival                                              shuffled each time
 ```
 
-**Key decisions**
+**Key decisions** ([design and results](l2b-gateway-design.md))
 
 | Decision | Why |
 |---|---|
-| The gateway is literally an **L2a client bridged to sockets**: per remote player it holds the same shm handles a local bot would, and three small threads shuttle bytes (socket→ring, acks→socket, feed→socket) | zero new engine code. "Only the doorway changes" is not a slogan — the sequencer, tape and replay are the same bytes |
-| **Two TCP sessions** per player (order entry + market data), fixed 64-byte records, no framing | mirrors real exchange architecture; every read is exactly one message because the wire format *is* the in-memory format |
-| Sessions open with a **token hello**; floods are **rate-limited at the gate** (dropped with a reject the sender sees, never reaching the core or the tape) | minimum viable auth and abuse control, placed where it can't pollute determinism |
-| Market data is **deliberately not equalized** | that's the L2a/L2b split in one line: L2a equalizes hardware (fair), L2b embraces distance (real). Co-location, kernel bypass, a tuned NIC — here they're the game |
+| **One ring buffer for everyone's orders**, one receiver and one sender thread however many players | safe because only our own code writes to it. The first version had three threads and two buffers per player, and with 8 players it put 37% of orders in the wrong order |
+| **Orders are sorted by when they reached this machine**, as recorded by the operating system | reading connections one after another loses the real order. With this it is 2% with 8 players |
+| **The sender never waits:** a player who falls too far behind is cut off | one slow player must not hold up the rest |
+| **Two TCP connections** per player (orders + market data), fixed 64-byte records, token login, rate limit | mirrors real exchanges. Refused messages never reach the core or the tape |
+| Market data is **deliberately not equalized**; only who is told first is shuffled | L2a equalizes hardware (fair), L2b embraces distance (real) |
 
-**Proof it works** (live, Jetson ↔ Mac over a USB network link):
+**Proof it works** (Jetson ↔ Mac over a USB network link, same bot):
 
 | sniper | tick-to-trade p50 | P&L |
 |---|---|---|
-| on the league host (loopback) | **81 µs** | **+10,443** |
-| on the Mac, across the wire | **496 µs** | **−4,604** |
+| on the league host | **34 µs** | **+16,805** |
+| on the Mac, across the wire | **441 µs** | **−4,293** |
 
-Same strategy code — the ~400 µs of wire turned directly into losing every race and paying the spread.
-Tape: 12,528 events, replay **IDENTICAL**.
+The ~400 µs of wire turns directly into arriving late and paying the spread. Tape: 12,523 events, replay
+**IDENTICAL**.
 
-**Key parts:** gateway `engine/src/l2b_gateway.cpp`; client `l2b_client.hpp` (an `L2aBot` and an `L2bBot`
-are the same strategy code — `BasicBot<Client>` is templated on the transport); harness
-`apps/l2b_race.cpp serve|client`; spec `l2b-gateway-design.md`.
+**Key parts:** `engine/src/l2b_engine.cpp`, `arrival_sorter.hpp`; matching shared with L2a in `l2_match.cpp`; client
+`l2b_client.hpp` (an `L2aBot` and an `L2bBot` are the same strategy code — `BasicBot<Client>` is templated on the
+transport); harness `apps/l2b_race.cpp serve|client`.
 
 ---
 
