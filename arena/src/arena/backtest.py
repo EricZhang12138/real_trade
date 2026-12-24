@@ -21,7 +21,7 @@ def backtest_code(code, seeds=5, steps=1000, sandbox=None):
     """Run ``code`` solo vs the house bots over ``seeds`` seeds (1..seeds).
 
     Returns a summary dict: ``ok``, ``runs`` (per-seed), and aggregates
-    (mean/median pnl, win rate, profitable fraction, field size).
+    (mean/median/worst pnl, profitable fraction, field size).
     """
     sb = sandbox or get_sandbox(SANDBOX_BACKEND, step_timeout=STEP_TIMEOUT_S)
     fd, path = tempfile.mkstemp(suffix=".py")
@@ -52,7 +52,8 @@ def _summarize(runs):
     if not runs:
         return {"ok": False, "runs": [], "error": "no match completed"}
     pnls = [r["pnl"] for r in runs]
-    wins = sum(r["rank"] == 1 for r in runs)
+    # No "win rate": the informed house traders know the real price and usually
+    # finish first, so rank 1 is not the yardstick for a strategy. Profit is.
     return {
         "ok": True,
         "runs": runs,
@@ -60,6 +61,6 @@ def _summarize(runs):
         "field": runs[0]["field"],
         "mean_pnl": statistics.mean(pnls),
         "median_pnl": statistics.median(pnls),
-        "win_rate": wins / len(runs),
+        "worst_pnl": min(pnls),
         "profitable": sum(p > 0 for p in pnls) / len(runs),
     }

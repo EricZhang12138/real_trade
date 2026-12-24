@@ -29,6 +29,10 @@ class Strategy:
 
     Use ``self.rng`` for any randomness so your strategy stays reproducible.
     ``self.position``, ``self.cash`` and ``self.config`` are also available.
+
+    Nobody tells you what the asset is worth. You have the order book
+    (``obs.bids``, ``obs.asks``) and the trades (``obs.recent_trades``), and
+    that is all; see GUIDE.md section 4.
     """
 
     # ---- override these -------------------------------------------------
@@ -46,9 +50,9 @@ class Strategy:
 
     # Optional, Tier L1 only: define any of these to be woken between ticks. Events
     # that happen while your code is busy arrive together as one list. ``obs`` is
-    # fresh except ``obs.signal``, which stays the one from the last tick.
+    # fresh: the book and your position as they are now.
     def on_trade(self, obs, trades):
-        """Someone traded (``.px``, ``.qty``) — possibly you."""
+        """Someone traded (``.px``, ``.qty``, ``.aggressor``) — possibly you."""
 
     def on_fill(self, obs, fills):
         """Your own orders traded (``.order_id``, ``.side``, ``.px``, ``.qty``)."""

@@ -23,7 +23,7 @@ private:
 MatchConfig flat_cfg(std::int64_t steps) {
     MatchConfig c;
     c.seed = 1; c.num_steps = steps;
-    c.shock_sigma = 0; c.signal_sigma = 0;     // fair pinned at mu
+    c.shock_sigma = 0;                         // fair pinned at mu
     c.mu = 10000; c.fmin = 0; c.fmax = 1000000;
     c.position_limit = 1000000;
     c.recent_trades_k = 4;
@@ -167,9 +167,11 @@ TEST_CASE("full match conserves position/cash, keeps the book uncrossed and with
     CHECK(pnl == 0);
     CHECK(r.total_volume > 0);                     // trading actually happened
 
-    for (const auto& o : r.outcomes) {
-        CHECK(o.position <= c.position_limit);
-        CHECK(o.position >= -c.position_limit);
+    for (const auto& o : r.outcomes) {                 // a house bot may have its own, larger limit
+        const Qty own = c.bots[static_cast<std::size_t>(o.id)].position_limit;
+        const Qty limit = own > 0 ? own : c.position_limit;
+        CHECK(o.position <= limit);
+        CHECK(o.position >= -limit);
     }
     auto s = eng.book().snapshot();
     if (!s.bids.empty() && !s.asks.empty()) CHECK(s.bids[0].px < s.asks[0].px);

@@ -3,6 +3,9 @@
 Lets a sandboxed strategy's ``self.rng`` produce the *same* sequence as the
 C++ engine's agent sub-stream, so out-of-process matches reproduce in-process
 ones draw-for-draw. Integer-only, matches the C++ algorithm exactly.
+
+The host builds ``Rng(rng_seed)`` from the per-strategy seed the worker sends
+(the engine's ``agent_seed``). It is never given the match seed.
 """
 _MASK = (1 << 64) - 1
 

@@ -7,13 +7,17 @@ from tradingplayground import Strategy, Side
 class WakeMaker(Strategy):
     def on_start(self, config):
         self.lean = 0
+        self.mid = config.mu
+        self.seen = 0
 
     def _quote(self, obs, size=5):
         for o in obs.own_orders:
             self.cancel(o.id)
-        ref = obs.signal + self.lean - 3 * obs.position
-        self.limit(Side.BUY, ref - 60, size)
-        self.limit(Side.SELL, ref + 60, size)
+        if obs.others_mid is not None:
+            self.mid = obs.others_mid
+        ref = self.mid + self.lean - 4 * obs.position
+        self.limit(Side.BUY, ref - 25, size)
+        self.limit(Side.SELL, ref + 25, size)
 
     def on_md(self, obs):
         self.lean = self.rng.below(5) - 2
@@ -24,11 +28,14 @@ class WakeMaker(Strategy):
     def on_fill(self, obs, fills):
         for f in fills:
             self.lean += (-1 if f.side == Side.BUY else 1) * f.qty + f.order_id % 2
-            self.lean += 1 if f.px > obs.signal else 0
+            self.lean += 1 if f.px > self.mid else 0
         self._quote(obs)
 
     def on_trade(self, obs, trades):
-        if sum(t.qty for t in trades) >= 8 and trades[-1].px > obs.signal:
+        new = [t for t in trades if t.seq > self.seen]
+        self.seen = max([self.seen] + [t.seq for t in trades])
+        bought = sum(t.qty for t in new if t.aggressor == Side.BUY)
+        if bought >= 4 and trades[-1].px > self.mid:
             self.lean += 3
             self._quote(obs, 4)
 

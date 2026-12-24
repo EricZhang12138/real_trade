@@ -2,8 +2,14 @@
 
 namespace tp {
 
-// The default house market: one quoting market maker + three noise traders.
+// The default house market: one market maker, three noise traders and two
+// informed traders. Only the informed traders know the fair price; their
+// buying and selling is how it reaches the book (docs/hidden-price-design.md).
 MatchConfig default_config(std::uint64_t seed) {
+    // Room for the market maker and the informed traders to follow the price
+    // across the whole band: (fmax - mu) / inventory_skew = 500 units, doubled.
+    constexpr Qty kHouseLimit = 1000;
+
     MatchConfig c;
     c.seed = seed;
 
@@ -12,7 +18,9 @@ MatchConfig default_config(std::uint64_t seed) {
     mm.name = "house-mm";
     mm.quote_size = 5;
     mm.half_spread = 30;
-    mm.inventory_skew = 1;
+    mm.inventory_skew = 4;
+    mm.levels = 3;
+    mm.position_limit = kHouseLimit;
     c.bots.push_back(mm);
 
     for (int i = 0; i < 3; ++i) {
@@ -22,6 +30,17 @@ MatchConfig default_config(std::uint64_t seed) {
         nz.arrival_pct = 50;
         nz.max_order_size = 5;
         c.bots.push_back(nz);
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        BotSpec in;
+        in.kind = BotSpec::Kind::Informed;
+        in.name = "informed-" + std::to_string(i);
+        in.arrival_pct = 80;
+        in.max_order_size = 5;
+        in.edge = 10;
+        in.position_limit = kHouseLimit;
+        c.bots.push_back(in);
     }
     return c;
 }

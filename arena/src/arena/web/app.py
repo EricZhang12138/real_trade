@@ -4,6 +4,7 @@ Server-rendered (Jinja). Dev auth is email-only (prod adds a magic-link); the
 sandbox + scheduler are the same code the backend tests exercise.
 """
 import os
+import secrets
 import pathlib
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -40,12 +41,18 @@ EXAMPLE_CODE = """from tradingplayground import Strategy, Side
 
 
 class MyStrategy(Strategy):
+    def on_start(self, config):
+        self.mid = config.mu                 # the opening price
+
     def on_step(self, obs):
         for o in obs.own_orders:
             self.cancel(o.id)
-        ref = obs.signal - 3 * obs.position
-        self.limit(Side.BUY,  ref - 35, 5)
-        self.limit(Side.SELL, ref + 35, 5)
+        # Nobody tells you the price. Use the middle of everyone else's quotes.
+        if obs.others_mid is not None:
+            self.mid = obs.others_mid
+        ref = self.mid - 4 * obs.position
+        self.limit(Side.BUY,  ref - 25, 5)
+        self.limit(Side.SELL, ref + 25, 5)
 """
 
 
@@ -244,8 +251,10 @@ def run_round(request: Request, db=Depends(get_db)):
         raise HTTPException(403, "admin only")
     created = []
     for lg in LEAGUES:
+        # A match seed nobody can guess ahead of time: whoever knows the seed can
+        # work out the hidden fair price. It is shown once the match is over.
         created += scheduler.schedule_round(db, get_sandbox(SANDBOX_BACKEND),
-                                            round_seed=db.query(Match).count() + 1,
+                                            round_seed=secrets.randbits(62),
                                             players_per_match=3, repeats=1, steps=1500,
                                             league=lg)
     return RedirectResponse(f"/matches?ran={len(created)}", status_code=303)

@@ -21,9 +21,13 @@ def check(c, m):
 
 GOOD = ("from tradingplayground import Strategy, Side\n"
         "class S(Strategy):\n"
+        "    def on_start(self, config):\n"
+        "        self.mid = config.mu\n"
         "    def on_step(self, obs):\n"
         "        for o in obs.own_orders: self.cancel(o.id)\n"
-        "        self.limit(Side.BUY, obs.signal-35, 5); self.limit(Side.SELL, obs.signal+35, 5)\n")
+        "        if obs.others_mid is not None: self.mid = obs.others_mid\n"
+        "        ref = self.mid - 4 * obs.position\n"
+        "        self.limit(Side.BUY, ref-25, 5); self.limit(Side.SELL, ref+25, 5)\n")
 
 
 def main():
@@ -40,7 +44,7 @@ def main():
     check("Rejected" in r.text, "invalid strategy is rejected (sandboxed validation)")
 
     r = client.post("/backtest", data={"name": "mm", "code": GOOD, "matches": "2"})
-    check(r.status_code == 200 and "win rate" in r.text, "backtest runs and shows results inline")
+    check(r.status_code == 200 and "profitable" in r.text, "backtest runs and shows results inline")
 
     r = client.post("/backtest", data={"name": "bad", "code": "def oops(:\n", "matches": "2"})
     check("Cannot backtest" in r.text, "backtest rejects broken code cleanly")

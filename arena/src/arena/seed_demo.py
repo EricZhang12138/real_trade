@@ -8,25 +8,39 @@ from .db import get_session, init_db
 from .models import ACTIVE, RETIRED, Rating, Strategy, User
 from .sandbox import get_sandbox
 
+# Nobody is told the price. A maker quotes around the middle of everyone else's
+# quotes; the follower buys when buyers have been crossing and sells when
+# sellers have (it pays the spread each time, so expect it near the bottom).
 MAKER = """from tradingplayground import Strategy, Side
 class S(Strategy):
     HS = {hs}
     SKEW = {skew}
+    def on_start(self, config):
+        self.mid = config.mu
     def on_step(self, obs):
         for o in obs.own_orders:
             self.cancel(o.id)
-        ref = obs.signal - self.SKEW * obs.position
+        if obs.others_mid is not None:
+            self.mid = obs.others_mid
+        ref = self.mid - self.SKEW * obs.position
         self.limit(Side.BUY,  ref - self.HS, 5)
         self.limit(Side.SELL, ref + self.HS, 5)
 """
 
-TAKER = """from tradingplayground import Strategy, Side
+FOLLOWER = """from tradingplayground import Strategy, Side
 class S(Strategy):
+    def on_start(self, config):
+        self.seen = 0
     def on_step(self, obs):
-        if obs.best_ask is not None and obs.signal > obs.best_ask + 25:
-            self.market(Side.BUY, 5)
-        elif obs.best_bid is not None and obs.signal < obs.best_bid - 25:
-            self.market(Side.SELL, 5)
+        flow = 0
+        for t in obs.recent_trades:
+            if t.seq > self.seen:
+                self.seen = t.seq
+                flow += t.qty if t.aggressor == Side.BUY else -t.qty
+        if flow >= 8 and obs.position < 20:
+            self.market(Side.BUY, 3)
+        elif flow <= -8 and obs.position > -20:
+            self.market(Side.SELL, 3)
 """
 
 NOTHING = """from tradingplayground import Strategy
@@ -37,8 +51,8 @@ class S(Strategy):
 
 ENTRANTS = [
     ("alice@example.com", "maker-wide", MAKER.format(hs=45, skew=4)),
-    ("bob@example.com",   "maker-mid",  MAKER.format(hs=30, skew=3)),
-    ("carol@example.com", "taker",      TAKER),
+    ("bob@example.com",   "maker-mid",  MAKER.format(hs=25, skew=4)),
+    ("carol@example.com", "follower",   FOLLOWER),
     ("dave@example.com",  "do-nothing", NOTHING),
 ]
 

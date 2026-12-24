@@ -5,8 +5,9 @@ namespace tp {
 
 bool MatchCore::passes_limit(AgentId a, Side side, Qty qty) const {
     const AgentState& st = agents_[static_cast<std::size_t>(a)];
-    if (side == Side::Buy) return st.position + st.open_buy + qty <= cfg_.position_limit;
-    return st.position - (st.open_sell + qty) >= -cfg_.position_limit;
+    const Qty limit = limit_[static_cast<std::size_t>(a)];
+    if (side == Side::Buy) return st.position + st.open_buy + qty <= limit;
+    return st.position - (st.open_sell + qty) >= -limit;
 }
 
 void MatchCore::inc_exposure(AgentId a, Side s, Qty q) {
@@ -38,7 +39,7 @@ void MatchCore::submit(AgentId a, const NewOrder& no,
     // wraps (signed overflow = UB, and the wrapped sum passes the check), and
     // unbounded px overflows notional/fees/spread_earned downstream. A px of
     // zero or less would also let fees mint cash (negative notional). Reason 2.
-    const bool bad_px = no.type == OrderType::Limit &&
+    const bool bad_px = no.type != OrderType::Market &&
                         (no.px < cfg_.px_min || no.px > cfg_.px_max);
     if (no.qty <= 0 || no.qty > cfg_.qty_max || bad_px) {
         rejects.push_back(RejectRecord{a, 2, no.side, no.px, no.qty});
@@ -60,7 +61,7 @@ void MatchCore::submit(AgentId a, const NewOrder& no,
     const Side consume = opposite(no.side);
     while (inc.qty_open > 0 && book_.has_orders(consume)) {
         const Price bpx = book_.best_price(consume);
-        if (inc.type == OrderType::Limit) {
+        if (inc.type != OrderType::Market) {
             const bool crosses = (inc.side == Side::Buy) ? (bpx <= inc.px) : (bpx >= inc.px);
             if (!crosses) break;
         }
@@ -78,7 +79,7 @@ void MatchCore::submit(AgentId a, const NewOrder& no,
         const Side    mkside = maker.side;
         const AgentId buyer  = (inc.side == Side::Buy) ? a : mkr;
         const AgentId seller = (inc.side == Side::Buy) ? mkr : a;
-        trades.push_back(Trade{clock_++, tpx, traded, buyer, seller, mkrid, inc.id});
+        trades.push_back(Trade{clock_++, tpx, traded, buyer, seller, mkrid, inc.id, inc.side});
         apply_fill(buyer, seller, tpx, traded, a, mkr);
         dec_exposure(mkr, mkside, traded);
         // Maker (resting side) market-making metrics vs. the current fair.
@@ -95,7 +96,7 @@ void MatchCore::submit(AgentId a, const NewOrder& no,
         book_.post(inc);
         inc_exposure(a, inc.side, inc.qty_open);
     }
-    // Market remainder (if any) is discarded (IOC).
+    // A Market or Ioc remainder (if any) is discarded.
 }
 
 void MatchCore::do_cancel(AgentId a, OrderId id) {

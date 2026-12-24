@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -77,9 +78,11 @@ TEST_CASE("full L1 match trades, conserves position/cash, stays uncrossed and wi
     CHECK(pnl == 0);
     CHECK(r.total_volume > 0);       // trading actually happened under latency physics
 
-    for (const auto& o : r.outcomes) {
-        CHECK(o.position <= c.position_limit);
-        CHECK(o.position >= -c.position_limit);
+    for (const auto& o : r.outcomes) {                 // a house bot may have its own, larger limit
+        const Qty own = c.bots[static_cast<std::size_t>(o.id)].position_limit;
+        const Qty limit = own > 0 ? own : c.position_limit;
+        CHECK(o.position <= limit);
+        CHECK(o.position >= -limit);
     }
     auto s = eng.book().snapshot();
     if (!s.bids.empty() && !s.asks.empty()) CHECK(s.bids[0].px < s.asks[0].px);
@@ -96,14 +99,17 @@ TEST_CASE("L1 match replays to an identical tape hash") {
 }
 
 TEST_CASE("golden: L1 default_config(42) x 1000 ticks is stable") {
-    // Re-pinned 2026-12-24 (was 1743517881195225904): noise traders' orders now
+    // Re-pinned 2026-12-24 (was 15305422781939548976): nobody is told the fair
+    // price any more (docs/hidden-price-design.md). Same reasons as the L0
+    // golden in test_determinism.cpp: the market itself changed, on purpose.
+    // Before that, the same day (was 1743517881195225904): noise traders' orders now
     // land at a seeded random time within the tick (l1:arrival streams) instead
     // of all at +1 us. With that switched off, the old value still reproduces.
     // Re-pinned 2026-12-21 (was 6125148274394895430): the bug-review pass made
     // the per-tick wake order seed-shuffled ("l1:wake" stream) so equal-latency
     // ties stop resolving in agent-index order — that changes enqueue order and
     // therefore the tape. Apple clang 17; must match gcc 11 on aarch64.
-    constexpr std::uint64_t GOLDEN = 15305422781939548976ULL;
+    constexpr std::uint64_t GOLDEN = 5242910594184046971ULL;
     std::uint64_t h = 0;
     run_l1_house(42, 1000, h);
     std::printf("    [golden-L1] default_config(42)x1000 hash=%llu\n", (unsigned long long)h);
@@ -113,41 +119,63 @@ TEST_CASE("golden: L1 default_config(42) x 1000 ticks is stable") {
 // ---- B4: does the declared-latency knob actually bite? ----
 
 namespace {
-// Reacts to the fair move: lifts a resting ask that is now cheap vs its signal,
-// or hits a resting bid that is now rich. With signal noise off, its only edge is
-// reaching a stale quote before the maker can refresh it — i.e. pure latency.
-class SignalTaker : public Agent {
+// These two test bots both know the fair price (they follow it from the match
+// seed, as house informed bots do), so that latency is the only thing between
+// them. No player is ever in that position.
+
+// Requotes around the fair price on every tick, leaning against its inventory.
+// Between a tick and its refresh landing, its old quotes are stale.
+class InformedQuoter : public Agent {
 public:
-    explicit SignalTaker(Qty size) : size_(size) {}
+    InformedQuoter(Price half_spread, Qty size, Price skew) : hs_(half_spread), size_(size), skew_(skew) {}
+    void on_match_start(const MatchConfig& c, AgentId) override { fair_.emplace(c); }
     Action act(const Observation& o, Rng&) override {
         Action a;
-        if (!o.book.asks.empty() && o.book.asks.front().px < o.signal)
+        for (const auto& oo : o.own_orders) a.cancels.push_back(oo.id);
+        const Price mid = fair_->at(o.step) - skew_ * o.position;
+        a.orders.push_back(NewOrder{Side::Buy,  OrderType::Limit, mid - hs_, size_});
+        a.orders.push_back(NewOrder{Side::Sell, OrderType::Limit, mid + hs_, size_});
+        return a;
+    }
+private:
+    Price hs_; Qty size_; Price skew_;
+    std::optional<FairFollower> fair_;
+};
+
+// Reacts to the fair move: lifts a resting ask that is now cheap, or hits a
+// resting bid that is now rich. Its only edge is reaching a stale quote before
+// the maker can refresh it — i.e. pure latency.
+class InformedTaker : public Agent {
+public:
+    explicit InformedTaker(Qty size) : size_(size) {}
+    void on_match_start(const MatchConfig& c, AgentId) override { fair_.emplace(c); }
+    Action act(const Observation& o, Rng&) override {
+        Action a;
+        const Price fair = fair_->at(o.step);
+        if (!o.book.asks.empty() && o.book.asks.front().px < fair)
             a.orders.push_back(NewOrder{Side::Buy, OrderType::Market, 0, size_});
-        else if (!o.book.bids.empty() && o.book.bids.front().px > o.signal)
+        else if (!o.book.bids.empty() && o.book.bids.front().px > fair)
             a.orders.push_back(NewOrder{Side::Sell, OrderType::Market, 0, size_});
         return a;
     }
 private:
     Qty size_;
+    std::optional<FairFollower> fair_;
 };
 
-// One quoter (id 0) vs one signal-taker (id 1). Returns the taker's P&L. Signal
-// noise is off and the spread is tight, so the taker profits iff it is fast
-// enough to reach stale quotes before the maker's refresh lands.
+// One quoter (id 0) vs one taker (id 1). Returns the taker's P&L. The spread is
+// tight, so the taker profits iff it is fast enough to reach stale quotes
+// before the maker's refresh lands.
 Cash taker_pnl(std::uint64_t seed, std::int64_t taker_latency, std::int64_t quoter_latency) {
     MatchConfig c = default_config(seed);
     c.num_steps = 2000;
-    c.signal_sigma = 0;        // isolate latency as the only edge
     c.shock_sigma  = 120;      // fair moves that exceed the spread, so picks exist
     c.position_limit = 1000;
 
-    BotSpec qs; qs.kind = BotSpec::Kind::Quoter; qs.name = "mm";
-    qs.half_spread = 10; qs.quote_size = 20; qs.inventory_skew = 1;
-
     std::vector<std::unique_ptr<Agent>> ags;
     std::vector<std::string> names;
-    ags.push_back(std::make_unique<QuotingBot>(qs));   names.push_back("mm");     // id 0
-    ags.push_back(std::make_unique<SignalTaker>(5));   names.push_back("taker");  // id 1
+    ags.push_back(std::make_unique<InformedQuoter>(10, 20, 1));   names.push_back("mm");     // id 0
+    ags.push_back(std::make_unique<InformedTaker>(5));            names.push_back("taker");  // id 1
 
     L1Engine eng(c, L1Config{}, std::move(ags), std::move(names));
     eng.set_latency(0, quoter_latency);
@@ -171,10 +199,10 @@ TEST_CASE("latency knob bites: a faster taker picks off, a slower one pays the s
 // ---- Phase C: the metered-cost seam (last_compute_ns) ----
 
 namespace {
-// A SignalTaker that reports a metered cost instead of using the declared knob.
-class MeteredTaker : public SignalTaker {
+// An InformedTaker that reports a metered cost instead of using the declared knob.
+class MeteredTaker : public InformedTaker {
 public:
-    MeteredTaker(Qty size, std::int64_t cost_ns) : SignalTaker(size), cost_(cost_ns) {}
+    MeteredTaker(Qty size, std::int64_t cost_ns) : InformedTaker(size), cost_(cost_ns) {}
     std::int64_t last_compute_ns() override { return cost_; }
 private:
     std::int64_t cost_;
@@ -185,16 +213,12 @@ private:
 Cash metered_taker_pnl(std::uint64_t seed, std::int64_t metered_ns) {
     MatchConfig c = default_config(seed);
     c.num_steps = 2000;
-    c.signal_sigma = 0;
     c.shock_sigma  = 120;
     c.position_limit = 1000;
 
-    BotSpec qs; qs.kind = BotSpec::Kind::Quoter; qs.name = "mm";
-    qs.half_spread = 10; qs.quote_size = 20; qs.inventory_skew = 1;
-
     std::vector<std::unique_ptr<Agent>> ags;
     std::vector<std::string> names;
-    ags.push_back(std::make_unique<QuotingBot>(qs));                  names.push_back("mm");
+    ags.push_back(std::make_unique<InformedQuoter>(10, 20, 1));       names.push_back("mm");
     ags.push_back(std::make_unique<MeteredTaker>(5, metered_ns));     names.push_back("taker");
 
     L1Engine eng(c, L1Config{}, std::move(ags), std::move(names));
@@ -225,8 +249,6 @@ struct Heard {
     std::vector<std::int64_t> ticks;                       // obs.step of every tick call
     std::vector<std::int64_t> wake_steps;
     std::vector<Wake>         wakes;
-    Price tick_signal = 0;
-    int   signal_changed = 0;
 };
 // Scriptable participant that records everything it is told.
 struct Probe : Agent {
@@ -236,22 +258,35 @@ struct Probe : Agent {
     std::function<Action(const Observation&)>              on_tick = [](const Observation&) { return Action{}; };
     std::function<Action(const Observation&, const Wake&)> on_event = [](const Observation&, const Wake&) { return Action{}; };
     Action act(const Observation& o, Rng&) override {
-        heard->ticks.push_back(o.step); heard->tick_signal = o.signal;
+        heard->ticks.push_back(o.step);
         return on_tick(o);
     }
     unsigned wake_mask() override { return mask; }
     Action on_wake(const Observation& o, const Wake& w, Rng&) override {
         heard->wake_steps.push_back(o.step); heard->wakes.push_back(w);
-        if (o.signal != heard->tick_signal) ++heard->signal_changed;
         return on_event(o, w);
     }
     std::int64_t last_compute_ns() override { return cost; }
 };
 
+// The best price on one side of the book that is not only this agent's own order.
+bool others_best(const std::vector<LevelView>& levels, const Observation& o, Side side, Price& px) {
+    for (const LevelView& l : levels) {
+        Qty mine = 0;
+        for (const auto& x : o.own_orders) if (x.side == side && x.px == l.px) mine += x.qty_open;
+        if (l.qty > mine) { px = l.px; return true; }
+    }
+    return false;
+}
+
+// What a player can do without being told the price: quote both sides around
+// the middle of everyone else's quotes, leaning against its own inventory.
 Action quote(const Observation& o, Price hs, Price skew, Qty size) {
     Action a;
     for (const auto& x : o.own_orders) a.cancels.push_back(x.id);
-    const Price ref = o.signal - skew * o.position;
+    Price bid = 0, ask = 0;
+    if (!others_best(o.book.bids, o, Side::Buy, bid) || !others_best(o.book.asks, o, Side::Sell, ask)) return a;
+    const Price ref = (bid + ask) / 2 - skew * o.position;
     a.orders = {{Side::Buy, OrderType::Limit, ref - hs, size}, {Side::Sell, OrderType::Limit, ref + hs, size}};
     return a;
 }
@@ -277,7 +312,7 @@ template <class... T> std::vector<std::unique_ptr<Agent>> list(std::unique_ptr<T
     (v.push_back(std::move(a)), ...);
     return v;
 }
-constexpr AgentId kFirstProbe = 4;   // after the house MM and three noise traders
+const AgentId kFirstProbe = static_cast<AgentId>(default_config(1).bots.size());   // after the house bots
 } // namespace
 
 TEST_CASE("L1 noise orders are spread across the tick, not bunched after it") {
@@ -299,7 +334,7 @@ TEST_CASE("L1 noise orders are spread across the tick, not bunched after it") {
 TEST_CASE("L1 wake-ups report your own fills completely and correctly") {
     auto p = std::make_unique<Probe>(); const auto raw = p->heard;
     p->mask = kWakeFill;
-    p->on_tick = [](const Observation& o) { return quote(o, 35, 3, 5); };
+    p->on_tick = [](const Observation& o) { return quote(o, 25, 4, 5); };
     const Played m = play(11, 500, list(std::move(p)));
     Qty pos = 0; Cash cash = 0; int n = 0;
     for (const Wake& w : raw->wakes) {
@@ -313,7 +348,6 @@ TEST_CASE("L1 wake-ups report your own fills completely and correctly") {
     CHECK(n > 100);
     for (const auto& o : m.res.outcomes)
         if (o.id == kFirstProbe) { CHECK(o.position == pos); CHECK(o.cash == cash); }
-    CHECK(raw->signal_changed == 0);                      // a wake-up never redraws the signal
 }
 
 TEST_CASE("L1 wake-ups: a refused order is reported to its owner only") {
@@ -365,8 +399,8 @@ TEST_CASE("L1 wake-ups: listening without acting changes nothing, and matches re
         auto p = std::make_unique<Probe>();
         p->mask = mask;
         p->cost = 0;                                      // listening costs time; make it free here
-        p->on_tick = [](const Observation& o) { return quote(o, 70, 3, 5); };
-        if (react) p->on_event = [](const Observation& o, const Wake&) { return quote(o, 70, 3, 5); };
+        p->on_tick = [](const Observation& o) { return quote(o, 25, 4, 5); };
+        if (react) p->on_event = [](const Observation& o, const Wake&) { return quote(o, 25, 4, 5); };
         return play(21, 600, list(std::move(p)));
     };
     const auto same = [](const Played& a, const Played& b) {   // outcomes, not hashes: the tape logs queue
@@ -385,9 +419,9 @@ TEST_CASE("L1 wake-ups pay: a maker that requotes on fills beats its tick-only t
     Cash react = 0, wait = 0; int wins = 0;
     for (std::uint64_t seed = 1; seed <= 20; ++seed) {
         auto a = std::make_unique<Probe>(); auto b = std::make_unique<Probe>();
-        a->on_tick = b->on_tick = [](const Observation& o) { return quote(o, 70, 3, 5); };
+        a->on_tick = b->on_tick = [](const Observation& o) { return quote(o, 25, 4, 5); };
         a->mask = kWakeFill;
-        a->on_event = [](const Observation& o, const Wake&) { return quote(o, 70, 3, 5); };
+        a->on_event = [](const Observation& o, const Wake&) { return quote(o, 25, 4, 5); };
         const bool first = seed & 1;                      // alternate seats
         const Played m = first ? play(seed, 500, list(std::move(a), std::move(b)))
                                : play(seed, 500, list(std::move(b), std::move(a)));

@@ -21,7 +21,7 @@ struct alignas(64) Arrival {
     enum class Kind : std::int32_t {
         Order,    // apply to the match core
         Refuse,   // refused at the door (L2b rate limit): answer, but never apply or tape
-        Tick,     // move the fair price, publish it
+        Tick,     // move the hidden fair price, publish the top of the book
         End,
     };
     Kind         kind = Kind::Order;
@@ -39,7 +39,7 @@ struct alignas(64) Arrival {
 struct L2aTapeEvent {
     bool         is_tick = false;
     std::int64_t ts = 0;
-    Price        fair = 0;  // tick only
+    Price        fair = 0;  // tick only. On the tape, never on the feed.
     SeqMsg       msg{};     // apply only
     std::uint64_t tag = 0;  // apply only: the sender's OrderWire.tag. Tooling only, never hashed.
 };

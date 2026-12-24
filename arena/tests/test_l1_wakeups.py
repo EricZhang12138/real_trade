@@ -22,12 +22,17 @@ def check(c, m):
 
 MAKER = """from tradingplayground import Strategy, Side
 class S(Strategy):
+    def on_start(self, config):
+        self.mid = config.mu
     def on_md(self, obs):
         for o in obs.own_orders:
             self.cancel(o.id)
-        ref = obs.signal - 3 * obs.position
-        self.limit(Side.BUY, ref - 70, 5)
-        self.limit(Side.SELL, ref + 70, 5)
+        m = obs.others_mid
+        if m is not None:
+            self.mid = m
+        ref = self.mid - 4 * obs.position
+        self.limit(Side.BUY, ref - 25, 5)
+        self.limit(Side.SELL, ref + 25, 5)
 """
 REACTS = MAKER + """    def on_fill(self, obs, fills):
         self.on_md(obs)

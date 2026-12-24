@@ -1,7 +1,8 @@
 # tp-engine — Trading Playground core simulator (Milestone 1)
 
 A deterministic, seeded matching engine + market simulation + house bots in C++20.
-Design: [`../docs/core-simulator-design.md`](../docs/core-simulator-design.md).
+Design: [`../docs/core-simulator-design.md`](../docs/core-simulator-design.md). Nobody is told the fair
+price: [`../docs/hidden-price-design.md`](../docs/hidden-price-design.md).
 
 **M1 goal:** a match replays identically from its seed and the engine tests pass. ✅
 
@@ -29,11 +30,11 @@ the research dataset.
 | --- | --- |
 | `include/tp/types.hpp` | domain types + fixed-point helpers (`round_div`, `clamp_i`) |
 | `include/tp/rng.hpp` | xoshiro256\*\* PRNG, named sub-streams, integer noise |
-| `include/tp/market.hpp` | bounded mean-reverting fair price |
+| `include/tp/market.hpp` | the hidden fair price (a random walk in a band) + `FairFollower`, how informed bots know it |
 | `include/tp/book.hpp` · `src/book.cpp` | price-time-priority order book |
 | `include/tp/engine.hpp` · `src/engine.cpp` | step loop, matching, position limits, settlement |
 | `include/tp/agent.hpp` | `Observation`/`Action`/`Agent` (plain serializable data) |
-| `include/tp/bots.hpp` | quoting MM + noise traders |
+| `include/tp/bots.hpp` | house bots: market maker, noise traders, informed traders |
 | `include/tp/log.hpp` · `src/log.cpp` | canonical log + replay hash |
 | `apps/run_match.cpp` | CLI |
 | `tests/` | rng, book, market, engine (matching + invariants), determinism/golden |

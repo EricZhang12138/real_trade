@@ -2,6 +2,7 @@
 #include "tp/arrival_sorter.hpp"
 #include "tp/l2b_engine.hpp"
 #include "tp/log.hpp"
+#include "tp/market.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -18,20 +19,27 @@
 
 namespace {
 
+// One of our own bots: the feed does not carry the fair price, so it follows
+// it from the match seed.
 class NetMaker : public tp::L2bBot {
+public:
+    explicit NetMaker(const tp::MatchConfig& cfg) : fair_(cfg) {}
+
 protected:
     void on_accept(tp::OrderId oid, std::uint64_t) override { live_.push_back(oid); }
     void on_canceled(std::int64_t, tp::OrderId oid) override {
         live_.erase(std::remove(live_.begin(), live_.end(), oid), live_.end());
     }
-    void on_tick(const tp::TickMd& t) override {
+    void on_tick(const tp::TickMd&) override {
+        const tp::Price fair = fair_.next();
         for (tp::OrderId id : live_) send_cancel(id);
         live_.clear();
-        send_limit(tp::Side::Buy, t.fair - 2, 2, 1);
-        send_limit(tp::Side::Sell, t.fair + 2, 2, 2);
+        send_limit(tp::Side::Buy, fair - 2, 2, 1);
+        send_limit(tp::Side::Sell, fair + 2, 2, 2);
     }
 
 private:
+    tp::FairFollower fair_;
     std::vector<tp::OrderId> live_;
 };
 
@@ -87,7 +95,7 @@ TEST_CASE("l2b: a localhost match through the gateway replays bit-identically") 
 
     std::atomic<bool> failed{false};
     std::thread maker([&] {
-        NetMaker b;
+        NetMaker b(cfg);
         if (!b.connect("127.0.0.1", 27611, 27612, 0, 11)) { failed = true; return; }
         if (!b.run(5'000'000'000)) failed = true;   // must end with a clean End, not a timeout
     });
@@ -182,7 +190,7 @@ TEST_CASE("l2b: a participant dropping mid-match leaves the engine and its peer 
 
     std::atomic<bool> failed{false};
     std::thread maker([&] {
-        NetMaker b;
+        NetMaker b(cfg);
         if (!b.connect("127.0.0.1", 27641, 27642, 0, 11)) { failed = true; return; }
         if (!b.run(5'000'000'000)) failed = true;
     });
@@ -278,7 +286,7 @@ TEST_CASE("l2b: a player who stops reading is cut off; the others are not held u
     REQUIRE(eng.start());
     std::atomic<bool> maker_ok{false};
     std::thread maker([&] {
-        NetMaker b;
+        NetMaker b(cfg);
         maker_ok = b.connect("127.0.0.1", 27651, 27652, 0, 1) && b.run(10'000'000'000);
     });
     // Floods the exchange with orders and never reads an answer. Its receive

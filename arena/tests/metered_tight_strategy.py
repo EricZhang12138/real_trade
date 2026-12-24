@@ -1,13 +1,20 @@
-"""Phase C twin (tight): minimal-work signal taker. Its wasteful twin does the
-same trades after a pointless burn — the meter prices the difference."""
+"""Phase C twin (tight): a market maker that does only the work it needs. Its
+wasteful twin posts the same quotes after a pointless burn — the meter prices
+the difference: the later a maker's quotes arrive, the longer its old ones sit
+in the book at a stale price."""
 from tradingplayground import Strategy, Side
 
 
-class TightTaker(Strategy):
+class TightMaker(Strategy):
+    def on_start(self, config):
+        self.mid = config.mu
+
     def on_md(self, obs):
-        ba = obs.best_ask
-        bb = obs.best_bid
-        if ba is not None and ba < obs.signal:
-            self.market(Side.BUY, 5)
-        elif bb is not None and bb > obs.signal:
-            self.market(Side.SELL, 5)
+        for o in obs.own_orders:
+            self.cancel(o.id)
+        m = obs.others_mid
+        if m is not None:
+            self.mid = m
+        ref = self.mid - 4 * obs.position
+        self.limit(Side.BUY, ref - 25, 5)
+        self.limit(Side.SELL, ref + 25, 5)

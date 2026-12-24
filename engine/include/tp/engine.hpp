@@ -14,7 +14,7 @@ namespace tp {
 
 class MatchLog;           // defined in tp/log.hpp
 
-// L0 driver: advances the market, draws signals, polls agents in a lock-step
+// L0 driver: advances the (hidden) market, polls agents in a lock-step
 // round, shuffles their actions for fair cross-agent priority, then feeds the
 // resulting (ts, seq, msg) stream to the shared MatchCore and settles.
 // Single-threaded; every source of nondeterminism is a named seeded sub-stream.
@@ -40,7 +40,6 @@ private:
     std::vector<std::string>            names_;
     MatchCore                           core_;          // shared matching core
     std::vector<Rng>                    streams_;       // agent:<id>
-    std::vector<Rng>                    signal_rng_;    // signal:<id>
     Rng                                 shuffle_rng_;   // match:shuffle
     Market                              market_;        // market stream
     std::deque<std::vector<Trade>>      recent_;        // last recent_trades_k steps
