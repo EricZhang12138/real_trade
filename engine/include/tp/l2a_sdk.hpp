@@ -60,6 +60,7 @@ public:
                 if (c_.closed()) return false;
                 if (idle_timeout_ns > 0 && clk.now_ns() - last_progress > idle_timeout_ns)
                     return false;
+                on_idle();
                 continue;
             }
             last_progress = clk.now_ns();
@@ -93,9 +94,17 @@ protected:
     // cancel of yours) — drop it from any live-order tracking.
     virtual void on_canceled(std::int64_t /*ts*/, OrderId /*oid*/) {}
     virtual void on_end() {}
+    // Called each time there is nothing new on the feed. A bot racing for
+    // nanoseconds leaves it empty and spins. One that is in no hurry (the house
+    // bots) sleeps here, and sends what it meant to send later.
+    virtual void on_idle() {}
 
     bool send_limit(Side s, Price px, Qty qty, std::uint64_t tag = 0) {
         return c_.send(OrderWire::limit(s, px, qty, tag));
+    }
+    // A limit order that never rests: takes what it can at px or better.
+    bool send_ioc(Side s, Price px, Qty qty, std::uint64_t tag = 0) {
+        return c_.send(OrderWire::ioc(s, px, qty, tag));
     }
     bool send_market(Side s, Qty qty, std::uint64_t tag = 0) {
         return c_.send(OrderWire::market(s, qty, tag));

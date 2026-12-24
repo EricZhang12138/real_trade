@@ -101,10 +101,10 @@ What a player can earn (the kit's example: quote both sides of `others_mid`, lea
 
 ## Not included
 
-- **House bots for L2 leagues** (market maker, noise and informed traders as L2 programs). Today L2 has only the race
-  demos. Belongs with the L2 leagues work in [TODO.md](../TODO.md).
-- **Immediate-or-cancel orders for players.** The match core has them; the kit, the arena and the L2 wire do not
-  offer them yet.
+- **House bots for L2** were not part of this change. They are built now:
+  [l2-house-bots-design.md](l2-house-bots-design.md).
+- **Immediate-or-cancel orders for Python players.** The match core has them and the L2 wire offers them; the kit
+  and the arena do not yet.
 - **A sandboxed strategy can still try every seed.** The arena's seeds are 62 random bits, which is out of reach.
   Local and backtest seeds are small numbers, which only lets you cheat against yourself.
 - **Informed and noise orders are not identical.** An informed order stops 10 ticks short of the fair price; a noise

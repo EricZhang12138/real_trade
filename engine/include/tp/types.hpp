@@ -16,9 +16,10 @@ using Cash    = std::int64_t;   // price * qty units
 
 enum class Side : std::uint8_t { Buy = 0, Sell = 1 };
 // Ioc = a limit order that never rests: it takes what it can at its price or
-// better, and the remainder is dropped. Used by the house informed traders, so
-// they never pay more than they meant to and leave nothing behind in the book.
-// Not offered to players yet (kit, arena and the L2 wire accept Limit and Market).
+// better, and the remainder is dropped. Used by the house informed and noise
+// traders, so they never pay more than they meant to and leave nothing behind
+// in the book. On the L2 wire anyone may send one; the Python kit and the arena
+// offer players Limit and Market only, for now.
 enum class OrderType : std::uint8_t { Limit = 0, Market = 1, Ioc = 2 };
 
 inline Side opposite(Side s) { return s == Side::Buy ? Side::Sell : Side::Buy; }

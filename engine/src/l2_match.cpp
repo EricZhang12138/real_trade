@@ -82,7 +82,7 @@ void L2Match::order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std
     const bool is_cancel = w.kind == 1;
     bool ok = w.kind == 0 || w.kind == 1;
     if (!is_cancel)
-        ok = ok && w.qty > 0 && (w.side == 0 || w.side == 1) && (w.type == 0 || w.type == 1);
+        ok = ok && w.qty > 0 && (w.side == 0 || w.side == 1) && (w.type >= 0 && w.type <= 2);
     if (!ok) {
         AckWire k;
         k.kind = 1; k.reason = 2; k.ts = ts; k.tag = w.tag; k.px = w.px; k.qty = w.qty;
