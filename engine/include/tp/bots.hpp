@@ -119,8 +119,8 @@ private:
     Price                       px_min_ = 1, px_max_ = 1;
 };
 
-// The only bot that knows the fair price: it has the match seed and re-runs the
-// price process (FairFollower). It lifts asks that are at least `edge` below
+// The only bot that trades on the fair price: it has the match seed and re-runs
+// the price process (FairFollower). It lifts asks that are at least `edge` below
 // fair and hits bids at least `edge` above, and nothing else. Its orders look
 // like a noise trader's (same sizes, same random timing, nothing left resting),
 // so there is little but the direction of the flow to give it away. This is how

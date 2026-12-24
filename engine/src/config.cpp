@@ -3,7 +3,7 @@
 namespace tp {
 
 // The default house market: one market maker, three noise traders and two
-// informed traders. Only the informed traders know the fair price; their
+// informed traders. Only the informed traders trade on the fair price; their
 // buying and selling is how it reaches the book (docs/hidden-price-design.md).
 MatchConfig default_config(std::uint64_t seed) {
     // Room for the market maker and the informed traders to follow the price

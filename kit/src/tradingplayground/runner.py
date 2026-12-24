@@ -33,7 +33,7 @@ def run_match(strategy, seed=1, steps=2000, out=None, config=None, budget_ms=0.0
     """Run one seeded match: house bots + your strategy.
 
     The house bots are a market maker, noise traders and informed traders (the
-    only ones who know the hidden fair price).
+    only ones who trade on the hidden fair price).
 
     ``strategy`` may be a Strategy subclass or an instance. Returns a ``Result``.
     Pass ``out="match.jsonl"`` to also write the full canonical log.
