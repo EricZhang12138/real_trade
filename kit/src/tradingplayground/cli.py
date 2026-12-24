@@ -4,6 +4,7 @@ import importlib.util
 import statistics
 import sys
 
+from . import policy
 from .strategy import Strategy
 from .runner import run_match
 
@@ -40,6 +41,14 @@ def main(argv=None):
     p.add_argument("--matches", type=int, default=1, help="run K seeds and summarize")
     p.add_argument("--out", default=None, help="write the full canonical log (JSONL)")
     args = p.parse_args(argv)
+
+    # The arena accepts only a plain part of Python. Say so now, not at upload.
+    with open(args.strategy, encoding="utf-8") as f:
+        ok, problems = policy.check(f.read())
+    if not ok:
+        print("note: the arena would refuse this file (it still runs here):", file=sys.stderr)
+        for p in problems[:5]:
+            print(f"  {p}", file=sys.stderr)
 
     Strat = _load_strategy(args.strategy)
 

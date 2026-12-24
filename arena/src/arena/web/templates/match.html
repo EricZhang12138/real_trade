@@ -14,9 +14,10 @@
 {% endif %}
 <h3>Standings</h3>
 <table>
- <tr><th>Rank</th><th>Name</th><th>Position</th><th>PnL</th></tr>
+ <tr><th>Rank</th><th>Name</th><th>Position</th><th>PnL</th><th></th></tr>
  {% for p in parts %}
- <tr><td>{{ p.rank }}</td><td>{{ p.name }}</td><td>{{ p.position }}</td><td>{{ p.pnl }}</td></tr>
+ <tr><td>{{ p.rank }}</td><td>{{ p.name }}</td><td>{{ p.position }}</td><td>{{ p.pnl }}</td>
+  <td style="color:var(--danger);font-size:12px">{{ p.note }}</td></tr>
  {% endfor %}
 </table>
 {% endblock %}

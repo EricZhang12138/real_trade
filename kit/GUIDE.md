@@ -157,7 +157,28 @@ On L1 you don't have to wait for the next tick. Define any of these and you are 
 `examples/reactive_maker.py` is a market maker that requotes on every fill. Run it with
 `run_l1_match(ReactiveMaker, metered=True)`.
 
-## 7. Research with past matches
+## 7. What the arena accepts
+
+Locally your strategy is ordinary Python. In the arena it shares a process with the code that measures it, so
+only a plain part of Python is accepted. `tp-run` warns you when a file would be refused.
+
+- **Imports:** `tradingplayground` (`Strategy`, `Side`, `OrderType`), `math`, `itertools`, `heapq`, `bisect`, and by
+  name: `deque`, `defaultdict`, `Counter`, `OrderedDict`, `namedtuple` (collections); `lru_cache`, `cache`, `reduce`,
+  `partial` (functools); `mean`, `median`, `stdev` and friends (statistics); `dataclass`, `field`; `Enum`,
+  `IntEnum`; the usual `typing` names. Nothing else.
+- **No attributes that start with two underscores**, except `__init__` and `__name__`. You can still define
+  methods such as `__init__` or `__repr__` on your own classes.
+- **Not available:** `eval`, `exec`, `compile`, `open`, `input`, `getattr`, `setattr`, `delattr`, `globals`,
+  `locals`, `vars`, `dir`.
+- **`print()` goes nowhere in the arena.** It still prints locally.
+- **If your code raises,** that callback is skipped and the match goes on. The match page shows how often it
+  happened and what the first error said. On the metered league you are still billed for the work done before the
+  error.
+
+`Side.BUY` is `0` and `Side.SELL` is `1`, both locally and in the arena, so `==`, `.name`, `.value` and `int(side)`
+behave the same in both.
+
+## 8. Research with past matches
 
 A saved log (`--out match.jsonl`, or `data/sample_match.jsonl`) is downloadable
 data you can study offline:

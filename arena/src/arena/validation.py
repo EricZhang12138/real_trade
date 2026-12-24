@@ -1,11 +1,16 @@
-"""Upload validation — always runs the untrusted code *in the sandbox*.
+"""Upload validation.
 
-Probes load + one step against a synthetic book: the strategy must load, define
-a Strategy, and return a well-formed action within the per-step budget, without
-raising.
+Two steps. First the source is read (never run) against the rules for what code
+the arena accepts (tradingplayground.policy): a strategy shares a process with
+the code that measures it, so it may not reach into the interpreter. Then the
+code is run *in the sandbox*: load + one step against a synthetic book. The
+strategy must load, define a Strategy, and return a well-formed action within
+the per-step budget, without raising.
 """
 import os
 import tempfile
+
+from tradingplayground import policy
 
 from .config import SANDBOX_BACKEND, STEP_TIMEOUT_S
 from .sandbox import get_sandbox
@@ -43,7 +48,19 @@ def validate_file(path, sandbox=None):
         proc.close()
 
 
+def check_source(code):
+    """(ok, reason): may this source run in the arena at all? Reads, never runs."""
+    ok, problems = policy.check(code)
+    if ok:
+        return True, "ok"
+    more = f" (and {len(problems) - 3} more)" if len(problems) > 3 else ""
+    return False, "this code is not allowed in the arena: " + "; ".join(problems[:3]) + more
+
+
 def validate_code(code, sandbox=None):
+    ok, why = check_source(code)
+    if not ok:
+        return False, why
     fd, path = tempfile.mkstemp(suffix=".py")
     os.close(fd)
     try:

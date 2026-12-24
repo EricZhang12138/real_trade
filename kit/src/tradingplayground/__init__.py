@@ -7,6 +7,7 @@ from .strategy import Strategy
 from .runner import run_match, run_l1_match, Result
 from .metering import OpcodeMeter
 from . import data
+from . import policy
 
 __all__ = [
     "Strategy",
@@ -20,6 +21,7 @@ __all__ = [
     "default_config",
     "OpcodeMeter",
     "data",
+    "policy",
 ]
 
 __version__ = "0.1.0"

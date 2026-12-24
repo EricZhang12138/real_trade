@@ -295,7 +295,16 @@ def match_detail(mid: int, request: Request, db=Depends(get_db)):
         chart = _chart(parts, series)
     except Exception:
         chart = None
-    parts_data = [{"rank": p.rank, "name": p.name, "position": p.position, "pnl": p.pnl}
+    def _note(p):
+        # What went wrong for this seat, if anything: so an author can see why
+        # their strategy did nothing.
+        if p.cheat:
+            return f"forfeited: {p.cheat}"
+        if p.errors:
+            return f"raised on {p.errors} callback{'s' if p.errors != 1 else ''}: {p.error}"
+        return ""
+    parts_data = [{"rank": p.rank, "name": p.name, "position": p.position, "pnl": p.pnl,
+                   "note": _note(p)}
                   for p in parts]
     info = {"id": m.id, "seed": m.seed, "final_fair": m.final_fair, "steps": m.steps,
             "league": m.league, "runtime": m.runtime}
