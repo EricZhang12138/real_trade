@@ -102,11 +102,11 @@ your edge is real or luck.
   or any estimate of it. You have the order book and the trades.
 - **Who you trade with** (the house bots):
 
-  | bot | what it does | knows the fair price? |
+  | bot | what it does | uses the fair price? |
   | --- | --- | --- |
   | market maker | always quotes both sides; moves its quotes up when it sells, down when it buys | no |
-  | 3 noise traders | buy and sell at random, at any price within 200 ticks of the fair price | only that far |
-  | 2 informed traders | buy what is on offer below the fair price, sell what is bid above it | **yes** |
+  | 3 noise traders | buy and sell at random, whatever the price | only to refuse a silly one (over 200 ticks away) |
+  | 2 informed traders | buy what is on offer below the fair price, sell what is bid above it | **yes, they trade on it** |
 
   The informed traders are how the fair price gets into the book: they keep trading until the quotes
   are within about 10 ticks of it. Their orders look like the noise traders': same sizes, no fixed timing.

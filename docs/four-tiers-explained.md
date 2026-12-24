@@ -56,7 +56,7 @@ Three vocabulary items used throughout:
   latency, so every tier's acceptance test is some form of pick-off race.
 - **The hidden price** — the asset has a *fair price* that no player is told, in any tier (since Dec 24,
   2026). It values what everyone holds at the end. The house's *informed traders* are the only ones who
-  know it; their buying and selling is how it reaches the order book, and players read it from there
+  trade on it; their buying and selling is how it reaches the order book, and players read it from there
   ([design](hidden-price-design.md)). The bots in the pick-off races below are our own informed bots: they
   are given the match seed and follow the price themselves.
 
@@ -104,7 +104,7 @@ bit-identically. Three rules make that true:
 | Match core | `engine/{include/tp,src}/match_core.*` | `apply(ts,seq,msg)`, validation, STP, fees |
 | Order book | `engine/src/book.cpp` | price-time FIFO book |
 | Market model | `engine/include/tp/market.hpp` | seeded fair price: a random walk in a band, hidden from players (integer) |
-| House bots | `engine/include/tp/bots.hpp` | market maker, noise traders, informed traders (the only ones who know the price) |
+| House bots | `engine/include/tp/bots.hpp` | market maker, noise traders, informed traders (the only ones who trade on the price) |
 | Tape | `engine/src/log.cpp` | JSONL + FNV-1a running hash |
 | RNG | `engine/include/tp/rng.hpp` | xoshiro256** + named sub-streams |
 

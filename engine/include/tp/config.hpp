@@ -6,7 +6,7 @@
 
 namespace tp {
 
-// The house bots (tp/bots.hpp). Only the informed trader knows the fair price.
+// The house bots (tp/bots.hpp). Only the informed trader trades on the fair price.
 struct BotSpec {
     enum class Kind : std::uint8_t { Quoter, Noise, Informed };
     Kind        kind = Kind::Noise;
