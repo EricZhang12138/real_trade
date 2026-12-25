@@ -5,7 +5,9 @@ its reply is a list of integer orders/cancels. NDJSON, one message per step.
 
 Nothing here tells a strategy what the asset is worth: no price signal, no
 match seed (the seed would let it work the fair price out), and no names on
-trades. It gets the book and the trades (docs/hidden-price-design.md).
+trades. It gets the book and the trades (docs/hidden-price-design.md). The
+numbers it gets say nothing more: a trade's is a count of trades, an order's id
+is scrambled by the engine before it comes here (docs/order-numbers-design.md).
 """
 from tradingplayground import Side
 

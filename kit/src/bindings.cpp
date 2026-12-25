@@ -225,7 +225,11 @@ NB_MODULE(_core, m) {
     // Trades are anonymous: a player sees the price, the size and which side
     // crossed, never who traded (with names, you would just follow the informed).
     nb::class_<Trade>(m, "Trade")
-        .def_ro("seq", &Trade::seq)                  // increases with time: tells new trades from ones already seen
+        // 1, 2, 3, ... counting trades only. It increases with time, which tells new
+        // trades from ones already seen, and says nothing else: the core's own clock
+        // (Trade::seq) also counts orders, and its gaps gave away orders that left no
+        // other trace (docs/order-numbers-design.md).
+        .def_ro("seq", &Trade::number)
         .def_ro("px", &Trade::px)
         .def_ro("qty", &Trade::qty)
         .def_ro("aggressor", &Trade::taker_side);    // BUY = a buyer took a resting ask

@@ -105,6 +105,13 @@ def test_message_to_the_sandbox():
     orders = sent[3]["bid_orders"] + sent[3]["ask_orders"]
     check(orders and all(len(o) == 3 and all(type(x) is int for x in o) for o in orders),
           "an order is [id, px, qty]: three whole numbers and nothing about whose it is")
+    # The numbers on orders and trades say nothing else (docs/order-numbers-design.md).
+    ids = [o[0] for o in orders]
+    check(all(10**9 < i < 2**62 for i in ids) and len(set(ids)) == len(ids),
+          f"an order's id is a scrambled number, not a count of orders (e.g. {ids[0]})")
+    seqs = [t[0] for t in sent[2]["recent_trades"]]
+    check(len(seqs) > 5 and seqs == list(range(seqs[0], seqs[0] + len(seqs))),
+          f"a trade's number counts trades and nothing else ({seqs[0]}..{seqs[-1]}, none missing)")
 
 
 def _cost(sb, path, level, wake=False):

@@ -5,9 +5,12 @@ errors, what a strategy is and is not shown, and the done-when proxy (the
 example makes money in a market where nobody is told the price).
 """
 import importlib.util
+import json
+import os
 import pathlib
 import statistics
 import sys
+import tempfile
 
 from tradingplayground import Strategy, Side, run_match, run_l1_match
 from tradingplayground.cli import main as tp_run
@@ -138,8 +141,7 @@ def test_data_levels():
         check(all(b3 == b2 and a3 == a2 and _adds_up(bo, b3) and _adds_up(ao, a3)
                   for (b3, a3, bo, ao, _), (b2, a2, _, _, _) in zip(three, two)),
               f"{name}, level 3: the same prices, and orders that add up to them")
-        found = queued = 0
-        in_order = True
+        found = queued = smaller_first = 0
         for (_, _, bo, ao, own) in three:
             for oid, side, px, qty in own:
                 found += (oid, px, qty) in (bo if side == Side.BUY else ao)
@@ -147,12 +149,118 @@ def test_data_levels():
                 for (id1, px1, _), (id2, px2, _) in zip(side_orders, side_orders[1:]):
                     if px1 == px2:
                         queued += 1
-                        in_order = in_order and id1 < id2
+                        smaller_first += id1 < id2
         mine = sum(len(own) for (_, _, _, _, own) in three)
         check(found == mine > 100, f"{name}, level 3: you find your own orders in it by their ids ({found}/{mine})")
-        check(in_order and queued > 50,
-              f"{name}, level 3: at one price the earlier order is first ({queued} pairs)")
+        # The queue at a price is the order of the list. The ids do not say it:
+        # they are scrambled, so the earlier order has the smaller id about half the time.
+        check(queued > 50 and 0.2 < smaller_first / queued < 0.8,
+              f"{name}, level 3: the place in a queue is the place in the list, not the id "
+              f"(the earlier order has the smaller id in {smaller_first} of {queued} pairs)")
+        check(type(three[-1][2]) is tuple and all(type(o) is tuple for o in three[-1][2]),
+              f"{name}, level 3: the orders are tuples, which cannot be changed in place")
     check(tp_run([str(EXAMPLE), "--steps", "200", "--data-level", "3"]) == 0, "tp-run takes --data-level")
+
+
+class Numbers(Strategy):
+    """Keeps a quote at the best bid and ask, takes the old ones down by the ids
+    it was shown, and keeps every number it is shown on a trade or an order."""
+
+    def on_start(self, config):
+        self.seqs = []            # every trade number, in the order first met
+        self.ids = []             # every id of an order of its own, in the order first met
+        self.known = set()
+        self.fill_ids = []
+        self.most_own = 0
+
+    def look(self, obs, trades=()):
+        for t in list(obs.recent_trades) + list(trades):
+            if not self.seqs or t.seq > self.seqs[-1]:
+                self.seqs.append(t.seq)
+        self.most_own = max(self.most_own, len(obs.own_orders))
+        for o in obs.own_orders:
+            if o.id not in self.known:
+                self.known.add(o.id)
+                self.ids.append(o.id)
+
+    def on_step(self, obs):
+        self.look(obs)
+        for o in obs.own_orders:
+            self.cancel(o.id)
+        if obs.best_bid is not None and obs.best_ask is not None:
+            self.limit(Side.BUY, obs.best_bid, 1)
+            self.limit(Side.SELL, obs.best_ask, 1)
+
+    def on_trade(self, obs, trades):
+        self.look(obs, trades)
+
+    def on_fill(self, obs, fills):
+        self.fill_ids += [f.order_id for f in fills]
+
+
+def _ups(numbers):
+    """How often the next number is larger than the one before."""
+    return sum(b > a for a, b in zip(numbers, numbers[1:])) / max(1, len(numbers) - 1)
+
+
+def test_order_numbers_say_nothing():
+    # docs/order-numbers-design.md: a trade shows a count of trades, an order a
+    # scrambled id. Neither says anything about orders nobody else could see.
+    for name, run in (("L0", run_match), ("L1", run_l1_match)):
+        s = Numbers()
+        run(s, seed=5, steps=1500)
+        check(len(s.seqs) > 1000 and s.seqs == list(range(1, len(s.seqs) + 1)),
+              f"{name}: trades are numbered 1, 2, 3, ... with nothing in between ({len(s.seqs)} trades)")
+        check(len(s.ids) > 1000 and len(set(s.ids)) == len(s.ids) and all(10**9 < i < 2**62 for i in s.ids),
+              f"{name}: an order id is a large number of its own, not a count (e.g. {s.ids[0]})")
+        check(0.45 < _ups(s.ids) < 0.55,
+              f"{name}: the next order's id is larger than the last one's {_ups(s.ids):.0%} of the time: no order in them")
+        check(s.most_own <= 2, f"{name}: a cancel by the id you were shown takes the order down "
+                               f"(never more than {s.most_own} resting)")
+        if name == "L1":
+            check(len(s.fill_ids) > 50 and all(10**9 < i < 2**62 for i in s.fill_ids)
+                  and len(set(s.fill_ids) & s.known) > 10,
+                  f"L1: a fill names the order by that same id ({len(set(s.fill_ids) & s.known)} of them known from own_orders)")
+
+
+class Look(Strategy):
+    """Only watches, and keeps every trade number it is shown."""
+
+    def on_start(self, config):
+        self.seen = set()
+
+    def on_step(self, obs):
+        self.seen.update(t.seq for t in obs.recent_trades)
+
+    def on_trade(self, obs, trades):
+        self.seen.update(t.seq for t in trades)
+
+
+def test_the_attack_that_found_the_informed():
+    # Found by an independent review on Dec 25, 2026. The core numbers orders and
+    # trades on one clock, and `.seq` used to be that clock. A trade's taker then
+    # had id seq - (trades before it) - 1, and the ids between two takers that
+    # were not the market maker's six quotes were orders that left no other
+    # trace: informed traders' orders, 200 of 202 of them.
+    fd, out = tempfile.mkstemp(suffix=".jsonl")
+    os.close(fd)
+    s = Look()
+    run_l1_match(s, seed=7001, steps=2000, out=out)
+    truth = clock = 0
+    for line in open(out):
+        r = json.loads(line)
+        if r.get("k") != "ap":
+            continue
+        clock += 1 + len(r["x"]) if r["op"] == 1 and not r["r"] else 0
+        truth += r["op"] == 1 and not r["r"] and not r["x"] and r["ag"] in (4, 5)   # the two informed traders
+    os.unlink(out)
+    takers = sorted({seq - before - 1 for before, seq in enumerate(sorted(s.seen))})
+    holes = sum((b - a - 1) % 6 for a, b in zip(takers, takers[1:]))
+    print(f"    informed orders that left no trace: {truth}; found by the attack: {holes}")
+    check(truth > 100, "the match has plenty of them")
+    check(holes == 0, "and counting holes in the trade numbers finds none")
+    check(max(s.seen) == len(s.seen) < clock,
+          f"the numbers shown count trades ({len(s.seen)}), not the core's clock ({clock})")
 
 
 def test_determinism_through_python():
@@ -202,7 +310,8 @@ def test_standings_tell_the_story():
 
 
 def main():
-    for t in (test_binding_smoke, test_what_a_strategy_sees, test_data_levels, test_determinism_through_python,
+    for t in (test_binding_smoke, test_what_a_strategy_sees, test_data_levels, test_order_numbers_say_nothing,
+              test_the_attack_that_found_the_informed, test_determinism_through_python,
               test_errors_are_graceful, test_example_makes_money,
               test_too_tight_gets_picked_off, test_standings_tell_the_story):
         print(t.__name__)
