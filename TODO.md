@@ -54,6 +54,10 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
 - **Repeat the L2b measurement across the network at data level 2.** It was taken on the old feed, the best bid
   and ask only; the fuller feed carries about four and a half times the records. The L2a race is the same at every level on the
   Jetson and on the Mac ([results](docs/data-levels-design.md)). `l2a_race` and `l2b_race` take `--data-level`.
+- **Can the time an unseen order takes be read from a live match?** The numbers on orders and trades no longer
+  show an order that neither trades nor rests ([design](docs/order-numbers-design.md)), but in L2 it still holds
+  the matching thread for 0.1 to 0.3 µs. Not measured as an attack. Try it before an L2 league has informed traders
+  worth finding.
 - L2b legal/safety stance: remote connections revisit the PRD's isolation + legal position.
 
 ## 2 · L2a D5 isolation hardening (needs the operator at the Jetson — sudo)
@@ -114,7 +118,9 @@ remains is genuinely product/ops/legal:
       new one, and the ratings were earned on another view of the book. Today the arena tries a strategy again
       only when it is put in to compete, and the board only says that its matches were played at more than one
       level. Still to build if levels are ever changed on a running arena: re-check every stored strategy, and
-      start the board again ([design](docs/data-levels-design.md), Not included).
+      start the board again ([design](docs/data-levels-design.md), Not included). The same goes for any change
+      to what a strategy is shown: since Dec 25 order ids are large scrambled numbers, and a stored strategy that
+      took one for a small number raises on every step ([design](docs/order-numbers-design.md), Not included).
 
 ---
 
