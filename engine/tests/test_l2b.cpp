@@ -439,7 +439,6 @@ TEST_CASE("l2b: the house bots join over the network like everyone else") {
     REQUIRE(ready);
 
     CHECK(clean.load() == n);
-    CHECK(live.total_volume > 500);
     tp::MatchLog replay_log;
     tp::l2a_replay(cfg, names, tape, &replay_log);
     CHECK(replay_log.hash() == live_log.hash());
@@ -457,7 +456,10 @@ TEST_CASE("l2b: the house bots join over the network like everyone else") {
     for (int s = 0; s < n; ++s) CHECK(!eng.cut_off(s));
     CHECK(seen.mm_most <= seen.ladder * (strays > 0 ? 3 : 1));     // see the L2a twin of this test
     CHECK(seen.mm_at_end <= seen.ladder * (strays > 0 ? 3 : 1));
+    // How much is traded, how close the book gets and how many orders cross a
+    // tick all depend on the traders getting their orders out in time.
     if (tp::l2_house_kept_up(stats)) {
+        CHECK(live.total_volume > 500);
         CHECK(gap < 110);
         CHECK(seen.stale * 10 <= seen.trader_orders);              // the network adds its own delay: 1 in 10
     } else {

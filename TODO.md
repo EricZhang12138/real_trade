@@ -34,6 +34,10 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
 - **Start the house bots as programs of their own.** They exist ([design](docs/l2-house-bots-design.md)): market
   maker, noise traders and informed traders that join an L2 match like players. `l2_market` runs them as threads
   of one program; a league needs to start them next to the players' programs.
+- **Cap the house market maker's unanswered quotes?** When its answers are many ticks late it quotes again every
+  4 ticks, without a cap: up to 154 orders resting, seen only under the thread checker with heavy load
+  ([design](docs/l2-house-bots-design.md), Limits). A cap bounds what is in the book but stops it quoting while
+  it waits. Decide with the league's rules.
 - **Session reconnect/resume** — players can only join before the match starts, so a client that drops mid-match
   cannot rejoin (it is cleanly *refused*, not resumed; a regression test pins that everyone else is unaffected). Real players will disconnect;
   resume-vs-restart + MD resync is a protocol decision that shapes with the submission model.

@@ -77,7 +77,17 @@ Measured on the Mac, 600 ticks, same probe before and after. A full set of the m
 
 - **On a busy machine the house traders trade less.** They drop what they cannot send in time: about half their
   orders under 16 busy loops on 10 cores. The gap then widens (44 to 147 ticks in those runs). A league needs
-  cores for its house bots, like for its players.
+  cores for its house bots, like for its players. On a GitHub macOS runner (Dec 25) they dropped 93% and only
+  335 units traded in 600 ticks, so the two live tests now judge the traded volume, too, only when the bots
+  kept up (D-H9). Before, that one line failed the run.
+- **Under delays of many ticks the market maker leaves more than one set of quotes in the book.** It gives up on
+  unanswered orders after 4 ticks and quotes again (D-H7), and nothing caps how often. Seen only under the thread
+  checker with 18 busy loops on the Jetson's 6 cores: up to 154 orders resting where one set is 6, and the
+  shared-memory test fails on it (5 of 6 runs). Not seen on GitHub, even on the runner that dropped 93%.
+  Whether to cap it is in [TODO.md](../TODO.md).
+- **Under the thread checker the TCP test sits near its limit.** Once on the Jetson, with 9.7% of orders dropped
+  (just inside "kept up"), 14% arrived a tick late where 10% is allowed, and the test failed. GitHub's
+  thread-checker runs drop about 3.5%.
 - **If answers to the market maker's orders are lost, those orders stay in the book.** It can cancel an order only
   once it has been told the order's id. Answers are lost when a bot stops reading for longer than its answer
   buffer holds. The protocol has no cancel-all yet ([TODO.md](../TODO.md)).
