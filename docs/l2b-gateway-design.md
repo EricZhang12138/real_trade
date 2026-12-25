@@ -76,6 +76,19 @@ Every order timed on both sides, 8 players, 3 runs:
 - **Of the ~105 µs on the Jetson**, 70–80 µs pass before the receiver can release the order. Reading and sorting take
   only ~7 µs of that; the rest is Linux delivering the packet. Matching takes ~2 µs, and answering ~30 µs.
 
+## Limits
+
+- **"1 MB behind" (D-E4) is counted after what the system itself holds.** The sender sees a backlog only once the
+  system will take no more for that player: the player's receive buffer first, then our send buffer. Measured
+  Dec 25 for a player who never reads, both ends on one machine: 1.2 MB on the Jetson (1.9 MB when sent one
+  record at a time), 0.46 MB on the Mac. So such a player is cut off about 2.2 MB behind on Linux, not 1.
+  Whether to count that share too is in [/TODO.md](../TODO.md).
+- **The cut-off test judges only when the machine got that far.** Its match lasts 0.2 s. A machine too slow to
+  get about 19,000 answers out in that time (Linux; 7,500 on the Mac) never fills the system's share, so nobody
+  is cut off. The test then says so and checks the rest. The old test failed instead: once on GitHub under the
+  thread checker, and on the Jetson under the same checker 3 times in 16 with 12 busy loops, 16 in 16 with 18.
+  The new one: 0 in 16 both times, and it still fails every time when the cut-off rule is taken out.
+
 ## Not included
 
 TLS, a kill switch, rejoining mid-match, cancelling a player's orders when they disconnect, and market data by UDP
