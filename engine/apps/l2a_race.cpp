@@ -251,5 +251,9 @@ int main(int argc, char** argv) {
                 "/%" PRId64 " -> %s\n",
                 stats[1].wins, stats[1].attempts, stats[2].wins, stats[2].attempts,
                 faster_won ? "FASTER WINS" : "UNEXPECTED");
-    return (replay_ok && faster_won) ? 0 : 1;
+    // A full feed log drops what comes after, ticks included: the bots raced on less than the match.
+    const bool feed_whole = eng.md_dropped() == 0;
+    if (!feed_whole)
+        std::printf("BROKEN      : the feed log filled up and %" PRIu64 " events were never published\n", eng.md_dropped());
+    return (replay_ok && faster_won && feed_whole) ? 0 : 1;
 }

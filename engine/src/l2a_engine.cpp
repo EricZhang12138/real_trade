@@ -1,5 +1,6 @@
 #include "tp/l2a_engine.hpp"
 #include "tp/pin.hpp"
+#include <algorithm>
 #include <thread>
 #include <utility>
 
@@ -14,7 +15,9 @@ std::size_t align64(std::size_t x) { return (x + 63) & ~static_cast<std::size_t>
 L2aEngine::L2aEngine(MatchConfig cfg, L2aConfig l2, std::vector<std::string> names)
     : l2_(std::move(l2)),
       n_(static_cast<int>(names.size())),
-      match_(std::move(cfg), std::move(names), *this) {
+      level_(cfg.data_level),
+      match_(std::move(cfg), std::move(names), *this),
+      refused_(static_cast<std::size_t>(n_), 0) {     // n_, not names: match_ has taken those by now
     md_region_ = ShmRegion::create(l2_.md_name().c_str(),
                                    BroadcastLog<MdWire>::bytes_for(l2_.md_capacity));
     if (!md_region_.valid()) return;
@@ -35,6 +38,9 @@ L2aEngine::L2aEngine(MatchConfig cfg, L2aConfig l2, std::vector<std::string> nam
     // Every tick broadcasts one MD event and the final slot is reserved for
     // End — an md_capacity that cannot even hold the ticks is a config error.
     if (static_cast<std::int64_t>(l2_.md_capacity) < l2_.num_ticks + 1) return;
+    // With a message cap, the log can be shown to hold the whole match: a
+    // smaller one is refused here, before anyone has joined.
+    if (l2_.md_capacity < l2_.md_needed(n_, level_)) return;
     valid_ = true;
 }
 
@@ -65,6 +71,10 @@ void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
         while (!out.try_push(x)) {}
     };
     TickTimer timer(t0, l2_.tick_interval_ns, l2_.num_ticks, l2_.drain_ns);
+    // The message cap: how many each ring has handed in during this second.
+    const int cap = l2_.max_msgs_per_sec;
+    std::vector<int> used(static_cast<std::size_t>(n_), 0);
+    std::int64_t second_ends = t0 + 1'000'000'000;
     Arrival x;
     // Tie arbitration. Plain rotation is NOT pairwise fair: with n rings, ring i
     // precedes ring j in (n-(j-i)) of the n phases, so when two messages are
@@ -84,6 +94,10 @@ void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
             continue; // catch up owed ticks before the next pass
         }
         if (timer.over(now)) break;
+        if (cap > 0 && now >= second_ends) {    // a new second: everyone starts from nothing again
+            second_ends = now + 1'000'000'000;
+            std::fill(used.begin(), used.end(), 0);
+        }
         // One message per ring per pass (a flooder gains nothing), randomized
         // start + direction per pass (see above).
         arb ^= arb << 13; arb ^= arb >> 7; arb ^= arb << 17;
@@ -98,6 +112,10 @@ void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
             const int a = (start + k * dir) % n_;
             if (!in_[static_cast<std::size_t>(a)].try_pop(x.w)) continue;
             x.kind = Arrival::Kind::Order;
+            if (cap > 0 && ++used[static_cast<std::size_t>(a)] > cap) {
+                x.kind = Arrival::Kind::Refuse;           // answered with reject reason 3; never applied, taped or published
+                ++refused_[static_cast<std::size_t>(a)];
+            }
             x.agent = a;
             x.ts = clk_.now_ns();
             put(x);

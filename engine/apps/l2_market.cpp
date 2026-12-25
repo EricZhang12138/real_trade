@@ -10,6 +10,9 @@
 //          [--data-level 1|2|3]   how much of the book the feed carries: the best bid
 //                                 and ask at ticks only, every price as it changes
 //                                 (the default), or every order as it changes
+//          [--max-msgs-per-sec N] the most messages one participant may send a second;
+//                                 the rest are refused (default: no cap in shared
+//                                 memory, 100000 over TCP)
 //
 // Prints who earned what, how far the middle of the book was from the hidden
 // price, and checks that the recording replays to the same match.
@@ -89,6 +92,7 @@ int main(int argc, char** argv) {
 
     tp::MatchConfig cfg = tp::default_config(seed);
     cfg.data_level = static_cast<int>(tp::clamp_i(arg_i64(argc, argv, "--data-level", cfg.data_level), 1, 3));
+    const int msg_cap = static_cast<int>(tp::clamp_i(arg_i64(argc, argv, "--max-msgs-per-sec", 0), 0, 1'000'000'000));
     if (flag(argc, argv, "--no-informed"))
         std::erase_if(cfg.bots, [](const tp::BotSpec& b) { return b.kind == tp::BotSpec::Kind::Informed; });
     std::vector<std::string> names = tp::seat_house_bots(cfg);
@@ -117,6 +121,9 @@ int main(int argc, char** argv) {
         // trades): room for 64.
         l2.md_capacity = std::max<std::size_t>(l2.md_capacity,
                                                static_cast<std::size_t>(ticks) * (cfg.data_level >= 2 ? 64 : 16));
+        // With a message cap the log's size is not a guess: it is made as big as the cap allows it to get.
+        l2.max_msgs_per_sec = msg_cap;
+        l2.md_capacity = std::max(l2.md_capacity, l2.md_needed(n, cfg.data_level));
         tp::L2aEngine eng(cfg, l2, names);
         if (!eng.valid()) { std::fprintf(stderr, "shm setup failed\n"); return 1; }
         for (int s = 0; s < house; ++s)
@@ -140,6 +147,7 @@ int main(int argc, char** argv) {
         l2.drain_ns = 20'000'000;
         l2.order_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--order-port", 27641));
         l2.md_port = static_cast<std::uint16_t>(arg_i64(argc, argv, "--md-port", 27642));
+        if (msg_cap > 0) l2.max_msgs_per_sec = msg_cap;
         for (int i = 0; i < n; ++i) l2.tokens.push_back(1000 + static_cast<std::uint64_t>(i));
         tp::L2bEngine eng(cfg, l2, names);
         if (!eng.start()) { std::fprintf(stderr, "could not listen on %u/%u\n", l2.order_port, l2.md_port); return 1; }
