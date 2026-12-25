@@ -7,8 +7,11 @@
 //   - the match core says what each message changed in the book, and asking it
 //     changes nothing;
 //   - on the L2 feed, a bot that applies every record holds the engine's book,
-//     checked at every tick, in a scripted stream and in two live matches.
+//     checked at every tick, in a scripted stream and in two live matches;
+//   - the feed stays within three records for every message applied, and a
+//     message cap turns that into a log that is known to be big enough.
 #include "tp_test.hpp"
+#include "pace.hpp"
 #include "tp/bots.hpp"
 #include "tp/engine.hpp"
 #include "tp/heap_ring.hpp"
@@ -111,8 +114,15 @@ void run_at(Run& out, int level, bool l1, std::int64_t steps) {
         bots.second.push_back("joiner-" + std::to_string(p));
     }
     MatchLog log;
-    if (l1) L1Engine(cfg, L1Config{}, std::move(bots.first), std::move(bots.second)).run(&log);
-    else    Engine(cfg, std::move(bots.first), std::move(bots.second)).run(&log);
+    if (l1) {
+        // The second joiner needs longer than a tick for every answer, so each
+        // tick finds it busy and is handed to it late. The level holds there too.
+        L1Engine eng(cfg, L1Config{}, std::move(bots.first), std::move(bots.second));
+        eng.set_latency(static_cast<AgentId>(cfg.bots.size() + 1), 1'500'000);
+        eng.run(&log);
+    } else {
+        Engine(cfg, std::move(bots.first), std::move(bots.second)).run(&log);
+    }
     out.hash = log.hash();
 }
 
@@ -162,7 +172,9 @@ void check_levels(bool l1, const char* tier) {
     for (int p = 0; p < 2; ++p) compare_views(t, r[1].seen[p], r[2].seen[p], r[3].seen[p]);
     CHECK(t.ok);
     // ...and the match was one where the levels differ.
-    CHECK(t.views >= 800);
+    CHECK(t.views >= 600);
+    CHECK(r[2].seen[0].books.size() >= 400);                               // every tick, and in L1 the wake-ups
+    if (l1) CHECK(r[2].seen[1].books.size() < 400);                        // the slow one missed ticks and got them late
     CHECK(t.deep > 0);        // more than one price on a side
     CHECK(t.queued > 0);      // more than one order at a price
     CHECK(t.own_found > 0);
@@ -244,6 +256,35 @@ TEST_CASE("the house bots read only the top of the book: their match is the same
     CHECK(house_only(2, true) == 6411077076013563032ULL);
     CHECK(house_only(1, true) == house_only(2, true));
     CHECK(house_only(3, true) == house_only(2, true));
+}
+
+namespace {
+
+// Notes the level it was told when the match began, and the level of the book it is shown.
+struct Told : Agent {
+    int *told, *shown;
+    Told(int* t, int* s) : told(t), shown(s) {}
+    void on_match_start(const MatchConfig& c, AgentId) override { *told = c.data_level; }
+    Action act(const Observation& o, Rng&) override { *shown = o.book.level; return {}; }
+};
+
+} // namespace
+
+TEST_CASE("a data level out of range counts as the nearest one, and players are told that one") {
+    for (const auto& [asked, level] : {std::pair{9, 3}, std::pair{-4, 1}, std::pair{0, 1}, std::pair{2, 2}}) {
+        for (const bool l1 : {false, true}) {
+            MatchConfig cfg = default_config(3);
+            cfg.num_steps = 3;
+            cfg.data_level = asked;
+            int told = 0, shown = 0;
+            std::vector<std::unique_ptr<Agent>> one;
+            one.push_back(std::make_unique<Told>(&told, &shown));
+            if (l1) L1Engine(cfg, L1Config{}, std::move(one), {"p"}).run();
+            else    Engine(cfg, std::move(one), {"p"}).run();
+            CHECK(told == level);
+            CHECK(shown == level);
+        }
+    }
 }
 
 // ---- the match core: what a message changed ------------------------------
@@ -428,7 +469,12 @@ bool same_book(const L2Book& b, const BookSnapshot& real, bool with_orders) {
 
 // Walks a recording and its feed side by side. At every tick, the book a bot
 // would have built from the feed so far must be the engine's book at that tick.
-struct FeedCheck { bool ok = true; std::int64_t ticks = 0, levels = 0, orders = 0, trades = 0, deepest = 0; };
+struct FeedCheck {
+    bool ok = true;            // the rebuilt book was the engine's at every tick
+    bool in_order = true;      // time never ran back; the book was said before the trades of the same order
+    bool said_once = true;     // data level 2: a price is said once per order, however many orders it touched there
+    std::int64_t ticks = 0, levels = 0, orders = 0, trades = 0, deepest = 0, applied = 0;
+};
 FeedCheck check_feed(const Played& p, int level) {
     FeedCheck f;
     MatchCore real(p.cfg);
@@ -436,9 +482,27 @@ FeedCheck check_feed(const Played& p, int level) {
     std::vector<Trade> tr;
     std::vector<RejectRecord> rj;
     L2Book book;
+    std::int64_t last_ts = 0, trade_ts = -1, said_ts = -1;
+    std::set<std::pair<std::int32_t, Price>> said;
+    // One record off the feed. Every arrival in play() has a time of its own, so
+    // records with the same time came from the same order.
+    const auto take = [&](const MdWire& m) {
+        if (m.ts < last_ts) f.in_order = false;
+        last_ts = m.ts;
+        if ((m.kind == 3 || m.kind == 4) && m.ts == trade_ts) f.in_order = false;
+        if (m.kind == 1) { ++f.trades; trade_ts = m.ts; }
+        if (m.kind == 3) {
+            ++f.levels;
+            if (m.ts != said_ts) { said.clear(); said_ts = m.ts; }
+            if (!said.insert({m.aux, m.a}).second) f.said_once = false;
+            book.apply(LevelMd{m.ts, static_cast<Side>(m.aux), m.a, m.b});
+        }
+        if (m.kind == 4) { ++f.orders; book.apply(OrderMd{m.ts, static_cast<Side>(m.aux), m.a, m.b, m.c}); }
+    };
     std::size_t k = 0;
     for (const L2aTapeEvent& e : p.tape.events) {
         if (!e.is_tick) {
+            ++f.applied;
             tr.clear();
             rj.clear();
             real.apply(e.msg, tr, rj);
@@ -448,10 +512,8 @@ FeedCheck check_feed(const Played& p, int level) {
         bool found = false;
         while (k < p.mds.size() && !found) {
             const MdWire& m = p.mds[k++];
+            take(m);
             if (m.kind == 0) { tick = m; found = true; }
-            else if (m.kind == 1) ++f.trades;
-            else if (m.kind == 3) { ++f.levels; book.apply(LevelMd{m.ts, static_cast<Side>(m.aux), m.a, m.b}); }
-            else if (m.kind == 4) { ++f.orders; book.apply(OrderMd{m.ts, static_cast<Side>(m.aux), m.a, m.b, m.c}); }
         }
         if (!found) { f.ok = false; break; }
         ++f.ticks;
@@ -465,11 +527,7 @@ FeedCheck check_feed(const Played& p, int level) {
         if (level >= 2 && !same_book(book, now, level >= 3)) f.ok = false;
         if (level >= 2 && (book.best_bid() != tick.b || book.best_ask() != tick.d)) f.ok = false;
     }
-    for (; k < p.mds.size(); ++k) {                    // after the last tick: only the end is not counted
-        if (p.mds[k].kind == 1) ++f.trades;
-        if (p.mds[k].kind == 3) ++f.levels;
-        if (p.mds[k].kind == 4) ++f.orders;
-    }
+    for (; k < p.mds.size(); ++k) take(p.mds[k]);      // what came after the last tick
     return f;
 }
 
@@ -483,13 +541,21 @@ TEST_CASE("l2 feed: a bot that applies every record holds the engine's book, at 
             play(p[level], seed, level, 9'000);
             f[level] = check_feed(p[level], level);
             CHECK(f[level].ok);
+            CHECK(f[level].in_order);
+            CHECK(f[level].said_once);
             CHECK(f[level].ticks == 1'000);
+            CHECK(f[level].applied > 7'000);
+            // The feed cannot grow faster than this, which is what lets a message
+            // cap bound the log (L2aConfig::md_needed): one record a tick and the
+            // end, and for every message applied at most three (one at level 1).
+            CHECK(static_cast<std::int64_t>(p[level].mds.size()) <=
+                  f[level].ticks + 1 + (level >= 2 ? 3 : 1) * f[level].applied);
         }
         // Each level sends its own kind of record and nothing of the others'.
         CHECK(f[1].levels == 0 && f[1].orders == 0);
         CHECK(f[2].levels > 1'000 && f[2].orders == 0);
         CHECK(f[3].orders > 1'000 && f[3].levels == 0);
-        CHECK(f[3].orders >= f[2].levels);                 // an order record for each order, one level record per price
+        CHECK(f[2].levels < f[3].orders);                  // one level record where an order touched several orders at a price
         CHECK(f[1].trades > 500);
         CHECK(f[2].trades == f[1].trades && f[3].trades == f[1].trades);
         CHECK(f[3].deepest >= 10);                         // a book worth rebuilding
@@ -527,6 +593,123 @@ TEST_CASE("l2 feed: applying a record twice, or one for an order never seen, doe
     c.apply(LevelMd{0, Side::Sell, 105, 0});
     c.apply(LevelMd{0, Side::Sell, 104, 0});               // a price that was never there
     CHECK(c.asks().size() == 1 && c.best_ask() == 106 && c.best_bid() == 0 && c.orders().empty());
+}
+
+// ---- the message cap -----------------------------------------------------------
+
+TEST_CASE("l2a: over its message cap a bot is refused, and with a cap the feed log is known to be big enough") {
+    MatchConfig cfg = default_config(9);
+    L2aConfig l2;
+    l2.shm_prefix = "/tp_t_cap";
+    l2.tick_interval_ns = 500'000;
+    l2.num_ticks = 20;
+    l2.drain_ns = 10'000'000;
+    l2.max_msgs_per_sec = 50;
+    // 20 ticks and the end; then two seconds' worth of 50 messages a bot (the
+    // match lasts a fiftieth of one), at up to three records each.
+    CHECK(l2.md_needed(1, 2) == 21 + 3 * 50 * 2);
+    CHECK(l2.md_needed(1, 3) == 21 + 3 * 50 * 2);
+    CHECK(l2.md_needed(1, 1) == 21 + 1 * 50 * 2);      // at level 1 only trades are on the feed
+    CHECK(l2.md_needed(4, 3) == 21 + 3 * 4 * 50 * 2);
+    L2aConfig uncapped = l2;
+    uncapped.max_msgs_per_sec = 0;
+    CHECK(uncapped.md_needed(1, 3) == 0);              // no cap: nothing bounds it
+
+    const std::vector<std::string> names = {"spammer"};
+    l2.md_capacity = 256;                              // less than the 321 a level 2 match could need
+    cfg.data_level = 2;
+    CHECK(!L2aEngine(cfg, l2, names).valid());         // refused before the match, not found out during it
+    cfg.data_level = 1;
+    CHECK(L2aEngine(cfg, l2, names).valid());          // level 1 needs 121
+    uncapped.shm_prefix = "/tp_t_cap";
+    uncapped.md_capacity = 256;
+    cfg.data_level = 2;
+    CHECK(L2aEngine(cfg, uncapped, names).valid());    // without a cap nothing is checked, as before
+
+    cfg.data_level = 3;
+    l2.md_capacity = 321;                              // exactly what it could need
+    L2aEngine eng(cfg, l2, names);
+    REQUIRE(eng.valid());
+    std::atomic<std::int64_t> refusals{0}, accepts{0}, order_records{0};
+    std::thread bot([&] {
+        auto c = L2aClient::connect(l2, 0);
+        if (!c.valid()) return;
+        // 400 orders at once, each at a price of its own far below the market:
+        // every one that is applied rests, and is on the feed.
+        for (int i = 0; i < 400; ++i) c.send(OrderWire::limit(Side::Buy, 100 + i, 1, static_cast<std::uint64_t>(i) + 1));
+        MdWire md;
+        AckWire ak;
+        const auto answers = [&] {
+            while (c.poll_ack(ak)) {
+                if (ak.kind == 1 && ak.reason == 3) ++refusals;
+                if (ak.kind == 0) ++accepts;
+            }
+        };
+        for (;;) {
+            answers();
+            if (!c.poll_md(md)) continue;
+            if (md.kind == 4) ++order_records;
+            if (md.kind == 2) break;
+        }
+        answers();
+    });
+    MatchLog log;
+    L2aTape tape;
+    eng.run(&log, &tape);
+    bot.join();
+
+    std::int64_t taped = 0;
+    for (const L2aTapeEvent& e : tape.events) taped += !e.is_tick;
+    const auto dropped = static_cast<std::int64_t>(eng.rate_dropped(0));
+    CHECK(taped <= 2 * 50);                            // never more than the cap lets through, whatever was sent
+    CHECK(taped + dropped <= 400);
+    CHECK(refusals.load() == dropped);                 // each refusal was answered, with reason 3
+    CHECK(accepts.load() == taped);                    // 100 fit the position limit: all that got through rest
+    CHECK(order_records.load() == taped);              // and each is on the feed once
+    CHECK(eng.md_dropped() == 0);                      // the log held everything
+    CHECK_PACED(dropped >= 300, taped + dropped == 400, "the bot did not get its 400 orders in before the match was over");
+    MatchLog replay;
+    l2a_replay(cfg, names, tape, &replay);
+    CHECK(replay.hash() == log.hash());                // what was refused is not part of the match
+    std::printf("    [message cap] 400 orders sent at once with a cap of 50 a second: %lld applied, %lld refused\n",
+                static_cast<long long>(taped), static_cast<long long>(dropped));
+}
+
+TEST_CASE("l2a: the message cap starts again every second") {
+    MatchConfig cfg = default_config(9);
+    L2aConfig l2;
+    l2.shm_prefix = "/tp_t_cap2";
+    l2.tick_interval_ns = 50'000'000;                  // 24 ticks over 1.2 seconds
+    l2.num_ticks = 24;
+    l2.drain_ns = 10'000'000;
+    l2.max_msgs_per_sec = 6;
+    const std::vector<std::string> names = {"steady"};
+    L2aEngine eng(cfg, l2, names);
+    REQUIRE(eng.valid());
+    tptest::Pace pace(l2.tick_interval_ns);
+    std::thread bot([&] {
+        auto c = L2aClient::connect(l2, 0);
+        if (!c.valid()) return;
+        MdWire md;
+        AckWire ak;
+        for (;;) {
+            while (c.poll_ack(ak)) {}
+            if (!c.poll_md(md)) { std::this_thread::sleep_for(std::chrono::microseconds(200)); continue; }
+            if (md.kind == 2) break;
+            if (md.kind != 0) continue;
+            pace.saw(md.ts);
+            for (int i = 0; i < 4; ++i) c.send(OrderWire::cancel(1));     // four harmless messages a tick
+        }
+    });
+    L2aTape tape;
+    eng.run(nullptr, &tape);
+    bot.join();
+    std::int64_t taped = 0;
+    for (const L2aTapeEvent& e : tape.events) taped += !e.is_tick;
+    CHECK(taped <= 2 * 6);                             // two seconds were touched, six messages each
+    CHECK(taped + static_cast<std::int64_t>(eng.rate_dropped(0)) <= 24 * 4);
+    // Six got through in the first second. More than six in all means the count started again.
+    CHECK_PACED(taped > 6, tptest::kept_pace({&pace}), "the bot was not there for the ticks of the second second");
 }
 
 // ---- live: the house bots and one player who keeps the book ----------------

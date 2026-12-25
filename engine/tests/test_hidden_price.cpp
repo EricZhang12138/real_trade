@@ -22,7 +22,9 @@ static_assert(!HasSignal<Observation> && !HasFair<Observation>);
 static_assert(!HasFair<TickMd>);
 // Nor may anything that shows the book say whose an order is: with names, a
 // player would just copy the informed traders (docs/data-levels-design.md).
-template <class T> concept HasOwner = requires(T x) { x.owner; } || requires(T x) { x.agent; };
+template <class T> concept HasOwner = requires(T x) { x.owner; } || requires(T x) { x.agent; } ||
+                                      requires(T x) { x.buyer; } || requires(T x) { x.seller; };
+static_assert(HasOwner<Order> && HasOwner<Trade> && HasOwner<SeqMsg>);   // it does see one: the engine's own records, never sent as they are
 static_assert(!HasOwner<OrderView> && !HasOwner<BookSnapshot> && !HasOwner<BookChange>);
 static_assert(!HasOwner<LevelMd> && !HasOwner<OrderMd> && !HasOwner<TradeMd>);
 static_assert(!HasFair<LevelMd> && !HasFair<OrderMd> && !HasFair<OrderView>);

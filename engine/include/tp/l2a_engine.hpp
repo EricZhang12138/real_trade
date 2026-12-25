@@ -29,8 +29,33 @@ struct L2aConfig {
     int          watch_core = -1;               // CPU core for the watcher thread (-1 = not pinned)
     std::string  shm_prefix = "/tp_l2a";        // regions: <prefix>_md, <prefix>_p<i>
 
+    // The most messages one participant may send per second of the engine's
+    // clock. The excess is refused (reject reason 3) and never reaches the core,
+    // the tape or the feed. 0 = no cap, as it always was.
+    //
+    // From data level 2 every order and cancel that is applied is on the feed,
+    // and the feed is one log sized for the whole match: without a cap a single
+    // bot can fill it for everyone, on purpose or by requoting on every change
+    // it causes itself (docs/data-levels-design.md). With a cap, md_needed()
+    // says how big the log has to be, and an engine with a smaller one is not
+    // valid: it fails before the match, not in the middle of it.
+    int          max_msgs_per_sec = 0;
+
     std::string md_name() const { return shm_prefix + "_md"; }
     std::string participant_name(int i) const { return shm_prefix + "_p" + std::to_string(i); }
+
+    // Feed log slots after which the log cannot fill, or 0 if there is no cap
+    // to bound it. Every tick is one record and the end one more. A message that
+    // is applied puts at most three on the feed over its life at data level 2 or
+    // 3 (its order resting; then that order being filled: the change to the book
+    // and the trade), and at most one at level 1 (a trade).
+    std::size_t md_needed(int participants, int data_level) const {
+        if (max_msgs_per_sec <= 0) return 0;
+        const std::int64_t ticks = num_ticks > 0 ? num_ticks : 0;
+        const std::int64_t seconds = (ticks * tick_interval_ns + drain_ns) / 1'000'000'000 + 2;   // cap windows a match can touch
+        const std::int64_t per_msg = data_level >= 2 ? 3 : 1;
+        return static_cast<std::size_t>(ticks + 1 + per_msg * participants * max_msgs_per_sec * seconds);
+    }
 };
 
 // Tier L2a driver: real wall-clock. The third sibling on the MatchCore seam —
@@ -69,6 +94,8 @@ public:
     // Times the watcher had to wait because the matcher fell stream_cap behind.
     // Nonzero means arrival stamps were delayed: raise stream_cap.
     std::uint64_t stream_stalls() const { return stream_stalls_; }
+    // Messages of one participant refused for being over max_msgs_per_sec.
+    std::uint64_t rate_dropped(int p) const { return refused_[static_cast<std::size_t>(p)]; }
 
     // Run the match in real time, on the calling thread plus the watcher thread
     // it starts. Records the canonical log (hashable tape)
@@ -87,6 +114,7 @@ private:
 
     L2aConfig   l2_;
     int         n_ = 0;
+    int         level_ = 2;   // the match's data level (before match_: it is read from the config match_ takes)
     L2Match     match_;
     HwClock     clk_;
 
@@ -100,6 +128,7 @@ private:
     std::uint64_t       md_dropped_ = 0;
     std::uint64_t       tied_passes_ = 0;    // watcher's; read after run()
     std::uint64_t       stream_stalls_ = 0;  // watcher's; read after run()
+    std::vector<std::uint64_t> refused_;     // watcher's, one per participant; read after run()
 };
 
 // Participant-side transport: attach to the regions the sequencer created,
