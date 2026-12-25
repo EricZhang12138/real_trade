@@ -1,4 +1,5 @@
 #include "tp_test.hpp"
+#include "pace.hpp"
 #include "tp/arrival_sorter.hpp"
 #include "tp/l2_house.hpp"
 #include "tp/l2b_engine.hpp"
@@ -301,7 +302,7 @@ TEST_CASE("l2b: every connected player is told the match is over, every time") {
     // The old gateway could shut down with End still unsent, leaving a player
     // waiting for its idle timeout.
     std::atomic<int> clean{0};
-    const auto t0 = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration slowest{};           // one match: from its start to its last bot being done
     for (int r = 0; r < 15; ++r) {
         tp::L2bConfig l2 = l2_cfg(static_cast<std::uint16_t>(27700 + 2 * r), 4, {1, 2, 3});
         l2.drain_ns = 0;                                     // stop right after the last tick: the hard case
@@ -314,13 +315,19 @@ TEST_CASE("l2b: every connected player is told the match is over, every time") {
                 b.run(10'000'000'000)) ++clean;
         });
         const bool ready = eng.wait_ready(5'000);
+        const auto began = std::chrono::steady_clock::now();
         eng.run();
         eng.stop();
         for (auto& t : bots) t.join();
+        slowest = std::max(slowest, std::chrono::steady_clock::now() - began);
         REQUIRE(ready);
     }
     CHECK(clean.load() == 45);
-    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(9));   // nobody sat out a timeout
+    // Nobody was told late, or sat out its 10 s idle timeout: a match is 2 ms of
+    // ticks. Timed per match, because fifteen matches in a row take as long as
+    // the machine makes them take (over 9 s under the thread checker on one
+    // crowded core, with every bot told at once).
+    CHECK(slowest < std::chrono::seconds(5));
 }
 
 TEST_CASE("l2b: a player who stops reading is cut off; the others are not held up") {
@@ -372,9 +379,11 @@ TEST_CASE("l2b: a player who stops reading is cut off; the others are not held u
 TEST_CASE("l2b: the tape is in time order and keeps each player's own order") {
     tp::MatchConfig cfg = tp::default_config(23);
     const std::vector<std::string> names = {"a", "b", "c"};
-    tp::L2bEngine eng(cfg, l2_cfg(27661, 60, {1, 2, 3}), names);
+    const tp::L2bConfig l2 = l2_cfg(27661, 60, {1, 2, 3});
+    tp::L2bEngine eng(cfg, l2, names);
     REQUIRE(eng.start());
     std::vector<std::thread> bots;
+    std::vector<tptest::Pace> pace(3, tptest::Pace(l2.tick_interval_ns));
     for (int i = 0; i < 3; ++i) bots.emplace_back([&, i] {
         auto c = tp::L2bClient::connect("127.0.0.1", 27661, 27662, i, static_cast<std::uint64_t>(i + 1));
         tp::MdWire md; tp::AckWire ak;
@@ -383,7 +392,9 @@ TEST_CASE("l2b: the tape is in time order and keeps each player's own order") {
             while (c.poll_ack(ak)) {}
             if (!c.poll_md(md)) continue;
             if (md.kind == 2) break;
-            if (md.kind == 0) for (int k = 0; k < 5; ++k) if (c.send(tp::OrderWire::market(tp::Side::Buy, 1, n + 1))) ++n;
+            if (md.kind != 0) continue;
+            pace[static_cast<std::size_t>(i)].saw(md.ts);
+            for (int k = 0; k < 5; ++k) if (c.send(tp::OrderWire::market(tp::Side::Buy, 1, n + 1))) ++n;
         }
     });
     const bool ready = eng.wait_ready(5'000);
@@ -404,7 +415,7 @@ TEST_CASE("l2b: the tape is in time order and keeps each player's own order") {
         CHECK(e.tag == ++last[e.msg.agent]);
     }
     CHECK(ticks == 60);
-    CHECK(msgs > 100);
+    CHECK_PACED(msgs > 100, tptest::kept_pace({&pace[0], &pace[1], &pace[2]}), "the three bots sent too little in time");
 }
 
 TEST_CASE("l2b: the house bots join over the network like everyone else") {

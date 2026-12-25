@@ -11,8 +11,11 @@ price: [`../docs/hidden-price-design.md`](../docs/hidden-price-design.md).
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-./build/tp_tests                       # or: ctest --test-dir build --output-on-failure
+./build/tp_tests                       # or: ctest --test-dir build --verbose
 ```
+
+The real-time tests (L2a, L2b) run live matches on a clock. On a crowded machine some of their lines print
+`[too busy] ... not judged` instead of failing: [`../docs/realtime-tests-design.md`](../docs/realtime-tests-design.md).
 
 ## Run a match
 
@@ -38,7 +41,7 @@ the research dataset.
 | `include/tp/l2_house.hpp` · `apps/l2_market.cpp` | the same house bots as L2 programs, and a demo that runs a whole L2 market |
 | `include/tp/log.hpp` · `src/log.cpp` | canonical log + replay hash |
 | `apps/run_match.cpp` | CLI |
-| `tests/` | rng, book, market, engine (matching + invariants), determinism/golden |
+| `tests/` | rng, book, market, engine (matching + invariants), determinism/golden, L1, L2a, L2b, house bots; `pace.hpp` for real-time tests on a slow machine |
 
 ## Determinism notes (why replays are bit-exact)
 
