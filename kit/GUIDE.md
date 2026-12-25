@@ -69,8 +69,8 @@ and you decide (section 4).
 - **`.seq` counts the trades of the match: 1, 2, 3, …** `recent_trades` overlaps from one step to the next;
   keep the largest `.seq` you have seen to tell new trades from old ones.
 - **An order id is only a name.** It is a large scrambled number, different in every match. Use it to cancel
-  the order and to recognise it later. Do not compare two ids or do sums with them: a larger id is not a later
-  order, and the gap between two says nothing.
+  the order and to recognise it later (as a key in a dictionary, not as a place in a list). Do not compare two
+  ids or do sums with them: a larger id is not a later order, and the gap between two says nothing.
 - **Use `others_mid`, not `mid`, to place quotes.** `mid` includes your own orders, so quoting around it
   means chasing yourself.
 
