@@ -5,6 +5,7 @@ sandbox + scheduler are the same code the backend tests exercise.
 """
 import os
 import pathlib
+from urllib.parse import quote_plus
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
@@ -94,10 +95,13 @@ def leaderboard(request: Request, msg: str = "", league: str = DEFAULT_LEAGUE,
             .join(User, User.id == Strategy.owner_id)
             .filter(Strategy.status == ACTIVE)
             .order_by(Rating.rating.desc()).all())
+    # Ratings earned at another data level are not comparable with today's. If
+    # this league's level was changed without a new board, say so.
+    played = {lv for (lv,) in db.query(Match.data_level).filter(Match.league == league).distinct()}
     return templates.TemplateResponse(
         request, "leaderboard.html",
         _ctx(request, db, rows=rows, msg=msg, league=league, leagues=LEAGUES,
-             data_level=DATA_LEVELS[league]))
+             data_level=DATA_LEVELS[league], other_levels=sorted(played - {DATA_LEVELS[league]})))
 
 
 @app.get("/leaderboard/mm", response_class=HTMLResponse)
@@ -213,6 +217,11 @@ def set_competing(sid: int, request: Request, db=Depends(get_db)):
         raise HTTPException(404)
     if st.status not in (VALIDATED, RETIRED):
         return RedirectResponse("/mine?msg=Only+a+validated+strategy+can+compete", status_code=303)
+    # It was checked when it was uploaded. The rules, or a league's data level,
+    # may have changed since: what would be refused today does not start competing.
+    ok, reason = validation.validate_code(st.code, get_sandbox(SANDBOX_BACKEND))
+    if not ok:
+        return RedirectResponse("/mine?msg=" + quote_plus(f"{st.name} cannot compete: {reason}"), status_code=303)
     # One active strategy per player (the collusion guard) — retire the current pick.
     for s in db.query(Strategy).filter_by(owner_id=user.id, status=ACTIVE):
         s.status = RETIRED

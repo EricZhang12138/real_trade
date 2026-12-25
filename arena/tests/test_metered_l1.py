@@ -57,6 +57,10 @@ def test_meter_changes_arrivals():
     metered = _run(EVT, 42, 1000, metered=True, latency=500)
     check(declared.log_hash != metered.log_hash,
           "metered cost actually replaces the declared latency (hashes differ)")
+    # An empty dict means "metered, at the default prices". It is falsy, and
+    # used to be read as "not metered" without a word.
+    check(_run(EVT, 42, 1000, metered={}, latency=500).log_hash == metered.log_hash,
+          "metered={} is metered too, like metered=True")
 
 
 def test_tighter_code_wins_sandboxed():

@@ -30,7 +30,7 @@ class RemoteStrategy(Strategy):
                    "rng_seed": _core.agent_rng_seed(int(config.seed), int(self.agent_id)),
                    "agent_id": int(self.agent_id),
                    "config": config_to_dict(config)}
-            if self.metered:
+            if self.metered or isinstance(self.metered, dict):   # {} is "metered, at the default prices"
                 msg["metered"] = self.metered if isinstance(self.metered, dict) else {}
             if self.wakes:
                 msg["wakes"] = True

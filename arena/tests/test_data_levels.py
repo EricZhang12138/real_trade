@@ -5,26 +5,35 @@ What this holds:
   - a sandboxed strategy is shown exactly what an in-process one is, at every
     level, on ticks and on wake-ups (identical log_hash);
   - below level 3 the message to the sandbox is what it always was, and a
-    metered strategy is billed more only at level 3;
-  - an upload has to work at every level a league plays at;
-  - a league plays at its own level, and each match records it.
+    metered strategy is billed more only at level 3. The host code a callback is
+    billed for at levels 1 and 2 is pinned;
+  - an upload has to work at every level a league plays at, when it is
+    uploaded and again when it is put in to compete;
+  - a league plays at its own level, each match records it, and a board whose
+    matches were played at more than one level says so.
 
 Run: PYTHONPATH=arena/src python arena/tests/test_data_levels.py
 """
+import hashlib
 import importlib.util
+import inspect
+import io
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
+import textwrap
+import tokenize
 
 os.environ["TP_DATA"] = tempfile.mkdtemp(prefix="tp_level_test_")   # before arena.config import
 os.environ["TP_DATA_LEVEL_L0"] = "3"                                # this arena: l0 shows every order
 
 from tradingplayground import Strategy, default_config, run_l1_match, run_match   # noqa: E402
 
-from arena import config, protocol, scheduler, validation    # noqa: E402
+from arena import config, host, protocol, review, scheduler, validation    # noqa: E402
 from arena.db import get_session, init_db                    # noqa: E402
-from arena.models import ACTIVE, Match, Rating, User         # noqa: E402
+from arena.models import ACTIVE, VALIDATED, Match, Rating, User    # noqa: E402
 from arena.models import Strategy as StoredStrategy          # noqa: E402
 from arena.sandbox import SubprocessSandbox                  # noqa: E402
 from arena.worker import run_one_l1_match, run_one_match     # noqa: E402
@@ -98,13 +107,16 @@ def test_message_to_the_sandbox():
           "an order is [id, px, qty]: three whole numbers and nothing about whose it is")
 
 
-def _cost(sb, path, level):
-    """What a metered strategy is billed for one callback at a data level."""
+def _cost(sb, path, level, wake=False):
+    """What a metered strategy is billed for one callback at a data level: a
+    tick, or a wake-up by one of its own fills."""
     proc = sb.spawn(path)
     try:
         proc.send({"type": "start", "rng_seed": 1, "agent_id": 0, "metered": {},
                    "config": {"num_steps": 10, "position_limit": 100, "mu": 10000, "data_level": level}})
-        proc.send({"type": "step", "obs": validation._synthetic_obs(level)})
+        obs = validation._synthetic_obs(level)
+        proc.send({"type": "wake", "obs": obs, "trades": [], "fills": [[1, 0, 9980, 1]], "rejects": []}
+                  if wake else {"type": "step", "obs": obs})
         return proc.recv().get("cost_ns", -1)
     finally:
         proc.close()
@@ -114,13 +126,64 @@ def test_what_the_meter_bills():
     fd, path = tempfile.mkstemp(suffix=".py")
     os.close(fd)
     with open(path, "w", encoding="utf-8") as f:
-        f.write("from tradingplayground import Strategy\nclass S(Strategy):\n    def on_step(self, obs):\n        pass\n")
+        f.write("from tradingplayground import Strategy\nclass S(Strategy):\n"
+                "    def on_step(self, obs):\n        pass\n    def on_fill(self, obs, fills):\n        pass\n")
     sb = SubprocessSandbox(step_timeout=30)
-    cost = {level: _cost(sb, path, level) for level in (1, 2, 3)}
+    tick = {level: _cost(sb, path, level) for level in (1, 2, 3)}
+    wake = {level: _cost(sb, path, level, wake=True) for level in (1, 2, 3)}
     os.unlink(path)
-    print(f"    a strategy that does nothing, one callback: {cost[1]:,} ns at level 1, "
-          f"{cost[2]:,} ns at level 2, {cost[3]:,} ns at level 3")
-    check(0 < cost[1] < cost[2] < cost[3], "the more of the book is built, the more is billed")
+    print(f"    a strategy that does nothing, one tick: {tick[1]:,} ns at level 1, "
+          f"{tick[2]:,} ns at level 2, {tick[3]:,} ns at level 3; one wake-up: "
+          f"{wake[1]:,} / {wake[2]:,} / {wake[3]:,} ns")
+    check(0 < tick[1] < tick[2] < tick[3], "the more of the book is built, the more is billed")
+    check(0 < wake[1] < wake[2] < wake[3], "on a wake-up as well")
+
+
+# What a level 1 or 2 callback is billed for before the strategy's own code
+# runs. Costs in the metered league move if any of this changes, so it is pinned
+# like a golden hash: re-pin on purpose, and say why (data-levels-design.md, D-V9).
+BILLED_BELOW_LEVEL_3 = "b2944f632f78cd4e"
+
+
+def _billed_code():
+    """The host code a callback runs around the strategy's own below data level
+    3, as one fingerprint. Comments, blank lines and docstrings do not count
+    (they cost nothing); every other token does."""
+    fns = [host._Obs.__init__, host._OpenOrder.__init__, host._Trade.__init__, host._Fill.__init__,
+           host._Reject.__init__, host._step_args, host._wake_args, host._kernel,
+           host.Strategy._begin, host.Strategy._run_step, host.Strategy._run_wake]
+    words = []
+    for fn in fns:
+        toks = [t for t in tokenize.generate_tokens(io.StringIO(textwrap.dedent(inspect.getsource(fn))).readline)
+                if t.type not in (tokenize.COMMENT, tokenize.NL)]
+        for i, t in enumerate(toks):
+            if t.type == tokenize.INDENT:
+                words.append("<in>")
+            elif t.type == tokenize.DEDENT:
+                words.append("<out>")
+            elif t.type == tokenize.STRING:
+                alone = toks[i - 1].type in (tokenize.INDENT, tokenize.NEWLINE) and toks[i + 1].type == tokenize.NEWLINE
+                if not alone:                               # a string on a line of its own is a docstring
+                    words.append(t.string)
+            elif t.type in (tokenize.NAME, tokenize.OP, tokenize.NUMBER):
+                words.append(t.string)
+            elif t.type not in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                words.append(f"<{tokenize.tok_name[t.type]}>")   # anything new (an f-string, say) changes the print
+    return hashlib.sha256(" ".join(words).encode()).hexdigest()[:16]
+
+
+def test_level_2_is_billed_what_it_was():
+    got = _billed_code()
+    check(got == BILLED_BELOW_LEVEL_3,
+          f"the host code a level 1 or 2 callback is billed for is the pinned one ({got})")
+    # The order lists must not be built, or even set, on that path: they are
+    # class attributes of the level 2 observation, and a class of their own at level 3.
+    obs = host._Obs(validation._synthetic_obs(2))
+    check("bid_orders" not in vars(obs) and obs.bid_orders is None and obs.ask_orders is None,
+          "below level 3 an observation carries no order list of its own")
+    three = host._ObsOrders(validation._synthetic_obs(3))
+    check(type(three.bid_orders) is tuple and three.bid_orders == ((2, 9990, 5), (1, 9980, 5))
+          and three.ask_orders == ((3, 10010, 5),), "at level 3 they are tuples of (id, px, qty)")
 
 
 ALL_LEVELS = """from tradingplayground import Strategy, Side
@@ -173,6 +236,9 @@ def test_upload_must_work_at_every_level_played():
     ok, why = validation.validate_code(NEEDS_DEPTH, SubprocessSandbox(step_timeout=30))
     check(ok, "left alone, an upload is checked at the levels this arena's leagues play at "
               f"({sorted(set(config.DATA_LEVELS.values()))})")
+    ok, why = validation.validate_code(BREAKS_ON_ORDERS, SubprocessSandbox(step_timeout=30))
+    check(not ok and "ZeroDivisionError" in why,
+          f"so one that breaks where a league shows the orders (l0 here) is refused: {why}")
 
 
 def test_a_league_plays_at_its_level():
@@ -189,6 +255,22 @@ def test_a_league_plays_at_its_level():
         check("1, 2 or 3" in str(e), f"a level that is not 1, 2 or 3 is refused: {e}")
     os.environ["TP_TEST_LEVEL"] = ""
     check(config._data_level("TP_TEST_LEVEL", 2) == 2, "an empty setting means the default")
+    names = ["TP_DATA", "TP_DATA_LEVEL", "TP_DATA_LEVEL_L0", "TP_DATA_LEVEL_L1M", "TP_DATA_LEVEL_L1", "TP_DATA_LEVEL_l0"]
+    check(config._unknown_level_settings(names) == ["TP_DATA_LEVEL_L1", "TP_DATA_LEVEL_l0"],
+          "a level set for a league that does not exist is caught, not ignored")
+
+    def starts(**settings):
+        """Does an arena with these settings get as far as reading its configuration?"""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TP_DATA_LEVEL")}
+        env.update(settings, TP_DATA=tempfile.mkdtemp(prefix="tp_level_cfg_"))
+        r = subprocess.run([sys.executable, "-c", "import arena.config"], env=env, capture_output=True, text=True)
+        return r.returncode == 0, (r.stderr.strip().splitlines() or [""])[-1]
+
+    check(starts(TP_DATA_LEVEL="3", TP_DATA_LEVEL_L0="1")[0], "an arena with good level settings starts")
+    ok, why = starts(TP_DATA_LEVEL_L1="3")
+    check(not ok and "no such league" in why, f"one with a level for a league that does not exist refuses to start: {why}")
+    ok, why = starts(TP_DATA_LEVEL="5")
+    check(not ok and "1, 2 or 3" in why, f"and so does one with a level that does not exist: {why}")
 
     init_db()
     s = get_session()
@@ -210,21 +292,47 @@ def test_a_league_plays_at_its_level():
     for m in s.query(Match).all():
         check(m.data_level == config.DATA_LEVELS[m.league],
               f"match #{m.id} ({m.league}) records the level it ran at: {m.data_level}")
+        played_at = review.load_log(m.log_path)[0].get("data_level")
+        check(played_at == m.data_level, f"match #{m.id}: and its log says it was played at that level ({played_at})")
         errs = [(p.name, p.errors, p.error) for p in m.participants if p.errors or p.cheat]
         check(not errs, f"match #{m.id}: no strategy raised or was forfeited {errs}")
 
     from fastapi.testclient import TestClient
     from arena.web.app import app
     c = TestClient(app)
-    check("Data level 3" in c.get("/leaderboard?league=l0").text, "the l0 board says it is at data level 3")
+    board = c.get("/leaderboard?league=l0").text
+    check("Data level 3" in board, "the l0 board says it is at data level 3")
+    check("were played at data level" not in board, "and nothing more, while every match behind it was played there")
     if "l1m" in config.LEAGUES:
         check("Data level 2" in c.get("/leaderboard?league=l1m").text, "the l1m board says it is at data level 2")
     one = s.query(Match).filter_by(league="l0").first()
     check("data level 3" in c.get(f"/match/{one.id}").text, "a match page says which level it ran at")
 
+    # A league whose level was changed: its board holds matches from before.
+    s.add(Match(seed=1, steps=1, league="l0", status="done", data_level=1))
+    s.commit()
+    check("were played at data level 1" in c.get("/leaderboard?league=l0").text,
+          "a board with matches from another level says so")
+
+    # Put in to compete, a strategy is tried again at the levels played today.
+    c.post("/login", data={"email": "lvl0@x.com", "adult": "on"})
+    owner = s.query(User).filter_by(email="lvl0@x.com").one()
+    stale = StoredStrategy(owner_id=owner.id, name="from-another-season", code=BREAKS_ON_ORDERS, status=VALIDATED)
+    fine = StoredStrategy(owner_id=owner.id, name="still-fine", code=ALL_LEVELS, status=VALIDATED)
+    s.add_all([stale, fine])
+    s.commit()
+    r = c.post(f"/strategy/{stale.id}/compete", follow_redirects=False)
+    s.refresh(stale)
+    check(stale.status == VALIDATED and "cannot+compete" in r.headers.get("location", ""),
+          f"one that no longer works at a league's level does not start competing: {r.headers.get('location', '')[:110]}")
+    c.post(f"/strategy/{fine.id}/compete", follow_redirects=False)
+    s.refresh(fine)
+    check(fine.status == ACTIVE, "one that works does")
+
 
 def main():
     for t in (test_parity_at_every_level, test_message_to_the_sandbox, test_what_the_meter_bills,
+              test_level_2_is_billed_what_it_was,
               test_upload_must_work_at_every_level_played, test_a_league_plays_at_its_level):
         print(t.__name__)
         t()

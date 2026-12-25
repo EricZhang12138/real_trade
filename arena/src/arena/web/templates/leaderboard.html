@@ -10,7 +10,8 @@
 <h1>Leaderboard</h1>
 {{ league_tabs('/leaderboard') }}
 {% if data_level %}<p style="color:var(--muted);font-size:13px;margin-top:0">Data level {{ data_level }}: players in this league are shown
- {{ {1: 'the best bid and ask only', 2: 'every price in the book', 3: 'every price and every order in the book'}[data_level] }}.</p>{% endif %}
+ {{ {1: 'the best bid and ask only', 2: 'every price in the book', 3: 'every price and every order in the book'}[data_level] }}.{% if other_levels %}
+ <span style="color:var(--danger)">Some matches behind these ratings were played at data level {{ other_levels|join(' and ') }}, where players saw a different book.</span>{% endif %}</p>{% endif %}
 {% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
 <table>
  <tr><th>#</th><th>Strategy</th><th>Owner</th><th>Rating</th><th>Played</th><th>Avg profit</th></tr>
