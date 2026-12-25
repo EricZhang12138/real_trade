@@ -10,6 +10,7 @@
     --node:#ffffff; --shared:#94a3b8; --shared-fill:#eef2f7; --warn:#e11d48; --warn-fill:#fff1f4;
     --base:#0891b2;
     --l0:#16a34a; --l1:#d97706; --l2a:#7c3aed; --l2b:#e11d48;
+    --mark-c:#fde047; --mark-o:.8;
     --sh:0 1px 2px rgba(15,23,42,.06),0 8px 24px rgba(15,23,42,.08);
   }
   @media (prefers-color-scheme:dark){
@@ -18,6 +19,7 @@
       --node:#132137; --shared:#5a6b85; --shared-fill:#121f33; --warn:#fb7185; --warn-fill:#2a1420;
       --base:#22d3ee;
       --l0:#4ade80; --l1:#fbbf24; --l2a:#a78bfa; --l2b:#fb7185;
+      --mark-c:#facc15; --mark-o:.34;
       --sh:0 1px 2px rgba(0,0,0,.45),0 10px 30px rgba(0,0,0,.5);
     }
   }
@@ -136,6 +138,12 @@
   .t-lane{font-weight:650;font-size:12px}
   .t-note{fill:var(--muted);font-size:10.5px}
   .t-note.t-hot{fill:#ef4444;font-weight:700}
+  /* the highlighter: every place that says nobody is told the price.
+     <mark> in words ([[like this]] in a tooltip or code line), .t-mark on the picture */
+  mark{background:color-mix(in srgb,var(--mark-c) calc(var(--mark-o)*100%),transparent);color:var(--ink);
+    border-radius:3px;padding:0 2px}
+  .t-mark{filter:url(#markf)}
+  #markf feFlood{flood-color:var(--mark-c);flood-opacity:var(--mark-o)}
   .t-band{fill:var(--muted);font-size:10px;letter-spacing:.12em;font-weight:700}
   .t-stamp{font-weight:800;font-size:10.5px;letter-spacing:.05em}
   .edge{stroke:var(--shared);stroke-width:1.8;fill:none}
@@ -174,6 +182,7 @@
     <span><span class="sw" style="background:var(--shared)"></span>shared — same bytes in every tier</span>
     <span><span class="sw" id="kc"></span>this tier's machinery</span>
     <span><span class="sw" style="background:var(--warn)"></span>risk / not seeded</span>
+    <span><mark>marked</mark> nobody is told the price</span>
   </div>
 
   <div class="example" id="example">
@@ -203,7 +212,7 @@ const SPEC={
    diff:"Everyone acts at once on the identical book snapshot; a seeded shuffle — not speed — picks who goes first, so reaction time literally cannot matter.",
    design:"Fairness by construction + exact reproducibility: priority is a seeded random draw, so the baseline rewards only strategy quality, and the whole match regenerates from its seed (seed → golden hash).",
    ex:{
-     setup:`Step 400 — an ask rests at <code>10,030</code>. Nobody is told what the asset is worth, but from the book and the recent trades players A and B have each worked out about <code>10,100</code>, so to both it looks cheap. Both run the same logic:`,
+     setup:`Step 400 — an ask rests at <code>10,030</code>. <mark>Nobody is told what the asset is worth</mark>, but from the book and the recent trades players A and B have each worked out about <code>10,100</code>, so to both it looks cheap. Both run the same logic:`,
      code:[
        `def on_step(self, obs):`,
        `    if obs.best_ask < self.my_price:   # 10,030 < 10,100 -> cheap`,
@@ -219,7 +228,7 @@ const SPEC={
      {y:132,h:72,kind:"tier",label:"🎲 Seeded shuffle",tip:"Fisher-Yates on the match:shuffle stream decides who goes first this step. Random, reproducible, speed-proof."},
      {y:228,h:72,kind:"shared",label:"Flatten → (ts, seq)",tip:"The shuffled batch becomes one message stream: ts = step number, seq = shuffled position."},
      {y:360,h:54,kind:"tier",label:"Obs builder",sub:"every step, one obs per player",
-      tip:"Reads what the players need from the core and packs it into one obs each: the book (same for everyone), their own position, cash and open orders, and recent trades (price, size and which side crossed, never who). There is no price signal: nobody is told what the asset is worth. Handing it over is a plain function call to the strategy's on_step(obs); in the arena the same call travels as JSON over a pipe to the sandbox. There is no separate ack: what happened to your orders shows up in the next step's obs."}],
+      tip:"Reads what the players need from the core and packs it into one obs each: the book (same for everyone), their own position, cash and open orders, and recent trades (price, size and which side crossed, never who). [[There is no price signal: nobody is told what the asset is worth.]] Handing it over is a plain function call to the strategy's on_step(obs); in the arena the same call travels as JSON over a pipe to the sandbox. There is no separate ack: what happened to your orders shows up in the next step's obs."}],
    vedges:[[0,1]], toSeq:1,
    obs:2, mx:350, mw:260,
    pull:["+ book, positions,","cash, open orders"],
@@ -241,7 +250,7 @@ const SPEC={
    diff:"Virtual time where your compute IS your latency: the engine meters the bytecodes your on_md() handler — the function your strategy runs on each market-data tick — executes, so less work arrives earlier and tighter code wins the quote. Strategies can also react between ticks, with on_fill, on_trade and on_reject.",
    design:"Make 'speed' a deterministic function of code efficiency: opcodes ×10 ns + C-calls ×50 ns (same code → same cost → same golden), a host-owned meter (hardened, not proven), and a seeded wake-shuffle so equal-cost ties stay fair.",
    ex:{
-     setup:`A tick at virtual <code>t = 1,000,000 ns</code> wakes two bots. An ask rests at 10,030, and both reckon the asset is worth about <code>10,100</code>, so both want it. They run their <code>on_md()</code>:`,
+     setup:`A tick at virtual <code>t = 1,000,000 ns</code> wakes two bots. An ask rests at 10,030, and <mark>both reckon the asset is worth about</mark> <code>10,100</code>, so both want it. They run their <code>on_md()</code>:`,
      code:[
        `# tight — 30 bytecodes -> 30 x 10 = 300 ns`,
        `def on_md(self, obs):`,
@@ -267,7 +276,7 @@ const SPEC={
      {y:202,h:108,kind:"tier",label:"Event queue · earliest first",lanes:["order · tight bot · t+0.3 µs","order · wasteful bot · t+48 µs","tick · t+1 ms"],
       tip:"Ordinary private memory inside the engine — strategies never touch it. It holds orders (and cancels) still on their way, and upcoming ticks, sorted by time. The driver always takes the earliest: an order goes to the core, a tick moves the hidden fair price and triggers the obs builder. An order's time is when your code started + feed delay + metered cost: react cheaper → arrive earlier → win the quote."},
      {y:360,h:54,kind:"tier",label:"Obs builder",sub:"on every tick, trade, fill or reject",subHot:true,
-      tip:"Reads what the players need from the core and hands each one a fresh obs. On a tick, every player gets one, in seeded shuffled order so equal-cost ties stay fair (on_md). Between ticks, only strategies that asked for it get one, right after a trade, their own fill, or a reject (on_trade, on_fill, on_reject). One thing at a time: if your code is still busy, the news waits and arrives together. In the arena the obs travels as JSON over a pipe to the sandbox; that real time doesn't count, only the metered cost does."}],
+      tip:"Reads what the players need from the core and hands each one a fresh obs. [[As in L0, there is no price signal: nobody is told what the asset is worth.]] On a tick, every player gets one, in seeded shuffled order so equal-cost ties stay fair (on_md). Between ticks, only strategies that asked for it get one, right after a trade, their own fill, or a reject (on_trade, on_fill, on_reject). One thing at a time: if your code is still busy, the news waits and arrives together. In the arena the obs travels as JSON over a pipe to the sandbox; that real time doesn't count, only the metered cost does."}],
    vedges:[[0,1]], toSeq:1, tick:"tick",
    obs:2, mx:350, mw:260,
    pull:["+ book, positions,","cash, open orders"],
@@ -290,10 +299,10 @@ const SPEC={
    diff:"Real wall-clock on real silicon: a bot per pinned CPU core racing over lock-free shared-memory ring buffers, with the ARM hardware timer stamping arrival — fastest real tick-to-trade wins on equal hardware.",
    design:"Measure true latency without software bias, then reproduce it: a watcher core that does nothing but timestamp orders as they appear, true ties settled 50/50, and — since real time can't be re-run — the TAPE of every (ts,seq,msg) replays to an identical hash.",
    ex:{
-     setup:`On the Jetson, bots A and B are each pinned to their own core and both read the same tick (best ask 10,030) from the one shm broadcast slot. The tick does not say what the asset is worth. A and B are our own test bots: they are given the match seed, so they know the hidden price is 10,100. Both are native C++:`,
+     setup:`On the Jetson, bots A and B are each pinned to their own core and both read the same tick (best ask 10,030) from the one shm broadcast slot. <mark>The tick does not say what the asset is worth.</mark> A and B are our own test bots: <mark>they are given the match seed</mark>, so they know the hidden price is 10,100. Both are native C++:`,
      code:[
        `void on_tick(const TickMd& t) override {`,
-       `    if (t.ask_px < fair_)            // cheap? players don't have fair_`,
+       `    if (t.ask_px < fair_)            // cheap? [[players don't have fair_]]`,
        `        send_market(Side::Buy, 5);   // ~200 ns of real work`,
        `}`],
      steps:[
@@ -316,7 +325,7 @@ const SPEC={
    pullTip:"Everything the driver gets from the core comes back on this one line. After every order, apply() returns the trades and rejects, and the driver passes them on at once: private acks, public trades, tape records. And on every tick it looks up the best bid and ask for the tick message. The core also holds positions and cash as in L0/L1, but L2 bots track their own from their acks.",
    feed:{label:"BroadcastLog",title:"BroadcastLog (shm) · public feed",
      slots:["tick","tick","trade","tick","…","End"],write:"driver appends · every tick + trade",read:"all bots read this one copy",
-     tip:"Its own shared-memory region, separate from the per-bot ring buffers: ONE append-only log. The driver adds a record every tick (best bid and ask, read from the core's book; never the fair price), on every trade, and at the end; every bot reads the very same slots, so nobody hears the news first. The last slot is reserved so End-of-match always arrives."},
+     tip:"Its own shared-memory region, separate from the per-bot ring buffers: ONE append-only log. The driver adds a record every tick (best bid and ask, read from the core's book; [[never the fair price]]), on every trade, and at the end; every bot reads the very same slots, so nobody hears the news first. The last slot is reserved so End-of-match always arrives."},
    steps:[
      {hl:"part",t:"bot writes a 64-byte OrderWire into its ring buffer"},
      {hl:0,t:"the message sits in shared memory (~192 ns away)"},
@@ -338,7 +347,7 @@ const SPEC={
      code:[
        `// identical bot — only the box + wire differ:`,
        `void on_tick(const TickMd& t) override {`,
-       `    if (t.ask_px < fair_)            // our test bots know it; players don't`,
+       `    if (t.ask_px < fair_)            // [[our test bots know it; players don't]]`,
        `        send_market(Side::Buy, 5);   // over its own TCP socket`,
        `}`],
      steps:[
@@ -383,8 +392,12 @@ const gStatic=mk("g",{},svg), gPart=mk("g",{},svg), gMech=mk("g",{},svg), gFeed=
 const dt=document.getElementById("dt"), dd=document.getElementById("dd"), detail=document.getElementById("detail");
 
 let baseMsg=["",""];
+/* Plain words in, safe HTML out; [[words]] come out highlighted. */
+function marked(s){
+  return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\[\[(.+?)\]\]/g,"<mark>$1</mark>");
+}
 function setDetail(title,body,color){
-  dt.textContent=title; dd.textContent=body;
+  dt.textContent=title; dd.innerHTML=marked(body);
   detail.style.borderLeftColor=color||"var(--shared)";
 }
 function hot(el,title,body,color){
@@ -415,6 +428,10 @@ function drawShared(){
   const d=mk("defs",{},g); const m=mk("marker",{id:"ar",viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:7,markerHeight:7,orient:"auto-start-reverse"},d);
   mk("path",{d:"M0,0 L10,5 L0,10 z",fill:"var(--shared)"},m);
   const mb=m.cloneNode(true); mb.id="arb"; mb.firstChild.setAttribute("fill","var(--base)"); d.appendChild(mb);
+  // the highlighter for words on the picture: a band exactly behind the text it is put on
+  const hf=mk("filter",{id:"markf",x:"-0.04",y:"-0.08",width:"1.08",height:"1.2"},d);
+  mk("feFlood",{result:"band"},hf);
+  const hm=mk("feMerge",{},hf); mk("feMergeNode",{in:"band"},hm); mk("feMergeNode",{in:"SourceGraphic"},hm);
 }
 drawShared();
 
@@ -444,10 +461,10 @@ function nodeRect(n){ return {x:MX,y:n.y,w:MW,h:n.h}; }
 function toolRect(i,X,W){ const w=(W-8)/2; return {x:X+i*(w+8),y:TOOLY,w,h:TOOLH}; }
 function drawTools(S,X,W){
   [["Tape","logs every order","The driver logs and hashes every order and tick as it goes. L0/L1: the seed regenerates the match. L2a/L2b: the tape IS the match."],
-   ["Hidden fair price",cur==="L0"?"moves every step":"moves every tick","The seeded price model: a random walk, hidden from every player. The driver decides when a tick happens, moves the price one step and tells the core, which uses it only to score market making and to value what everyone holds at the end. It is never sent out. The house's informed traders know it, because they are given the match seed, and they trade it into the book."]
-  ].forEach(([l,n,tip],i)=>{ const b=toolRect(i,X,W);
+   ["Hidden fair price",cur==="L0"?"moves every step":"moves every tick","The seeded price model: a random walk, [[hidden from every player]]. The driver decides when a tick happens, moves the price one step and tells the core, which uses it only to score market making and to value what everyone holds at the end. [[It is never sent out. The house's informed traders know it, because they are given the match seed]], and they trade it into the book.",true]
+  ].forEach(([l,n,tip,mark],i)=>{ const b=toolRect(i,X,W);
     const r=mk("rect",{x:b.x,y:b.y,width:b.w,height:b.h,rx:9,fill:"var(--node)",stroke:"var(--shared)","stroke-width":1.5,"stroke-dasharray":"5 4"},gMech);
-    txt(b.x+b.w/2,b.y+17,l,"t-lane",gMech); txt(b.x+b.w/2,b.y+31,n,"t-note",gMech);
+    txt(b.x+b.w/2,b.y+17,l,mark?"t-lane t-mark":"t-lane",gMech); txt(b.x+b.w/2,b.y+31,n,"t-note",gMech);
     hot(r,l,tip); });
   const y=TOOLY+TOOLH/2;
   mk("path",{d:`M${X+W},${y} L${CORE.x-1},${y}`,class:"edge","marker-end":"url(#ar)"},gMech);
@@ -621,7 +638,7 @@ function fillExample(S,col){
   document.getElementById("exHead").textContent="Worked example — "+S.name;
   const ex=document.getElementById("example"); ex.style.borderLeftWidth="5px"; ex.style.borderLeftColor=cssv(col);
   const p=document.createElement("p"); p.className="setup"; p.innerHTML=x.setup; e.appendChild(p);
-  if(x.code&&x.code.length){ const pre=document.createElement("pre"); pre.textContent=x.code.join("\n"); e.appendChild(pre); }
+  if(x.code&&x.code.length){ const pre=document.createElement("pre"); pre.innerHTML=x.code.map(marked).join("\n"); e.appendChild(pre); }
   (x.steps||[]).forEach((s,i)=>{ const d=document.createElement("div"); d.className="step";
     const n=document.createElement("span"); n.className="n"; n.textContent=(i+1)+".";
     const t=document.createElement("span"); t.innerHTML=s; d.append(n,t); e.appendChild(d); });
@@ -705,7 +722,7 @@ function showTier(id){ render(id); treeView.hidden=true; tierView.hidden=false; 
     el("h3","gain",t.gainHead||"What improves",r); const u=el("ul","","",r); t.gain.forEach(g=>{ const [head,more]=[].concat(g), li=el("li","",head,u); if(more) el("small","",more,li); });
     if(t.cost){ const c=el("p","cost","",r); el("b","","The price: ",c); c.append(t.cost); } });
   el("p","tfoot","All four use exactly the same match core. Only what happens around it changes.",root);
-  el("p","tfoot tfoot2","In every tier, nobody is told what the asset is worth. Players see only the order book and the trades.",root);
+  el("p","tfoot tfoot2","",root).innerHTML=marked("[[In every tier, nobody is told what the asset is worth. Players see only the order book and the trades.]]");
   el("p","tfoot tfoot2","In every tier you trade against the same six house bots: one market maker, three noise traders, two informed traders.",root);
 })();
 
