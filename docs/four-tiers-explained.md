@@ -47,7 +47,7 @@ one question differently: **who gets to be first?**
 | **L2a** You-host | real (ARM timer) | shared-memory rings | real tick-to-trade, equal HW | recorded tape | C++ |
 | **L2b** They-host | real (ARM timer) | TCP over a real wire | tick-to-trade **+ the wire** | recorded tape | C++ |
 
-Three vocabulary items used throughout:
+Four vocabulary items used throughout:
 
 - **Tick-to-trade** — the time from "new market data appears" to "your order reaches the matcher". The
   thing every tier above L0 is really measuring.
@@ -60,6 +60,11 @@ Three vocabulary items used throughout:
   ([design](hidden-price-design.md)). The bots in the pick-off races below are our own informed bots: they
   are given the match seed and follow the price themselves. In L2 the whole house line-up joins the match as
   programs, the way players do ([design](l2-house-bots-design.md); try `engine/build/l2_market`).
+- **The data level** — how much of the book players are shown, set per match and the same in every tier (since
+  Dec 25, 2026; [design](data-levels-design.md)): **1** = the best bid and ask, **2** = every price with its total
+  size (the default), **3** = every resting order as well, in queue order. It is a different thing from the tier:
+  "L1 at data level 3" is a Python strategy on the modeled-latency tier that sees every order. It changes what
+  players see and nothing else: the same match at another level has the same hash.
 
 ---
 
@@ -130,6 +135,7 @@ skill.
 | Lock-step rounds: everyone sees the *same* snapshot and answers "simultaneously" | removes reaction speed from the game entirely |
 | Priority by **seeded shuffle**, not arrival | without it, "same time" ties would resolve by player index — player 0 would win every race, forever. Dice are fair; *seeded* dice are fair **and** reproducible |
 | Market data is the *next step's* snapshot | you can never react within a step, which is what makes polling + shuffling sufficient |
+| The snapshot is cut to the match's **data level** (also in L1) | one book, three views: the top, every price, or every order with its place in the queue |
 
 **Key parts:** driver `engine/src/engine.cpp` (`step_once`: poll → shuffle on the `match:shuffle` stream →
 apply). Python strategies implement `on_step(obs)`; the same code runs in-process (dev) or in an NDJSON
@@ -203,7 +209,10 @@ Three transport pieces worth understanding (each is a classic systems pattern):
   no kernel involved; one hop measured at ~192 ns.
 - **Append-only broadcast log**: the market-data feed is written *once* into shared memory and every bot
   polls the very same slot — nobody can hear the news first. (Feed fairness matters as much as order-path
-  fairness: a faster feed is the same advantage as a faster order.)
+  fairness: a faster feed is the same advantage as a faster order.) It carries a tick with the best bid and
+  ask, every trade, and, from data level 2, every change to the book as it happens: a price's new total
+  (level 2) or one order's new size (level 3). A bot that applies them all holds the engine's book; the SDK's
+  `L2Book` does it, and at level 3 says how much is ahead of your own order.
 - **Hardware timestamp**: the ARM generic timer (`cntvct_el0`, 32 ns resolution) is read at the moment the
   sequencer pulls your message — that receipt time, plus a pull-order tiebreak, is your official (ts, seq).
 
@@ -249,6 +258,7 @@ real exchange.
 | **The sender never waits:** a player who falls too far behind is cut off | one slow player must not hold up the rest |
 | **Two TCP connections** per player (orders + market data), fixed 64-byte records, token login, rate limit | mirrors real exchanges. Refused messages never reach the core or the tape |
 | Market data is **deliberately not equalized**; only who is told first is shuffled | L2a equalizes hardware (fair), L2b embraces distance (real) |
+| The feed is the same records as L2a's, book changes included | one matching and publishing path for both (`l2_match.cpp`); the network only carries them |
 
 **Proof it works** (Jetson ↔ Mac over a USB network link, same bot):
 
@@ -301,5 +311,6 @@ bit-identical hashes for forgery attempts. If you can't measure the claim, you d
 - **Play with it:** the interactive map (`Diagram/trading-tiers-map.html`), then `l2a_race` / `l2b_race`
   for live races with real numbers.
 - **Go deeper per tier:** `execution-tiers-design.md` (the master spec) → `l1-modeled-latency-design.md`,
-  `l2a-handoff.md` (historical), `l2b-gateway-design.md`, `arena-leagues-design.md`.
+  `l2a-handoff.md` (historical), `l2b-gateway-design.md`, `arena-leagues-design.md`. What players see of the
+  book in each: `data-levels-design.md`.
 - **What's left to do:** exactly three things, in [`/TODO.md`](../TODO.md).

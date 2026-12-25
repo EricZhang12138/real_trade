@@ -87,13 +87,15 @@ and the **MM board** (spread earned / volume quoted), open a match for P&L + log
 past-match logs from **Datasets** (per-match or a `.tar.gz` bundle).
 
 **Config** (env vars): `TP_DB` · `TP_DATA` · `TP_SANDBOX` (`subprocess` dev / `gvisor` deploy) ·
-`TP_STEPS` · `TP_RECENT_TRADES_K`. Data lands in `arena/arena_data/`.
+`TP_STEPS` · `TP_RECENT_TRADES_K` · `TP_DATA_LEVEL` (1, 2 or 3; `TP_DATA_LEVEL_L1M` for one league).
+Data lands in `arena/arena_data/`.
 
 **Tests:**
 ```sh
 PYTHONPATH=arena/src .venv/bin/python arena/tests/test_parity.py   # in-process == sandboxed (bit-for-bit)
 PYTHONPATH=arena/src .venv/bin/python arena/tests/test_arena.py    # validation + scheduler + scoring
 PYTHONPATH=arena/src .venv/bin/python arena/tests/test_web.py      # web flow
+PYTHONPATH=arena/src .venv/bin/python arena/tests/test_data_levels.py   # what players see of the book, at each level
 ```
 
 ---
@@ -138,5 +140,6 @@ docker compose -f arena/docker-compose.yml down -v                # stop + wipe
 
 - **Determinism** is the core guarantee: a match replays identically from its seed; a sandboxed strategy reproduces an in-process one bit-for-bit.
 - **Nobody is told the price.** The asset's fair price is hidden from every player in every tier. House bots that know it (informed traders) trade it into the order book, and players read it from there ([design](docs/hidden-price-design.md)). The match seed gives the price away, so it stays secret until a match is over.
+- **How much of the book players see is a match setting**, the same in every tier: the best bid and ask (1), every price (2, the default) or every order (3). Try `tp-run my_strategy.py --data-level 3` or `engine/build/l2_market --data-level 3` ([design](docs/data-levels-design.md)).
 - **Sandbox:** `subprocess` (dev) is **not** a security boundary; `gvisor` (Linux, deploy) is the hardened one — needs a security review before public use.
 - **Database:** SQLite in dev, Postgres in prod; dev auth is email-only (prod adds a magic-link).

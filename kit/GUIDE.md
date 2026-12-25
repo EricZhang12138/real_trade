@@ -57,7 +57,8 @@ and you decide (section 4).
 | `obs.position`, `obs.cash` | your current inventory and cash |
 | `obs.best_bid`, `obs.best_ask`, `obs.mid` | top of book (`None` if that side is empty) |
 | `obs.others_bid`, `obs.others_ask`, `obs.others_mid` | the same, ignoring your own orders |
-| `obs.bids`, `obs.asks` | full book as `[(price, qty), …]`, best first |
+| `obs.bids`, `obs.asks` | the book by price as `[(price, qty), …]`, best first. How much of it: the *data level*, below |
+| `obs.bid_orders`, `obs.ask_orders` | data level 3 only: every resting order as `[(id, price, qty), …]`. `None` at levels 1 and 2 |
 | `obs.own_orders` | your resting orders (`.id`, `.side`, `.px`, `.qty_open`) |
 | `obs.recent_trades` | the last 10 steps of trades (`.px`, `.qty`, `.aggressor`, `.seq`) |
 | `obs.step`, `obs.steps_remaining` | where you are in the match |
@@ -70,8 +71,30 @@ and you decide (section 4).
 - **Use `others_mid`, not `mid`, to place quotes.** `mid` includes your own orders, so quoting around it
   means chasing yourself.
 
+**How much of the book you are shown: the data level.** Every match runs at one data level, the same for
+everyone in it. `self.config.data_level` says which.
+
+| level | `obs.bids`, `obs.asks` | `obs.bid_orders`, `obs.ask_orders` |
+| --- | --- | --- |
+| 1 | the best price on each side, nothing behind it | `None` |
+| 2 (the default) | every price, with the total size resting there | `None` |
+| 3 | every price | every order on its own: `(id, price, qty)`, best price first, and at one price the order that came first is first |
+
+- **Trades, your own orders, your position and cash are the same at every level.**
+- **Level 3 shows your place in the queue.** Your own orders are in the lists under their ids (the ones in
+  `obs.own_orders`). Whatever stands before one of them at its price is filled before it. Nothing says whose
+  the other orders are.
+- **Level 1 has a blind spot.** When your own quote is alone at the best price you cannot see what is behind
+  it, so `obs.others_bid`, `others_ask` and `others_mid` are `None` then. Measured over 30 matches: the example
+  strategy, which quotes inside everyone else, could not see past itself on 85% of steps, and earned 3,900 a
+  match at level 1 against 38,400 at level 2.
+- **Try a level locally:** `tp-run my_strategy.py --data-level 3`, or `run_match(MyStrategy, data_level=3)`.
+- **In the arena each league's leaderboard says which level it plays at.** One strategy competes in every
+  league, so if they differ, handle each: `if obs.bid_orders is not None: ...`.
+
 Optional hooks: `on_start(self, config)` and `on_end(self, result)`. `config.mu` is the opening price,
-`config.position_limit` your limit, `config.num_steps` the match length.
+`config.position_limit` your limit, `config.num_steps` the match length, `config.data_level` how much of
+the book you are shown.
 For randomness use `self.rng` (`self.rng.below(n)`, `self.rng.uniform(lo, hi)`) so
 your strategy stays reproducible.
 
@@ -180,7 +203,10 @@ only a plain part of Python is accepted. `tp-run` warns you when a file would be
   happened and what the first error said. On the metered league you are still billed for the work done before the
   error.
 - **On the metered league every callback costs a little before your code runs:** 2 µs on a small book, about 10 µs
-  on a full one. That is the observation being built, and it is the same for everyone.
+  on a full one (about 13 µs when it also lists every order, data level 3). That is the observation being built,
+  and it is the same for everyone.
+- **An upload has to work at every data level a league plays at** (section 2). One that reads `obs.bid_orders`
+  where a league shows prices only is refused, and the message says at which level it failed.
 
 The reasons are in `docs/sandbox-metering-design.md`.
 

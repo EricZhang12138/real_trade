@@ -10,6 +10,10 @@ spec changes only *how time advances* and *how a participant reaches the matcher
 > **Dec 24, 2026: nobody is told the price, in any tier** ([hidden-price-design.md](hidden-price-design.md)). Where
 > this spec says "signal" or a "signal tick", read: a tick with the top of the book. The fair price is never on a feed.
 
+> **Dec 25, 2026: how much of the book players see is a match setting, in every tier**
+> ([data-levels-design.md](data-levels-design.md)): the best bid and ask, every price, or every order. From level 2
+> the L2 feed also carries each change to the book.
+
 ## 1. Goal — one engine, four tiers
 
 Four tiers of play on one shared core, selectable per match, from today's fair/reproducible/Python game up
