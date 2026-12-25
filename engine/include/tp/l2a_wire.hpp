@@ -8,8 +8,12 @@
 //               ring. Carries intent only — the authoritative (ts, seq) is
 //               stamped by the sequencer at ring-pull time.
 //   AckWire   : sequencer -> participant, over the private ack ring. Order
-//               accept/reject with the core-assigned OrderId (a quoter cannot
-//               cancel without it) and fills for both counterparties.
+//               accept/reject with the order's id (a quoter cannot cancel
+//               without it) and fills for both counterparties.
+//
+// Every order id that leaves the engine, in an ack or on the feed, is the
+// scrambled one (tp/id_mask.hpp): it names the order and says nothing else. A
+// cancel names an order by that same number.
 //   MdWire    : sequencer -> everyone, over the single shared BroadcastLog.
 //               The public feed: market ticks, anonymous trades, end-of-match,
 //               and, from data level 2 up, every change to the book as it
@@ -71,7 +75,7 @@ struct AckWire {
                                // 3 = canceled by self-trade prevention (oid set)
     std::int32_t  reason = 0;  // reject: 1 = position limit, 2 = invalid message/price
     std::int64_t  ts = 0;      // sequencer clock at the triggering apply
-    OrderId       oid = 0;     // accept: assigned id; fill: your order's id
+    OrderId       oid = 0;     // accept: your order's id (scrambled); fill: the id of the order of yours that traded
     std::uint64_t tag = 0;     // accept/reject: echoes OrderWire.tag (fill: 0)
     Price         px = 0;      // fill: trade price; reject: order price
     Qty           qty = 0;     // fill: trade qty;   reject: order qty
@@ -88,7 +92,7 @@ struct MdWire {
     // tick : a = unused (0), b/c = best bid px/qty, d/e = best ask px/qty (0 = none)
     // trade: a = px, b = qty
     // level: a = px, b = total size now resting at that price (0 = none left)   [data level 2]
-    // order: a = order id, b = px, c = size it now has open (0 = it is gone)    [data level 3]
+    // order: a = order id (scrambled), b = px, c = size it now has open (0 = it is gone)    [data level 3]
     char pad[8] = {};
 
     static MdWire tick(std::int64_t ts, Price bid_px, Qty bid_qty, Price ask_px, Qty ask_qty) {

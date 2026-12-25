@@ -13,7 +13,8 @@ Engine::Engine(MatchConfig cfg,
       bots_(std::move(agents)),
       names_(std::move(names)),
       core_(cfg_),
-      market_(Market::of(cfg_)) {
+      market_(Market::of(cfg_)),
+      ids_(cfg_.seed) {
     clamp_config(cfg_);                 // what the agents are told is what the core plays by
     const int n = static_cast<int>(bots_.size());
     core_.init_agents(n);
@@ -31,7 +32,8 @@ void Engine::step_once(std::int64_t step, MatchLog* log) {
     const Price fair = market_.advance();             // hidden: no agent is handed it
     core_.set_fair(fair);                             // for maker metrics this step
 
-    const BookSnapshot snap = core_.book().snapshot(cfg_.data_level);   // what the players are shown
+    BookSnapshot snap = core_.book().snapshot(cfg_.data_level);   // what the players are shown
+    ids_.show(snap);                                              // with every order id scrambled
     std::vector<Trade> recent;
     for (const auto& v : recent_) recent.insert(recent.end(), v.begin(), v.end());
 
@@ -45,6 +47,7 @@ void Engine::step_once(std::int64_t step, MatchLog* log) {
         obs.position = core_.state(a).position;
         obs.cash = core_.state(a).cash;
         obs.own_orders = core_.book().orders_of(a);
+        ids_.show(obs.own_orders);
         actions[static_cast<std::size_t>(a)] =
             bots_[static_cast<std::size_t>(a)]->act(obs, streams_[static_cast<std::size_t>(a)]);
     }
@@ -66,8 +69,8 @@ void Engine::step_once(std::int64_t step, MatchLog* log) {
     Seq seq = 0;
     for (int a : order) {
         const Action& act = actions[static_cast<std::size_t>(a)];
-        for (OrderId cid : act.cancels)
-            core_.apply(SeqMsg{step, seq++, a, true, NewOrder{}, cid}, step_trades, rejects);
+        for (OrderId cid : act.cancels)       // the id an agent names is the one it was shown
+            core_.apply(SeqMsg{step, seq++, a, true, NewOrder{}, ids_.real(cid)}, step_trades, rejects);
         for (const NewOrder& no : act.orders)
             core_.apply(SeqMsg{step, seq++, a, false, no, 0}, step_trades, rejects);
     }

@@ -81,6 +81,7 @@ void MatchCore::submit(AgentId a, const NewOrder& no,
         const AgentId buyer  = (inc.side == Side::Buy) ? a : mkr;
         const AgentId seller = (inc.side == Side::Buy) ? mkr : a;
         trades.push_back(Trade{clock_++, tpx, traded, buyer, seller, mkrid, inc.id, inc.side});
+        trades.back().number = ++trade_count_;
         apply_fill(buyer, seller, tpx, traded, a, mkr);
         dec_exposure(mkr, mkside, traded);
         // Maker (resting side) market-making metrics vs. the current fair.

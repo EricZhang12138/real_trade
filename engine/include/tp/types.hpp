@@ -43,6 +43,11 @@ struct Trade {
     OrderId maker = 0;         // resting order
     OrderId taker = 0;         // incoming order
     Side    taker_side = Side::Buy;   // the incoming order's side: Buy = someone lifted an ask
+    // 1, 2, 3, ... counting trades only: what players are shown as a trade's
+    // `.seq`. `seq` above also counts every accepted order, so the gaps in it
+    // gave away orders that left no other trace (docs/order-numbers-design.md).
+    // It stays in the log; players never see it.
+    Seq     number = 0;
 };
 
 inline std::int64_t clamp_i(std::int64_t v, std::int64_t lo, std::int64_t hi) {

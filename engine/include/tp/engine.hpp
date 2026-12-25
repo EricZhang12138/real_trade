@@ -6,6 +6,7 @@
 #include <vector>
 #include "tp/agent.hpp"
 #include "tp/config.hpp"
+#include "tp/id_mask.hpp"
 #include "tp/market.hpp"
 #include "tp/match_core.hpp"
 #include "tp/rng.hpp"
@@ -42,6 +43,7 @@ private:
     std::vector<Rng>                    streams_;       // agent:<id>
     Rng                                 shuffle_rng_;   // match:shuffle
     Market                              market_;        // market stream
+    IdMask                              ids_;           // order ids as the agents are shown them
     std::deque<std::vector<Trade>>      recent_;        // last recent_trades_k steps
 };
 

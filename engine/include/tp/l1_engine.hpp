@@ -7,6 +7,7 @@
 #include "tp/agent.hpp"
 #include "tp/config.hpp"
 #include "tp/events.hpp"
+#include "tp/id_mask.hpp"
 #include "tp/market.hpp"
 #include "tp/match_core.hpp"
 #include "tp/rng.hpp"
@@ -67,6 +68,7 @@ private:
 
     Observation make_obs(AgentId a, const BookSnapshot& snap,
                          const std::vector<Trade>& recent) const;
+    BookSnapshot shown_book() const;                        // the book at the match's data level, ids scrambled
     std::vector<Trade> recent_trades() const;
     bool busy(AgentId a) const;
     void run_tick(AgentId a, const Observation& obs);
@@ -80,6 +82,7 @@ private:
     std::vector<std::string>            names_;
     MatchCore                           core_;
     Market                              market_;
+    IdMask                              ids_;            // order ids as the agents are shown them
     EventQueue                          q_;
     std::vector<Rng>                    streams_;        // agent:<id>
     Rng                                 wake_rng_;       // l1:wake (per-tick wake shuffle)

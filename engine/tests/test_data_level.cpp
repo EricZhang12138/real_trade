@@ -50,15 +50,18 @@ bool same(const std::vector<OrderView>& a, const std::vector<OrderView>& b) {
 }
 
 // Do the orders of one side add up to its prices, price by price, each price's
-// queue in arrival order?
-bool adds_up(const std::vector<OrderView>& orders, const std::vector<LevelView>& levels) {
+// queue in arrival order? The ids players are shown are scrambled and say
+// nothing about arrival (tp/id_mask.hpp); `mask`, if given, turns them back
+// into the real ones, which are handed out in arrival order.
+bool adds_up(const std::vector<OrderView>& orders, const std::vector<LevelView>& levels, const IdMask* mask = nullptr) {
     std::size_t k = 0;
     for (const LevelView& l : levels) {
         Qty q = 0;
         OrderId last = 0;
         while (k < orders.size() && orders[k].px == l.px) {
-            if (orders[k].qty <= 0 || orders[k].id <= last) return false;
-            last = orders[k].id;
+            const OrderId real = mask ? mask->real(orders[k].id) : orders[k].id;
+            if (orders[k].qty <= 0 || real <= last) return false;
+            last = real;
             q += orders[k++].qty;
         }
         if (q != l.qty) return false;
@@ -129,6 +132,7 @@ void run_at(Run& out, int level, bool l1, std::int64_t steps) {
 // Level 1 and level 3 of the same moment, against level 2 of it.
 struct Tally { bool ok = true; std::int64_t views = 0, deep = 0, queued = 0, own_found = 0; };
 void compare_views(Tally& t, const Seen& one, const Seen& two, const Seen& three) {
+    const IdMask mask(7);                                    // run_at's seed
     if (one.books.size() != two.books.size() || three.books.size() != two.books.size()) { t.ok = false; return; }
     for (std::size_t i = 0; i < two.books.size(); ++i) {
         const BookSnapshot &b1 = one.books[i], &b2 = two.books[i], &b3 = three.books[i];
@@ -143,7 +147,7 @@ void compare_views(Tally& t, const Seen& one, const Seen& two, const Seen& three
         if (!b1.asks.empty() && (b1.asks[0].px != b2.asks[0].px || b1.asks[0].qty != b2.asks[0].qty)) t.ok = false;
         // level 3: the same prices, and orders that add up to them
         if (b3.level != 3 || !same(b3.bids, b2.bids) || !same(b3.asks, b2.asks)) t.ok = false;
-        if (!adds_up(b3.bid_orders, b3.bids) || !adds_up(b3.ask_orders, b3.asks)) t.ok = false;
+        if (!adds_up(b3.bid_orders, b3.bids, &mask) || !adds_up(b3.ask_orders, b3.asks, &mask)) t.ok = false;
         std::set<OrderId> ids;
         for (const OrderView& o : b3.bid_orders) ids.insert(o.id);
         for (const OrderView& o : b3.ask_orders) ids.insert(o.id);
@@ -377,9 +381,11 @@ void play(Played& out, std::uint64_t seed, int level, int msgs) {
     for (int i = 0; i < out.players; ++i) names.push_back("p" + std::to_string(i));
 
     // The stream is made before the match runs. Its maker keeps a core of its
-    // own, to know which orders rest: a cancel should often hit one.
+    // own, to know which orders rest: a cancel should often hit one. Like a bot,
+    // it names an order by the id it would have been shown for it.
     MatchCore know(out.cfg);
     know.init_agents(out.players);
+    const IdMask mask(out.cfg.seed);
     std::vector<Trade> tr;
     std::vector<RejectRecord> rj;
     Rng rng = make_stream(seed, "feed");
@@ -399,10 +405,14 @@ void play(Played& out, std::uint64_t seed, int level, int msgs) {
         a.agent = static_cast<std::int32_t>(rng.below(static_cast<std::uint64_t>(out.players)));
         const std::vector<OpenOrder> mine = know.book().orders_of(a.agent);
         const std::uint64_t roll = rng.below(20);
+        const std::vector<OpenOrder> theirs =
+            know.book().orders_of((a.agent + 1) % static_cast<std::int32_t>(out.players));
         if (roll < 5 && !mine.empty()) {
-            a.w = OrderWire::cancel(mine[rng.below(mine.size())].id);
+            a.w = OrderWire::cancel(mask.shown(mine[rng.below(mine.size())].id));
+        } else if (roll == 5 && !theirs.empty()) {
+            a.w = OrderWire::cancel(mask.shown(theirs[rng.below(theirs.size())].id));  // someone else's: refused
         } else if (roll == 5) {
-            a.w = OrderWire::cancel(static_cast<OrderId>(rng.below(6'000)));          // someone else's, or nobody's
+            a.w = OrderWire::cancel(static_cast<OrderId>(rng.below(6'000)));          // nobody's
         } else if (roll == 6) {
             a.w = OrderWire::limit(Side::Buy, 10'000, 0, 0);                          // no size: refused at the door
         } else {
@@ -418,7 +428,7 @@ void play(Played& out, std::uint64_t seed, int level, int msgs) {
             SeqMsg m;
             m.agent = a.agent;
             m.is_cancel = a.w.kind == 1;
-            m.cancel_id = a.w.cancel_id;
+            m.cancel_id = mask.real(a.w.cancel_id);
             m.order = NewOrder{static_cast<Side>(a.w.side), static_cast<OrderType>(a.w.type), a.w.px, a.w.qty};
             tr.clear();
             rj.clear();
@@ -444,8 +454,9 @@ Qty at(const std::map<Price, Qty>& side, Price px) {
     return it == side.end() ? 0 : it->second;
 }
 
-// Is the rebuilt book the engine's? `real` is the engine's book at data level 3.
-bool same_book(const L2Book& b, const BookSnapshot& real, bool with_orders) {
+// Is the rebuilt book the engine's? `real` is the engine's book at data level
+// 3, with the real ids; the feed names each order by the id `mask` shows for it.
+bool same_book(const L2Book& b, const BookSnapshot& real, bool with_orders, const IdMask& mask) {
     if (b.bids().size() != real.bids.size() || b.asks().size() != real.asks.size()) return false;
     for (const LevelView& l : real.bids) if (at(b.bids(), l.px) != l.qty) return false;
     for (const LevelView& l : real.asks) if (at(b.asks(), l.px) != l.qty) return false;
@@ -455,12 +466,13 @@ bool same_book(const L2Book& b, const BookSnapshot& real, bool with_orders) {
         Price px = 0;
         Qty ahead = 0;
         for (const OrderView& o : bid ? real.bid_orders : real.ask_orders) {
-            const auto it = b.orders().find(o.id);
+            const OrderId id = mask.shown(o.id);
+            const auto it = b.orders().find(id);
             if (it == b.orders().end()) return false;
             if (it->second.side != (bid ? Side::Buy : Side::Sell) || it->second.px != o.px || it->second.qty != o.qty)
                 return false;
             if (o.px != px) { px = o.px; ahead = 0; }
-            if (b.ahead_of(o.id) != ahead) return false;                  // its place in the queue
+            if (b.ahead_of(id) != ahead) return false;                    // its place in the queue
             ahead += o.qty;
         }
     }
@@ -482,6 +494,7 @@ FeedCheck check_feed(const Played& p, int level) {
     std::vector<Trade> tr;
     std::vector<RejectRecord> rj;
     L2Book book;
+    const IdMask mask(p.cfg.seed);
     std::int64_t last_ts = 0, trade_ts = -1, said_ts = -1;
     std::set<std::pair<std::int32_t, Price>> said;
     // One record off the feed. Every arrival in play() has a time of its own, so
@@ -524,7 +537,7 @@ FeedCheck check_feed(const Played& p, int level) {
         const LevelView& bb = now.bids.empty() ? none : now.bids[0];
         const LevelView& ba = now.asks.empty() ? none : now.asks[0];
         if (tick.b != bb.px || tick.c != bb.qty || tick.d != ba.px || tick.e != ba.qty || tick.a != 0) f.ok = false;
-        if (level >= 2 && !same_book(book, now, level >= 3)) f.ok = false;
+        if (level >= 2 && !same_book(book, now, level >= 3, mask)) f.ok = false;
         if (level >= 2 && (book.best_bid() != tick.b || book.best_ask() != tick.d)) f.ok = false;
     }
     for (; k < p.mds.size(); ++k) take(p.mds[k]);      // what came after the last tick
@@ -576,7 +589,7 @@ TEST_CASE("l2 feed: applying a record twice, or one for an order never seen, doe
     b.apply(OrderMd{0, Side::Buy, 7, 100, 5});             // said again
     b.apply(OrderMd{0, Side::Buy, 9, 100, 2});
     CHECK(at(b.bids(), 100) == 7 && b.orders().size() == 2);
-    CHECK(b.ahead_of(7) == 0 && b.ahead_of(9) == 5);       // the lower id came first
+    CHECK(b.ahead_of(7) == 0 && b.ahead_of(9) == 5);       // 7 was heard of first
     CHECK(b.ahead_of(8) == -1);                            // not in the book
     b.apply(OrderMd{0, Side::Buy, 7, 100, 1});             // partly filled: it keeps its place
     CHECK(at(b.bids(), 100) == 3 && b.ahead_of(9) == 1);
@@ -585,6 +598,19 @@ TEST_CASE("l2 feed: applying a record twice, or one for an order never seen, doe
     b.apply(OrderMd{0, Side::Sell, 3, 105, 0});            // gone, and never seen: nothing happens
     CHECK(at(b.bids(), 100) == 2 && b.orders().size() == 1 && b.asks().empty());
     CHECK(b.best_bid() == 100 && b.best_ask() == 0);
+
+    // Ids are scrambled and say nothing about who came first: the place in a
+    // queue is the order the book first heard of each order.
+    L2Book q;
+    q.apply(OrderMd{0, Side::Sell, 900, 105, 4});          // the higher id first
+    q.apply(OrderMd{0, Side::Sell, 3, 105, 6});
+    q.apply(OrderMd{0, Side::Sell, 500, 106, 1});          // another price: not in this queue
+    q.apply(OrderMd{0, Side::Buy, 2, 105, 9});             // the other side: never ahead of a sell
+    CHECK(q.ahead_of(900) == 0 && q.ahead_of(3) == 4 && q.ahead_of(500) == 0 && q.ahead_of(2) == 0);
+    q.apply(OrderMd{0, Side::Sell, 900, 105, 1});          // partly filled: it keeps its place
+    CHECK(q.ahead_of(3) == 1);
+    q.apply(OrderMd{0, Side::Sell, 900, 105, 0});          // gone
+    CHECK(q.ahead_of(3) == 0 && q.ahead_of(900) == -1);
 
     L2Book c;
     c.apply(LevelMd{0, Side::Sell, 105, 8});
@@ -753,12 +779,13 @@ private:
 // After the match: everything the player kept is the engine's final book, and
 // (data level 3) it knows where each of its own orders stands in its queue.
 template <class Bot>
-void check_keeper(const BookKeeper<Bot>& p, const OrderBook& real, int seat, int level, bool kept_up) {
+void check_keeper(const BookKeeper<Bot>& p, const OrderBook& real, int seat, int level, bool kept_up,
+                  const IdMask& mask) {
     CHECK(p.ticks > 0);
     CHECK(p.wrong_top == 0);
-    CHECK(same_book(p.book, real.snapshot(3), level >= 3));
+    CHECK(same_book(p.book, real.snapshot(3), level >= 3, mask));
     if (level >= 3)
-        for (const OpenOrder& mine : real.orders_of(seat)) CHECK(p.book.ahead_of(mine.id) >= 0);
+        for (const OpenOrder& mine : real.orders_of(seat)) CHECK(p.book.ahead_of(mask.shown(mine.id)) >= 0);
     if (kept_up) {
         CHECK(p.records > 100);
         CHECK(p.fills > 0);
@@ -807,7 +834,7 @@ TEST_CASE("l2a live: a player rebuilds the book from the feed, at data level 2 a
         MatchLog replay;
         l2a_replay(cfg, names, tape, &replay);
         CHECK(replay.hash() == log.hash());
-        check_keeper(keeper, eng.book(), house, level, l2_house_kept_up(stats));
+        check_keeper(keeper, eng.book(), house, level, l2_house_kept_up(stats), IdMask(cfg.seed));
         std::printf("    [data level %d, shm] %lld units traded; the player applied %lld records over %lld ticks "
                     "(the whole feed: %.1f records a tick), was filled %lld times, and its top of book was wrong "
                     "%lld times\n",
@@ -866,7 +893,7 @@ TEST_CASE("l2b live: the same over the network, at data level 3") {
     MatchLog replay;
     l2a_replay(cfg, names, tape, &replay);
     CHECK(replay.hash() == log.hash());
-    check_keeper(keeper, eng.core().book(), house, 3, l2_house_kept_up(stats));
+    check_keeper(keeper, eng.core().book(), house, 3, l2_house_kept_up(stats), IdMask(cfg.seed));
     std::printf("    [data level 3, tcp] %lld units traded; the player applied %lld records over %lld ticks, "
                 "was filled %lld times, and its top of book was wrong %lld times\n",
                 static_cast<long long>(res.total_volume), static_cast<long long>(keeper.records),

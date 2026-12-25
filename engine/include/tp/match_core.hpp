@@ -103,6 +103,7 @@ private:
     OrderBook               book_;
     OrderId                 next_oid_ = 1;
     Seq                     clock_ = 1;     // total event order (price-time priority + trades)
+    Seq                     trade_count_ = 0;   // trades so far: Trade::number
     Price                   cur_fair_ = 0;  // current fair (for maker metrics)
     std::int64_t            total_volume_ = 0;
 };
