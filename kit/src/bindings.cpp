@@ -4,6 +4,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -93,6 +95,19 @@ std::optional<Price> others_best(const std::vector<LevelView>& levels, const Obs
         if (l.qty > mine) return l.px;
     }
     return std::nullopt;
+}
+
+// Every resting order on one side as (id, px, qty), best price first and then
+// first in the queue first. Only at data level 3; None below it, so that code
+// written for level 3 fails loudly at another level instead of seeing an empty
+// book (docs/data-levels-design.md).
+std::optional<std::vector<std::tuple<OrderId, Price, Qty>>> order_list(const BookSnapshot& book,
+                                                                         const std::vector<OrderView>& orders) {
+    if (book.level < 3) return std::nullopt;
+    std::vector<std::tuple<OrderId, Price, Qty>> v;
+    v.reserve(orders.size());
+    for (const OrderView& o : orders) v.emplace_back(o.id, o.px, o.qty);
+    return v;
 }
 
 MatchResult run_match(nb::object strategy, MatchConfig cfg, const std::string& out_path,
@@ -239,6 +254,8 @@ NB_MODULE(_core, m) {
             v.reserve(o.book.asks.size());
             for (const auto& l : o.book.asks) v.emplace_back(l.px, l.qty);
             return v; })
+        .def_prop_ro("bid_orders", [](const Observation& o) { return order_list(o.book, o.book.bid_orders); })
+        .def_prop_ro("ask_orders", [](const Observation& o) { return order_list(o.book, o.book.ask_orders); })
         .def_prop_ro("best_bid", [](const Observation& o) -> std::optional<Price> {
             if (o.book.bids.empty()) return std::nullopt;
             return o.book.bids.front().px; })
@@ -308,6 +325,7 @@ NB_MODULE(_core, m) {
         .def_rw("shock_sigma", &MatchConfig::shock_sigma)
         .def_rw("mu", &MatchConfig::mu)                        // the opening price
         .def_rw("recent_trades_k", &MatchConfig::recent_trades_k)
+        .def_rw("data_level", &MatchConfig::data_level)        // what players see of the book: 1 top, 2 by price, 3 every order
         .def_rw("maker_fee_bps", &MatchConfig::maker_fee_bps)  // bps of notional; negative = maker rebate
         .def_rw("taker_fee_bps", &MatchConfig::taker_fee_bps)  // bps of notional charged to the aggressor
         .def_prop_ro("num_bots", [](const MatchConfig& c) {

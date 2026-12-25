@@ -18,7 +18,7 @@ def _trade(t):
 
 
 def obs_to_dict(obs):
-    return {
+    d = {
         "step": obs.step,
         "steps_remaining": obs.steps_remaining,
         "position": obs.position,
@@ -29,6 +29,14 @@ def obs_to_dict(obs):
                        for o in obs.own_orders],
         "recent_trades": [_trade(t) for t in obs.recent_trades],
     }
+    # Data level 3 only: every resting order as [id, px, qty], never whose it is.
+    # Below level 3 the message is exactly what it always was, so a level 2
+    # match costs a metered strategy what it did before.
+    bid_orders = obs.bid_orders
+    if bid_orders is not None:
+        d["bid_orders"] = [list(o) for o in bid_orders]
+        d["ask_orders"] = [list(o) for o in obs.ask_orders]
+    return d
 
 
 def wake_to_dict(wake):
@@ -46,4 +54,5 @@ def config_to_dict(config):
         "num_steps": config.num_steps,
         "position_limit": config.position_limit,
         "mu": config.mu,                      # the opening price
+        "data_level": config.data_level,      # how much of the book it is shown (1, 2 or 3)
     }

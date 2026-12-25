@@ -40,6 +40,8 @@ def main(argv=None):
     p.add_argument("--steps", type=int, default=2000)
     p.add_argument("--matches", type=int, default=1, help="run K seeds and summarize")
     p.add_argument("--out", default=None, help="write the full canonical log (JSONL)")
+    p.add_argument("--data-level", type=int, choices=(1, 2, 3), default=2,
+                   help="how much of the book you are shown: 1 best bid and ask, 2 every price, 3 every order")
     args = p.parse_args(argv)
 
     # The arena accepts only a plain part of Python. Say so now, not at upload.
@@ -53,12 +55,13 @@ def main(argv=None):
     Strat = _load_strategy(args.strategy)
 
     if args.matches <= 1:
-        _print_standings(run_match(Strat, seed=args.seed, steps=args.steps, out=args.out))
+        _print_standings(run_match(Strat, seed=args.seed, steps=args.steps, out=args.out,
+                                   data_level=args.data_level))
         return 0
 
     pnls = []
     for i in range(args.matches):
-        pnls.append(run_match(Strat, seed=args.seed + i, steps=args.steps).pnl)
+        pnls.append(run_match(Strat, seed=args.seed + i, steps=args.steps, data_level=args.data_level).pnl)
     print(f"{args.matches} matches (seeds {args.seed}..{args.seed + args.matches - 1}):")
     print(f"  mean pnl   = {statistics.mean(pnls):.0f}")
     print(f"  median pnl = {statistics.median(pnls):.0f}")

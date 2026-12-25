@@ -29,7 +29,7 @@ class Result:
                 f"position={self.position}, volume={self.volume})")
 
 
-def run_match(strategy, seed=1, steps=2000, out=None, config=None, budget_ms=0.0):
+def run_match(strategy, seed=1, steps=2000, out=None, config=None, budget_ms=0.0, data_level=None):
     """Run one seeded match: house bots + your strategy.
 
     The house bots are a market maker, noise traders and informed traders (the
@@ -37,19 +37,24 @@ def run_match(strategy, seed=1, steps=2000, out=None, config=None, budget_ms=0.0
 
     ``strategy`` may be a Strategy subclass or an instance. Returns a ``Result``.
     Pass ``out="match.jsonl"`` to also write the full canonical log.
+
+    ``data_level`` is how much of the book you are shown: 1 = the best bid and
+    ask, 2 = every price (the default), 3 = every order as well (GUIDE.md, 2).
     """
     strat = strategy() if isinstance(strategy, type) else strategy
     cfg = config if config is not None else default_config(seed)
     cfg.seed = seed
     if steps:
         cfg.num_steps = steps
+    if data_level is not None:
+        cfg.data_level = int(data_level)
     raw = _run_match(strat, cfg, out or "", float(budget_ms))
     return Result(raw)
 
 
 def run_l1_match(strategy, seed=1, steps=2000, latency_ns=0, out=None,
                  config=None, l1=None, budget_ms=0.0,
-                 metered=False, ns_per_opcode=10, ns_per_c_call=50):
+                 metered=False, ns_per_opcode=10, ns_per_c_call=50, data_level=None):
     """Run one seeded Tier-L1 (virtual-time, modeled-latency) match.
 
     Same house bots + your strategy, but event-driven: you are woken on each
@@ -71,6 +76,8 @@ def run_l1_match(strategy, seed=1, steps=2000, latency_ns=0, out=None,
     cfg.seed = seed
     if steps:
         cfg.num_steps = steps
+    if data_level is not None:
+        cfg.data_level = int(data_level)
     raw = _run_l1_match(strat, cfg, l1 if l1 is not None else L1Config(),
                         int(latency_ns), out or "", float(budget_ms))
     return Result(raw)

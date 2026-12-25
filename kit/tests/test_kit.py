@@ -9,7 +9,8 @@ import pathlib
 import statistics
 import sys
 
-from tradingplayground import Strategy, Side, run_match
+from tradingplayground import Strategy, Side, run_match, run_l1_match
+from tradingplayground.cli import main as tp_run
 
 HERE = pathlib.Path(__file__).resolve().parent
 EXAMPLE = HERE.parent / "examples" / "example_strategy.py"
@@ -87,6 +88,73 @@ def test_what_a_strategy_sees():
           f"others_bid ignores your own quote ({s.others_ok}/{s.own_top} steps)")
 
 
+class Watcher(Strategy):
+    """Joins the best bid and ask, reading only the top of the book, so it plays
+    the same match at every data level. Keeps what it was shown of the book."""
+
+    def on_start(self, config):
+        self.level = config.data_level
+        self.seen = []
+
+    def on_step(self, obs):
+        self.seen.append((obs.bids, obs.asks, obs.bid_orders, obs.ask_orders,
+                          [(o.id, o.side, o.px, o.qty_open) for o in obs.own_orders]))
+        if obs.step % 3:
+            return
+        for o in obs.own_orders:
+            self.cancel(o.id)
+        if obs.best_bid is not None:
+            self.limit(Side.BUY, obs.best_bid, 2)
+        if obs.best_ask is not None:
+            self.limit(Side.SELL, obs.best_ask, 2)
+
+
+def _adds_up(orders, levels):
+    """Do the orders of one side add up to its prices, in the same order?"""
+    total = {}
+    for _oid, px, qty in orders:
+        total[px] = total.get(px, 0) + qty
+    return list(total.items()) == list(levels)
+
+
+def test_data_levels():
+    # How much of the book you are shown: 1 = best bid and ask, 2 = every price,
+    # 3 = every order (docs/data-levels-design.md).
+    for name, run in (("L0", run_match), ("L1", run_l1_match)):
+        w, hashes = {}, set()
+        for level in (1, 2, 3):
+            w[level] = Watcher()
+            hashes.add(run(w[level], seed=11, steps=400, data_level=level).log_hash)
+        one, two, three = w[1].seen, w[2].seen, w[3].seen
+        check([w[k].level for k in (1, 2, 3)] == [1, 2, 3], f"{name}: config.data_level says which level it is")
+        check(len(hashes) == 1 and len(one) == len(two) == len(three) == 400,
+              f"{name}: the level changes what you are shown, not the match")
+        check(all(b1 == b2[:1] and a1 == a2[:1] and bo is None and ao is None
+                  for (b1, a1, bo, ao, _), (b2, a2, _, _, _) in zip(one, two)),
+              f"{name}, level 1: the best bid and ask as level 2 has them, nothing else")
+        check(all(bo is None and ao is None for (_, _, bo, ao, _) in two)
+              and sum(len(b) > 1 for (b, _, _, _, _) in two) > 300,
+              f"{name}, level 2: every price, and no order list (None, not empty)")
+        check(all(b3 == b2 and a3 == a2 and _adds_up(bo, b3) and _adds_up(ao, a3)
+                  for (b3, a3, bo, ao, _), (b2, a2, _, _, _) in zip(three, two)),
+              f"{name}, level 3: the same prices, and orders that add up to them")
+        found = queued = 0
+        in_order = True
+        for (_, _, bo, ao, own) in three:
+            for oid, side, px, qty in own:
+                found += (oid, px, qty) in (bo if side == Side.BUY else ao)
+            for side_orders in (bo, ao):
+                for (id1, px1, _), (id2, px2, _) in zip(side_orders, side_orders[1:]):
+                    if px1 == px2:
+                        queued += 1
+                        in_order = in_order and id1 < id2
+        mine = sum(len(own) for (_, _, _, _, own) in three)
+        check(found == mine > 100, f"{name}, level 3: you find your own orders in it by their ids ({found}/{mine})")
+        check(in_order and queued > 50,
+              f"{name}, level 3: at one price the earlier order is first ({queued} pairs)")
+    check(tp_run([str(EXAMPLE), "--steps", "200", "--data-level", "3"]) == 0, "tp-run takes --data-level")
+
+
 def test_determinism_through_python():
     a = run_match(load_example(), seed=42, steps=2000)
     b = run_match(load_example(), seed=42, steps=2000)
@@ -134,7 +202,7 @@ def test_standings_tell_the_story():
 
 
 def main():
-    for t in (test_binding_smoke, test_what_a_strategy_sees, test_determinism_through_python,
+    for t in (test_binding_smoke, test_what_a_strategy_sees, test_data_levels, test_determinism_through_python,
               test_errors_are_graceful, test_example_makes_money,
               test_too_tight_gets_picked_off, test_standings_tell_the_story):
         print(t.__name__)

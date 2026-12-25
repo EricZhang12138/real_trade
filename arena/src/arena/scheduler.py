@@ -13,8 +13,8 @@ import secrets
 from tradingplayground import L1Config, default_config
 
 from . import scoring, validation
-from .config import (DEFAULT_LEAGUE, L1_FEED_NS, L1_HOUSE_COST_NS, L1_TICK_NS,
-                     LEAGUES, LOGS_DIR, MATCH_STEPS, NS_PER_C_CALL, NS_PER_OPCODE,
+from .config import (DATA_LEVEL, DATA_LEVELS, DEFAULT_LEAGUE, L1_FEED_NS, L1_HOUSE_COST_NS,
+                     L1_TICK_NS, LEAGUES, LOGS_DIR, MATCH_STEPS, NS_PER_C_CALL, NS_PER_OPCODE,
                      PLAYERS_PER_MATCH, RECENT_TRADES_K, STEP_BUDGET_MS,
                      STRATEGIES_DIR)
 from .models import ACTIVE, Match, Participant, Strategy
@@ -31,7 +31,7 @@ def strategy_file(st):
     return str(p)
 
 
-def build_match_config(seed, steps=None):
+def build_match_config(seed, steps=None, league=DEFAULT_LEAGUE):
     """A match's MatchConfig with the arena's season market-rules applied.
 
     Single place the arena imposes its settings on the engine defaults — add
@@ -40,6 +40,7 @@ def build_match_config(seed, steps=None):
     cfg = default_config(seed)
     cfg.num_steps = steps or MATCH_STEPS
     cfg.recent_trades_k = RECENT_TRADES_K
+    cfg.data_level = DATA_LEVELS.get(league, DATA_LEVEL)   # how much of the book players are shown
     return cfg
 
 
@@ -70,7 +71,8 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
     log_path = str(LOGS_DIR / f"match_{m.id}.jsonl")
 
     players = [(f"{st.name} (#{st.id})", strategy_file(st)) for st in group]
-    cfg = build_match_config(match_seed, steps)
+    cfg = build_match_config(match_seed, steps, league)
+    m.data_level = cfg.data_level                     # results at different levels are not comparable
     house = cfg.num_bots
     report = []                                       # per-player forfeit/cheat verdict
 

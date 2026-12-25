@@ -32,7 +32,8 @@ class Strategy:
 
     Nobody tells you what the asset is worth. You have the order book
     (``obs.bids``, ``obs.asks``) and the trades (``obs.recent_trades``), and
-    that is all; see GUIDE.md section 4.
+    that is all; see GUIDE.md section 4. How much of the book you are shown is
+    the match's data level (``self.config.data_level``, GUIDE.md section 2).
     """
 
     # ---- override these -------------------------------------------------

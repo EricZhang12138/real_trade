@@ -63,6 +63,10 @@ class Match(Base):
     # The CPython that metered the match (l1m) — metered costs are version-
     # canonical [D-C2], so the board's unit of account is pinned and auditable.
     runtime: Mapped[str] = mapped_column(String(40), default="")
+    # How much of the book the players were shown: 1 best bid and ask, 2 every
+    # price, 3 every order (docs/data-levels-design.md). 2 for every match from
+    # before this column existed, which is what they ran at.
+    data_level: Mapped[int] = mapped_column(Integer, default=2)
     status: Mapped[str] = mapped_column(String(20), default="done")
     final_fair: Mapped[int] = mapped_column(BigInteger, default=0)
     log_hash: Mapped[str] = mapped_column(String(32), default="")   # uint64 as string

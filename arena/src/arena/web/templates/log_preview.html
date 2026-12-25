@@ -25,7 +25,8 @@
  <tr><th>seed</th><td class="mono">{{ header.seed }}</td>
      <th>num_steps</th><td class="mono">{{ header.num_steps }}</td>
      <th>final_fair</th><td class="mono">{{ header.final_fair }}</td></tr>
- <tr><th>log_hash</th><td class="mono" colspan="5">{{ header.log_hash }}</td></tr>
+ <tr><th>log_hash</th><td class="mono" colspan="3">{{ header.log_hash }}</td>
+     <th>data_level</th><td class="mono">{{ header.data_level or 2 }}</td></tr>
 </table>
 
 <table class="log">
