@@ -41,6 +41,14 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
 - **Session reconnect/resume** — players can only join before the match starts, so a client that drops mid-match
   cannot rejoin (it is cleanly *refused*, not resumed; a regression test pins that everyone else is unaffected). Real players will disconnect;
   resume-vs-restart + MD resync is a protocol decision that shapes with the submission model.
+  From data level 2 the feed is the book's *changes* ([design](docs/data-levels-design.md)), so a player who comes
+  back needs the whole book sent once before it can follow them again.
+- **Size the feed log for the data level.** It is one log for the whole match. With the house bots and one player
+  it takes about 17 records a tick at levels 2 and 3, against 4 at level 1; a fuller book takes more. `l2_market`
+  leaves room for 64. A league has to set it from the match length, and fail the match if it fills.
+- **Repeat the L2 measurements at data level 2.** The Jetson race numbers (and L2b's across the network) were
+  taken on the old feed, the best bid and ask only. On the Mac the L2a race is the same at every level.
+  `l2a_race` and `l2b_race` take `--data-level`.
 - L2b legal/safety stance: remote connections revisit the PRD's isolation + legal position.
 
 ## 2 · L2a D5 isolation hardening (needs the operator at the Jetson — sudo)
@@ -112,4 +120,6 @@ exercised in `bench_ring`, never under `ctest`/TSan.
 **Parked on purpose (ideas, not to-dos):** `on_timer` wakeups;
 continuous event-driven house bots (old Phase X); per-opcode cost tables and cross-version bytecode
 normalization (uniform costing stands until demonstrably gamed); a C-accelerated tracer; per-league seasons /
-promotion-relegation; prebuilt kit wheels; immediate-or-cancel orders for players (the match core has them). If one becomes real work, it moves up into the list above.
+promotion-relegation; prebuilt kit wheels; immediate-or-cancel orders for players (the match core has them);
+each player choosing its own data level (richer data against speed); a wake-up for Python strategies when the
+book changes; the best bid and ask sent at every change at data level 1, not only at ticks. If one becomes real work, it moves up into the list above.
