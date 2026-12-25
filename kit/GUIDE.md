@@ -58,7 +58,7 @@ and you decide (section 4).
 | `obs.best_bid`, `obs.best_ask`, `obs.mid` | top of book (`None` if that side is empty) |
 | `obs.others_bid`, `obs.others_ask`, `obs.others_mid` | the same, ignoring your own orders |
 | `obs.bids`, `obs.asks` | the book by price as `[(price, qty), …]`, best first. How much of it: the *data level*, below |
-| `obs.bid_orders`, `obs.ask_orders` | data level 3 only: every resting order as `[(id, price, qty), …]`. `None` at levels 1 and 2 |
+| `obs.bid_orders`, `obs.ask_orders` | data level 3 only: every resting order as `((id, price, qty), …)`, a tuple you cannot change. `None` at levels 1 and 2 |
 | `obs.own_orders` | your resting orders (`.id`, `.side`, `.px`, `.qty_open`) |
 | `obs.recent_trades` | the last 10 steps of trades (`.px`, `.qty`, `.aggressor`, `.seq`) |
 | `obs.step`, `obs.steps_remaining` | where you are in the match |
