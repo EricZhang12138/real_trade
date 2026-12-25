@@ -16,6 +16,12 @@ from .config import DATA_LEVELS, SANDBOX_BACKEND, STEP_TIMEOUT_S
 from .sandbox import get_sandbox, write_source
 
 
+# Order ids as a match shows them: large scrambled numbers, not 1, 2, 3
+# (docs/order-numbers-design.md). A strategy that takes an id for a small number
+# (a list index, say) must fail here, not in every match after it is accepted.
+_OWN_ID, _BID_ID, _ASK_ID = 4311429374220246807, 3470331364491360012, 2079250979845041720
+
+
 def _synthetic_obs(level):
     """One observation, as a match at this data level would send it. It has one
     resting order of the strategy's own and one public trade, so code that reads
@@ -23,13 +29,13 @@ def _synthetic_obs(level):
     obs = {
         "step": 0, "steps_remaining": 9, "position": 0, "cash": 0,
         "bids": [[9990, 5], [9980, 5]], "asks": [[10010, 5]],
-        "own_orders": [[1, 0, 9980, 5]], "recent_trades": [[7, 10010, 3, 0]],
+        "own_orders": [[_OWN_ID, 0, 9980, 5]], "recent_trades": [[7, 10010, 3, 0]],
     }
     if level == 1:                                   # the best bid and ask only
         obs["bids"] = obs["bids"][:1]
     if level == 3:                                   # every order: [id, px, qty]
-        obs["bid_orders"] = [[2, 9990, 5], [1, 9980, 5]]
-        obs["ask_orders"] = [[3, 10010, 5]]
+        obs["bid_orders"] = [[_BID_ID, 9990, 5], [_OWN_ID, 9980, 5]]
+        obs["ask_orders"] = [[_ASK_ID, 10010, 5]]
     return obs
 
 

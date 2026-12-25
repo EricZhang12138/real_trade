@@ -263,6 +263,114 @@ def test_the_attack_that_found_the_informed():
           f"the numbers shown count trades ({len(s.seen)}), not the core's clock ({clock})")
 
 
+class Probe(Strategy):
+    """Rests one order far from the market at every tick and keeps the id it is
+    given for it, and how many orders of others traded during each tick."""
+
+    def on_start(self, config):
+        self.ids = {}             # tick -> the id shown for the order sent at that tick
+        self.traded = {}          # tick -> wake-ups for a trade during it: one for each order that traded
+        self.sent_at = None
+
+    def on_step(self, obs):
+        mine = [o for o in obs.own_orders if o.px == 1]
+        if self.sent_at is not None and mine:
+            self.ids[self.sent_at] = mine[-1].id
+        for o in mine:
+            self.cancel(o.id)
+        self.limit(Side.BUY, 1, 1)
+        self.sent_at = obs.step
+        self.traded.setdefault(obs.step, 0)
+
+    def on_trade(self, obs, trades):
+        self.traded[obs.step] = self.traded.get(obs.step, 0) + 1
+
+
+def test_the_same_attack_through_order_ids():
+    # The attack on the other number a player had, written by the review of the
+    # fix (Dec 25, 2026). An order's id used to be the count of orders accepted
+    # so far. So the gap between the ids of two orders of your own, less the
+    # orders that traded in between, less the market maker's quotes (six at a
+    # time), counted the orders that left no trace.
+    fd, out = tempfile.mkstemp(suffix=".jsonl")
+    os.close(fd)
+    s = Probe()
+    run_l1_match(s, seed=7001, steps=2000, out=out)
+    accepted = unseen = 0
+    real, unseen_before = [], []      # of each probe: its real id, informed orders without a trace since the last probe
+    for line in open(out):
+        r = json.loads(line)
+        if r.get("k") != "ap" or r["op"] != 1 or r["r"]:
+            continue
+        accepted += 1                 # the core gives ids 1, 2, 3, ... to the orders it accepts
+        if r["ag"] == 6:              # the player
+            real.append(accepted)
+            unseen_before.append(unseen)
+            unseen = 0
+        elif r["ag"] in (4, 5) and not r["x"]:
+            unseen += 1
+    os.unlink(out)
+    ticks = sorted(s.traded)
+    check(len(real) == len(ticks) == 2000, "every tick's probe was accepted, so the log names each one's real id")
+
+    def attack(id_at):
+        """(ticks it points at, of those rightly, ticks with something to find)."""
+        said = right = there = 0
+        for i in range(len(ticks) - 1):
+            a, b = ticks[i], ticks[i + 1]
+            if a not in id_at or b not in id_at:
+                continue
+            guess = (id_at[b] - id_at[a] - 1 - s.traded[a]) % 6
+            truth = unseen_before[i + 1]
+            said += guess > 0
+            right += guess > 0 and truth > 0
+            there += truth > 0
+        return said, right, there
+
+    said, right, there = attack({t: real[i] for i, t in enumerate(ticks)})      # the ids as they used to be shown
+    print(f"    from the real ids (what players used to be shown): points at {said} ticks, {right} of them rightly; "
+          f"{there} ticks had an informed order that left no trace")
+    check(there > 100 and right > 0.9 * there and right > 0.8 * said,
+          f"the attack works on the real ids: it finds {right} of {there}, and is right {right / max(1, said):.0%} of the time")
+    n = len(ticks) - 2
+    said, right, there = attack(s.ids)                                           # the ids as they are shown now
+    print(f"    from the ids shown now: points at {said} ticks, {right} of them rightly "
+          f"({right / max(1, said):.1%}; pointing at random would be right {there / n:.1%} of the time)")
+    check(said > 1000 and right / said < 1.5 * there / n,
+          "on the ids shown now it does no better than pointing at random")
+
+
+class TriesSmallNumbers(Strategy):
+    """Rests one order far from the market, then tries to take it down by every
+    small number. Its real id is one of them."""
+
+    def on_start(self, config):
+        self.mine = None
+        self.still_there = []
+
+    def on_step(self, obs):
+        ids = [o.id for o in obs.own_orders]
+        if obs.step == 0:
+            self.limit(Side.BUY, 1, 1)
+        elif obs.step == 1:
+            self.mine = ids[0] if ids else None
+            for k in range(1, 1001):
+                self.cancel(k)
+        else:
+            self.still_there.append(ids == [self.mine])
+
+
+def test_a_cancel_by_a_small_number_finds_nothing():
+    # If a cancel could find an order by its real id, a player could look for its
+    # own orders' real ids this way, and those count the orders of everyone.
+    for name, run in (("L0", run_match), ("L1", run_l1_match)):
+        s = TriesSmallNumbers()
+        run(s, seed=5, steps=40)
+        check(s.mine is not None and s.mine > 10**9, f"{name}: the order rests, under a large id")
+        check(len(s.still_there) == 38 and all(s.still_there),
+              f"{name}: cancels by 1, 2, ..., 1000 leave it resting: a cancel finds an order by its shown id only")
+
+
 def test_determinism_through_python():
     a = run_match(load_example(), seed=42, steps=2000)
     b = run_match(load_example(), seed=42, steps=2000)
@@ -311,7 +419,8 @@ def test_standings_tell_the_story():
 
 def main():
     for t in (test_binding_smoke, test_what_a_strategy_sees, test_data_levels, test_order_numbers_say_nothing,
-              test_the_attack_that_found_the_informed, test_determinism_through_python,
+              test_the_attack_that_found_the_informed, test_the_same_attack_through_order_ids,
+              test_a_cancel_by_a_small_number_finds_nothing, test_determinism_through_python,
               test_errors_are_graceful, test_example_makes_money,
               test_too_tight_gets_picked_off, test_standings_tell_the_story):
         print(t.__name__)

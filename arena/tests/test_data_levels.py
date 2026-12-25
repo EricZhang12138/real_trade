@@ -122,7 +122,8 @@ def _cost(sb, path, level, wake=False):
         proc.send({"type": "start", "rng_seed": 1, "agent_id": 0, "metered": {},
                    "config": {"num_steps": 10, "position_limit": 100, "mu": 10000, "data_level": level}})
         obs = validation._synthetic_obs(level)
-        proc.send({"type": "wake", "obs": obs, "trades": [], "fills": [[1, 0, 9980, 1]], "rejects": []}
+        proc.send({"type": "wake", "obs": obs, "trades": [], "rejects": [],
+                   "fills": [[obs["own_orders"][0][0], 0, 9980, 1]]}
                   if wake else {"type": "step", "obs": obs})
         return proc.recv().get("cost_ns", -1)
     finally:
@@ -189,8 +190,9 @@ def test_level_2_is_billed_what_it_was():
     check("bid_orders" not in vars(obs) and obs.bid_orders is None and obs.ask_orders is None,
           "below level 3 an observation carries no order list of its own")
     three = host._ObsOrders(validation._synthetic_obs(3))
-    check(type(three.bid_orders) is tuple and three.bid_orders == ((2, 9990, 5), (1, 9980, 5))
-          and three.ask_orders == ((3, 10010, 5),), "at level 3 they are tuples of (id, px, qty)")
+    mine, bid, ask = validation._OWN_ID, validation._BID_ID, validation._ASK_ID
+    check(type(three.bid_orders) is tuple and three.bid_orders == ((bid, 9990, 5), (mine, 9980, 5))
+          and three.ask_orders == ((ask, 10010, 5),), "at level 3 they are tuples of (id, px, qty)")
 
 
 ALL_LEVELS = """from tradingplayground import Strategy, Side
@@ -213,6 +215,14 @@ BREAKS_ON_ORDERS = """from tradingplayground import Strategy
 class S(Strategy):
     def on_step(self, obs):
         self.n = 1 // (obs.bid_orders is None)
+"""
+ID_AS_A_SMALL_NUMBER = """from tradingplayground import Strategy
+class S(Strategy):
+    def on_start(self, config):
+        self.note = [None] * 100000          # room for every order of a match, if ids were 1, 2, 3, ...
+    def on_step(self, obs):
+        for o in obs.own_orders:
+            self.note[o.id] = obs.step
 """
 
 
@@ -246,6 +256,22 @@ def test_upload_must_work_at_every_level_played():
     ok, why = validation.validate_code(BREAKS_ON_ORDERS, SubprocessSandbox(step_timeout=30))
     check(not ok and "ZeroDivisionError" in why,
           f"so one that breaks where a league shows the orders (l0 here) is refused: {why}")
+
+
+def test_upload_check_shows_ids_as_a_match_does():
+    # Found by the review of the order-number fix: the made-up observation still
+    # had the ids 1, 2, 3, so a strategy that used an id as a list index was
+    # accepted and then raised on nearly every step of every match.
+    three = validation._synthetic_obs(3)
+    ids = [o[0] for o in three["own_orders"] + three["bid_orders"] + three["ask_orders"]]
+    check(all(10**9 < i < 2**62 for i in ids),
+          f"the ids in the upload check's observation are large, as a match's are (e.g. {ids[0]})")
+    check(three["own_orders"][0][0] in [o[0] for o in three["bid_orders"]],
+          "and the strategy's own order is in the list of every order under its id")
+    for level in (1, 2, 3):
+        ok, why = _validate(ID_AS_A_SMALL_NUMBER, [level])
+        check(not ok and "IndexError" in why,
+              f"level {level}: a strategy that takes an id for a small number is refused at upload: {why}")
 
 
 def test_a_league_plays_at_its_level():
@@ -340,7 +366,8 @@ def test_a_league_plays_at_its_level():
 def main():
     for t in (test_parity_at_every_level, test_message_to_the_sandbox, test_what_the_meter_bills,
               test_level_2_is_billed_what_it_was,
-              test_upload_must_work_at_every_level_played, test_a_league_plays_at_its_level):
+              test_upload_must_work_at_every_level_played, test_upload_check_shows_ids_as_a_match_does,
+              test_a_league_plays_at_its_level):
         print(t.__name__)
         t()
     print(f"\n{'PASS' if _fail == 0 else 'FAIL'} — {_fail} failed check(s)")
