@@ -33,7 +33,9 @@ jobs:
         run: ./engine/build/bench_clock | head -6
       - name: Test (includes live shm + TCP matches, goldens, fuzz)
         timeout-minutes: 8
-        run: ctest --test-dir engine/build --output-on-failure --timeout 300
+        # --verbose: a real-time test that could not judge its timing on a busy
+        # runner says so and passes. Show that line even when everything passes.
+        run: ctest --test-dir engine/build --verbose --timeout 300
 
   # Lock-free rings, shm, a busy-poll sequencer and adversarial int64 inputs:
   # exactly the code sanitizers exist for. The fuzz test runs under all three.
@@ -62,7 +64,7 @@ jobs:
       - name: Build
         run: cmake --build engine/build -j4
       - name: Test
-        run: ctest --test-dir engine/build --output-on-failure --timeout 600
+        run: ctest --test-dir engine/build --verbose --timeout 600   # verbose: see the note above
 
   # Kit (nanobind extension) + the full arena suite. The Python matrix is not
   # cosmetic: 3.13 runs the meter the metered league uses (sys.monitoring). 3.10
