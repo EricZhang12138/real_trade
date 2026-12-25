@@ -453,7 +453,6 @@ TEST_CASE("l2a: the house bots join as programs, and the book follows the hidden
     for (auto& t : bots) t.join();
 
     CHECK(clean.load() == n);                                       // every bot joined and was told End
-    CHECK(live.total_volume > 500);
     tp::MatchLog replay_log;
     tp::l2a_replay(cfg, names, tape, &replay_log);
     CHECK(replay_log.hash() == live_log.hash());
@@ -477,7 +476,10 @@ TEST_CASE("l2a: the house bots join as programs, and the book follows the hidden
     // still on their way: `strays`.)
     CHECK(seen.mm_most <= seen.ladder * (strays > 0 ? 3 : 1));
     CHECK(seen.mm_at_end <= seen.ladder * (strays > 0 ? 3 : 1));
+    // How much is traded, how close the book gets and how many orders cross a
+    // tick all depend on the traders getting their orders out in time.
     if (tp::l2_house_kept_up(stats)) {
+        CHECK(live.total_volume > 500);
         CHECK(gap < 110);
         CHECK(seen.stale * 20 <= seen.trader_orders);              // at most 1 in 20 crossed into the next tick
     } else {
