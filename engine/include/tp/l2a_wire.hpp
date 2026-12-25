@@ -11,9 +11,12 @@
 //               accept/reject with the core-assigned OrderId (a quoter cannot
 //               cancel without it) and fills for both counterparties.
 //   MdWire    : sequencer -> everyone, over the single shared BroadcastLog.
-//               The public feed: market ticks, anonymous trades, end-of-match.
+//               The public feed: market ticks, anonymous trades, end-of-match,
+//               and, from data level 2 up, every change to the book as it
+//               happens (docs/data-levels-design.md).
 //               The fair price is NOT on it; like everyone else, an L2 player
 //               has the book and the trades (docs/hidden-price-design.md).
+//               Nor is who owns an order.
 //
 // All three are one 64-byte cache line, trivially copyable, integers only,
 // fixed-width fields (no bare enums on the wire).
@@ -78,12 +81,14 @@ struct AckWire {
 static_assert(sizeof(AckWire) == 64);
 
 struct MdWire {
-    std::int32_t kind = 0;  // 0 = tick, 1 = trade, 2 = end
-    std::int32_t aux = 0;   // trade: taker side (Side)
+    std::int32_t kind = 0;  // 0 = tick, 1 = trade, 2 = end, 3 = level, 4 = order
+    std::int32_t aux = 0;   // trade: taker side; level, order: which side of the book (Side)
     std::int64_t ts = 0;    // sequencer clock
     std::int64_t a = 0, b = 0, c = 0, d = 0, e = 0;
     // tick : a = unused (0), b/c = best bid px/qty, d/e = best ask px/qty (0 = none)
     // trade: a = px, b = qty
+    // level: a = px, b = total size now resting at that price (0 = none left)   [data level 2]
+    // order: a = order id, b = px, c = size it now has open (0 = it is gone)    [data level 3]
     char pad[8] = {};
 
     static MdWire tick(std::int64_t ts, Price bid_px, Qty bid_qty, Price ask_px, Qty ask_qty) {
@@ -104,6 +109,22 @@ struct MdWire {
         MdWire m;
         m.kind = 2;
         m.ts = ts;
+        return m;
+    }
+    static MdWire level(std::int64_t ts, Side side, Price px, Qty total) {
+        MdWire m;
+        m.kind = 3;
+        m.aux = static_cast<std::int32_t>(side);
+        m.ts = ts;
+        m.a = px; m.b = total;
+        return m;
+    }
+    static MdWire order(std::int64_t ts, Side side, OrderId id, Price px, Qty open) {
+        MdWire m;
+        m.kind = 4;
+        m.aux = static_cast<std::int32_t>(side);
+        m.ts = ts;
+        m.a = id; m.b = px; m.c = open;
         return m;
     }
 };

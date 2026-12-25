@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <map>
 #include "tp/clock.hpp"
 #include "tp/l2a_engine.hpp"
 #include "tp/pin.hpp"
@@ -34,6 +35,76 @@ struct FillMd {
     Price px = 0;
     Qty qty = 0;
     Side side = Side::Buy;  // your side of the trade
+};
+// A change to the book, sent as it happens (docs/data-levels-design.md). Each
+// says what something is now, so the latest one for a price or an order is all
+// that matters.
+struct LevelMd {              // data level 2
+    std::int64_t ts = 0;
+    Side side = Side::Buy;    // which side of the book
+    Price px = 0;
+    Qty qty = 0;              // total resting at px now (0 = none left)
+};
+struct OrderMd {              // data level 3
+    std::int64_t ts = 0;
+    Side side = Side::Buy;
+    OrderId id = 0;           // the id its owner was given when it was accepted. Not who that is.
+    Price px = 0;
+    Qty qty = 0;              // what it has open now (0 = it is gone: filled or cancelled)
+};
+
+// The book as a bot can know it from the feed: give it every level record (data
+// level 2) or every order record (data level 3) and it holds what the engine
+// holds. With order records it also knows each order, so a bot can ask how much
+// is ahead of its own. A bot that wants one keeps one and feeds it:
+//
+//     void on_level(const LevelMd& l) override { book_.apply(l); }
+//     void on_order(const OrderMd& o) override { book_.apply(o); }
+class L2Book {
+public:
+    struct Resting { Side side = Side::Buy; Price px = 0; Qty qty = 0; };
+
+    void apply(const LevelMd& l) { set(l.side, l.px, l.qty); }
+    void apply(const OrderMd& o) {
+        const auto it = orders_.find(o.id);
+        const Qty had = it == orders_.end() ? 0 : it->second.qty;
+        const auto& lv = levels(o.side);
+        const auto at = lv.find(o.px);
+        set(o.side, o.px, (at == lv.end() ? 0 : at->second) + o.qty - had);
+        if (o.qty > 0) orders_[o.id] = Resting{o.side, o.px, o.qty};
+        else if (it != orders_.end()) orders_.erase(it);
+    }
+
+    // price -> total size resting there. The best bid is the last of bids(),
+    // the best ask the first of asks().
+    const std::map<Price, Qty>& bids() const { return bids_; }
+    const std::map<Price, Qty>& asks() const { return asks_; }
+    Price best_bid() const { return bids_.empty() ? 0 : bids_.rbegin()->first; }   // 0 = none, as on a tick
+    Price best_ask() const { return asks_.empty() ? 0 : asks_.begin()->first; }
+
+    // Data level 3 only. Orders by id: ids are handed out in arrival order and
+    // an order never moves, so at one price a lower id is ahead in the queue.
+    const std::map<OrderId, Resting>& orders() const { return orders_; }
+    // The size resting ahead of this order at its price, or -1 if it is not in the book.
+    Qty ahead_of(OrderId id) const {
+        const auto me = orders_.find(id);
+        if (me == orders_.end()) return -1;
+        Qty q = 0;
+        for (auto it = orders_.begin(); it != me; ++it)
+            if (it->second.side == me->second.side && it->second.px == me->second.px) q += it->second.qty;
+        return q;
+    }
+
+private:
+    std::map<Price, Qty>&       levels(Side s)       { return s == Side::Buy ? bids_ : asks_; }
+    const std::map<Price, Qty>& levels(Side s) const { return s == Side::Buy ? bids_ : asks_; }
+    void set(Side s, Price px, Qty qty) {
+        if (qty > 0) levels(s)[px] = qty;
+        else         levels(s).erase(px);
+    }
+
+    std::map<Price, Qty>       bids_, asks_;
+    std::map<OrderId, Resting> orders_;
 };
 
 // Transport-generic bot loop: the same strategy code runs over shm (L2a,
@@ -77,6 +148,18 @@ public:
                 t.px = md.a; t.qty = md.b;
                 t.taker = static_cast<Side>(md.aux);
                 on_trade(t);
+            } else if (md.kind == 3) {
+                LevelMd l;
+                l.ts = md.ts;
+                l.side = static_cast<Side>(md.aux);
+                l.px = md.a; l.qty = md.b;
+                on_level(l);
+            } else if (md.kind == 4) {
+                OrderMd o;
+                o.ts = md.ts;
+                o.side = static_cast<Side>(md.aux);
+                o.id = md.a; o.px = md.b; o.qty = md.c;
+                on_order(o);
             }
         }
         drain_acks();
@@ -87,6 +170,10 @@ public:
 protected:
     virtual void on_tick(const TickMd&) {}
     virtual void on_trade(const TradeMd&) {}
+    // The book changed. on_level comes at data level 2, on_order at data level
+    // 3, each just before the trades (if any) that the same order caused.
+    virtual void on_level(const LevelMd&) {}
+    virtual void on_order(const OrderMd&) {}
     virtual void on_accept(OrderId /*oid*/, std::uint64_t /*tag*/) {}
     virtual void on_reject(int /*reason*/, std::uint64_t /*tag*/) {}
     virtual void on_fill(const FillMd&) {}

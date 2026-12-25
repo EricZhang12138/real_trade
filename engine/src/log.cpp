@@ -175,6 +175,9 @@ std::string MatchLog::to_jsonl(const MatchConfig& cfg, const std::string& engine
     out += ",\"num_steps\":" + std::to_string(cfg.num_steps);
     out += ",\"mu\":"        + std::to_string(cfg.mu);
     out += ",\"position_limit\":" + std::to_string(cfg.position_limit);
+    // What the players were shown of the book (the records below hold all of it
+    // by price, whatever this is). Like the rest of this line, not hashed.
+    out += ",\"data_level\":"   + std::to_string(clamp_i(cfg.data_level, 1, 3));
     out += ",\"final_fair\":"     + std::to_string(result.final_fair);
     out += ",\"log_hash\":"  + std::to_string(h_);
     out += "}\n";

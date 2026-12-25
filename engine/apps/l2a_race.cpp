@@ -12,6 +12,8 @@
 // Usage: l2a_race [--ticks N] [--interval-ns N] [--seed S]
 //                 [--quoter-delay-ns N] [--s1-delay-ns N] [--s2-delay-ns N]
 //                 [--cores watcher,quoter,s1,s2[,matcher]]
+//                 [--data-level 1|2|3]   what of the book is on the feed (default 2);
+//                                        1 is the feed these races were first measured on
 //
 // On the Orin Nano use --cores 0,1,2,3,4: the watcher (which decides arrival
 // order) and the bots share the fast cluster 0; the matcher goes on cluster 1,
@@ -123,6 +125,7 @@ int main(int argc, char** argv) {
 
     tp::MatchConfig cfg = tp::default_config(seed);
     cfg.position_limit = 1'000'000;  // the race, not risk management, is under test
+    cfg.data_level = static_cast<int>(tp::clamp_i(arg_i64(argc, argv, "--data-level", cfg.data_level), 1, 3));
     tp::L2aConfig l2;
     l2.shm_prefix = "/tp_race";
     l2.tick_interval_ns = interval;

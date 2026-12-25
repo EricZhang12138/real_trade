@@ -59,19 +59,36 @@ std::optional<Order> OrderBook::cancel(OrderId id, AgentId owner) {
     return o;
 }
 
-BookSnapshot OrderBook::snapshot() const {
+BookSnapshot OrderBook::snapshot(int level) const {
     BookSnapshot s;
-    for (auto it = bids_.rbegin(); it != bids_.rend(); ++it) {   // highest bid first
+    s.level = level <= 1 ? 1 : (level >= 3 ? 3 : 2);
+    const auto add = [&s](Price px, const Level& resting, std::vector<LevelView>& levels,
+                          std::vector<OrderView>& orders) {
         Qty q = 0;
-        for (const auto& o : it->second) q += o.qty_open;
-        s.bids.push_back({it->first, q});
+        for (const auto& o : resting) {                          // FIFO: first in the queue first
+            q += o.qty_open;
+            if (s.level == 3) orders.push_back({o.id, px, o.qty_open});
+        }
+        levels.push_back({px, q});
+    };
+    for (auto it = bids_.rbegin(); it != bids_.rend(); ++it) {   // highest bid first
+        add(it->first, it->second, s.bids, s.bid_orders);
+        if (s.level == 1) break;
     }
     for (auto it = asks_.begin(); it != asks_.end(); ++it) {     // lowest ask first
-        Qty q = 0;
-        for (const auto& o : it->second) q += o.qty_open;
-        s.asks.push_back({it->first, q});
+        add(it->first, it->second, s.asks, s.ask_orders);
+        if (s.level == 1) break;
     }
     return s;
+}
+
+Qty OrderBook::level_qty(Side side, Price px) const {
+    const auto& mp = side_map(side);
+    const auto it = mp.find(px);
+    Qty q = 0;
+    if (it != mp.end())
+        for (const auto& o : it->second) q += o.qty_open;
+    return q;
 }
 
 std::vector<OpenOrder> OrderBook::orders_of(AgentId owner) const {

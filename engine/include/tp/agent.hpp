@@ -10,9 +10,20 @@ namespace tp {
 
 struct LevelView { Price px = 0; Qty qty = 0; };
 
+// One resting order as anyone may see it at data level 3. Never who owns it:
+// a player knows its own orders by their ids.
+struct OrderView { OrderId id = 0; Price px = 0; Qty qty = 0; };
+
+// The book, cut to a data level (docs/data-levels-design.md):
+//   1  the best price on each side, with its size
+//   2  every price, with the total size resting there
+//   3  that, and every resting order on its own
 struct BookSnapshot {
+    int level = 2;
     std::vector<LevelView> bids;   // best first (descending price)
     std::vector<LevelView> asks;   // best first (ascending price)
+    std::vector<OrderView> bid_orders;   // level 3 only: best price first, then first in the queue first
+    std::vector<OrderView> ask_orders;
 };
 
 struct OpenOrder {
@@ -31,7 +42,7 @@ struct OpenOrder {
 struct Observation {
     std::int64_t step = 0;
     std::int64_t steps_remaining = 0;
-    BookSnapshot book;                     // identical for every agent this step
+    BookSnapshot book;                     // identical for every agent this step; cut to the match's data level
     std::vector<Trade> recent_trades;      // trades from the last recent_trades_k steps
     Qty   position = 0;
     Cash  cash = 0;

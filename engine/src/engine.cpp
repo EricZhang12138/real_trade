@@ -14,6 +14,7 @@ Engine::Engine(MatchConfig cfg,
       names_(std::move(names)),
       core_(cfg_),
       market_(Market::of(cfg_)) {
+    clamp_config(cfg_);                 // what the agents are told is what the core plays by
     const int n = static_cast<int>(bots_.size());
     core_.init_agents(n);
     shuffle_rng_ = make_stream(cfg_.seed, "match:shuffle");
@@ -30,7 +31,7 @@ void Engine::step_once(std::int64_t step, MatchLog* log) {
     const Price fair = market_.advance();             // hidden: no agent is handed it
     core_.set_fair(fair);                             // for maker metrics this step
 
-    const BookSnapshot snap = core_.book().snapshot();
+    const BookSnapshot snap = core_.book().snapshot(cfg_.data_level);   // what the players are shown
     std::vector<Trade> recent;
     for (const auto& v : recent_) recent.insert(recent.end(), v.begin(), v.end());
 

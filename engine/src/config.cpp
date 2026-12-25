@@ -53,6 +53,7 @@ void clamp_config(MatchConfig& cfg) {
     cfg.maker_fee_bps  = clamp_i(cfg.maker_fee_bps, 0, kMaxFeeBps);
     cfg.taker_fee_bps  = clamp_i(cfg.taker_fee_bps, 0, kMaxFeeBps);
     cfg.position_limit = clamp_i(cfg.position_limit, 0, kMaxPositionLimit);
+    cfg.data_level     = static_cast<int>(clamp_i(cfg.data_level, 1, 3));
 }
 
 } // namespace tp

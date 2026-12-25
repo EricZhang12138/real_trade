@@ -7,6 +7,9 @@
 //
 // Options: [--ticks N] [--interval-ns N] [--seed S] [--no-informed] [--no-player]
 //          [--order-port P] [--md-port P]
+//          [--data-level 1|2|3]   how much of the book the feed carries: the best bid
+//                                 and ask at ticks only, every price as it changes
+//                                 (the default), or every order as it changes
 //
 // Prints who earned what, how far the middle of the book was from the hidden
 // price, and checks that the recording replays to the same match.
@@ -85,6 +88,7 @@ int main(int argc, char** argv) {
     const auto seed = static_cast<std::uint64_t>(arg_i64(argc, argv, "--seed", 42));
 
     tp::MatchConfig cfg = tp::default_config(seed);
+    cfg.data_level = static_cast<int>(tp::clamp_i(arg_i64(argc, argv, "--data-level", cfg.data_level), 1, 3));
     if (flag(argc, argv, "--no-informed"))
         std::erase_if(cfg.bots, [](const tp::BotSpec& b) { return b.kind == tp::BotSpec::Kind::Informed; });
     std::vector<std::string> names = tp::seat_house_bots(cfg);
@@ -107,8 +111,12 @@ int main(int argc, char** argv) {
         l2.num_ticks = ticks;
         l2.drain_ns = 10'000'000;
         // The feed is one log for the whole match: a tick and two or three
-        // trades per tick here. Leave room for 16 events a tick.
-        l2.md_capacity = std::max<std::size_t>(l2.md_capacity, static_cast<std::size_t>(ticks) * 16);
+        // trades per tick here. Leave room for 16 events a tick. From data level
+        // 2 the book's changes are on it too, about 15 more a tick (measured:
+        // the market maker takes down and puts up six quotes whenever it
+        // trades): room for 64.
+        l2.md_capacity = std::max<std::size_t>(l2.md_capacity,
+                                               static_cast<std::size_t>(ticks) * (cfg.data_level >= 2 ? 64 : 16));
         tp::L2aEngine eng(cfg, l2, names);
         if (!eng.valid()) { std::fprintf(stderr, "shm setup failed\n"); return 1; }
         for (int s = 0; s < house; ++s)
@@ -163,8 +171,8 @@ int main(int argc, char** argv) {
 
     std::int64_t orders = 0;
     for (const tp::L2aTapeEvent& e : tape.events) orders += !e.is_tick;
-    std::printf("match   : %s, %" PRId64 " ticks x %" PRId64 " ns, seed %" PRIu64 "\n",
-                tcp ? "TCP on this machine (L2b)" : "shared memory (L2a)", ticks, interval, seed);
+    std::printf("match   : %s, %" PRId64 " ticks x %" PRId64 " ns, seed %" PRIu64 ", data level %d\n",
+                tcp ? "TCP on this machine (L2b)" : "shared memory (L2a)", ticks, interval, seed, cfg.data_level);
     std::printf("volume  : %" PRId64 " units in %" PRId64 " orders and cancels\n\n", res.total_volume, orders);
     std::printf("%-4s %-12s %8s %12s\n", "rank", "name", "position", "pnl");
     for (const auto& o : res.outcomes)

@@ -14,6 +14,7 @@ L1Engine::L1Engine(MatchConfig cfg, L1Config l1,
       names_(std::move(names)),
       core_(cfg_),
       market_(Market::of(cfg_)) {
+    clamp_config(cfg_);                 // what the agents are told is what the core plays by
     const int n = static_cast<int>(bots_.size());
     core_.init_agents(n);
     wake_rng_ = make_stream(cfg_.seed, "l1:wake");
@@ -112,8 +113,13 @@ void L1Engine::on_tick(MatchLog* log) {
     core_.set_fair(fair);
     fair_trace_.push_back(fair);
 
-    const BookSnapshot snap = core_.book().snapshot();
-    if (log) log->record_l1_tick(now_, fair, snap);
+    // The log holds the whole book by price whatever the players are shown;
+    // only a level 1 view lacks it.
+    const BookSnapshot snap = core_.book().snapshot(cfg_.data_level);
+    if (log) {
+        if (snap.level >= 2) log->record_l1_tick(now_, fair, snap);
+        else                 log->record_l1_tick(now_, fair, core_.book().snapshot());
+    }
     const std::vector<Trade> recent = recent_trades();
 
     std::vector<AgentId> order(static_cast<std::size_t>(n));
@@ -140,13 +146,13 @@ void L1Engine::on_deliver(AgentId a) {
     if (busy(a)) { queue_deliver(a); return; }            // a tick got in first
     if (w.missed_tick) {
         w.missed_tick = false;
-        run_tick(a, make_obs(a, core_.book().snapshot(), recent_trades()));
+        run_tick(a, make_obs(a, core_.book().snapshot(cfg_.data_level), recent_trades()));
         return;
     }
     if (w.pending.empty() || w.wakes >= l1_.max_wakes_per_tick) return;   // rest waits for the next tick
     ++w.wakes;
     const Wake batch = std::exchange(w.pending, Wake{});
-    send(a, bots_[ai]->on_wake(make_obs(a, core_.book().snapshot(), recent_trades()),
+    send(a, bots_[ai]->on_wake(make_obs(a, core_.book().snapshot(cfg_.data_level), recent_trades()),
                                batch, streams_[ai]));
 }
 
