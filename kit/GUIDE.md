@@ -66,8 +66,11 @@ and you decide (section 4).
 - **There is no price signal.** Nothing in `obs` says what the asset is worth.
 - **Trades are anonymous.** `.aggressor` is the side that crossed: `Side.BUY` means a buyer took a resting
   sell order, which pushes the price up. You never see who traded.
-- **`.seq` grows with time.** `recent_trades` overlaps from one step to the next; keep the largest `.seq`
-  you have seen to tell new trades from old ones.
+- **`.seq` counts the trades of the match: 1, 2, 3, …** `recent_trades` overlaps from one step to the next;
+  keep the largest `.seq` you have seen to tell new trades from old ones.
+- **An order id is only a name.** It is a large scrambled number, different in every match. Use it to cancel
+  the order and to recognise it later. Do not compare two ids or do sums with them: a larger id is not a later
+  order, and the gap between two says nothing.
 - **Use `others_mid`, not `mid`, to place quotes.** `mid` includes your own orders, so quoting around it
   means chasing yourself.
 
@@ -82,8 +85,8 @@ everyone in it. `self.config.data_level` says which.
 
 - **Trades, your own orders, your position and cash are the same at every level.**
 - **Level 3 shows your place in the queue.** Your own orders are in the lists under their ids (the ones in
-  `obs.own_orders`). Whatever stands before one of them at its price is filled before it. Nothing says whose
-  the other orders are.
+  `obs.own_orders`). Whatever stands before one of them at its price, earlier in the list, is filled before
+  it. Nothing says whose the other orders are, and the ids do not say which came first: the list does.
 - **Level 1 has a blind spot.** When your own quote is alone at the best price you cannot see what is behind
   it, so `obs.others_bid`, `others_ask` and `others_mid` are `None` then. Measured over 30 matches: the example
   strategy, which quotes inside everyone else, could not see past itself on 85% of steps, and earned 3,900 a
