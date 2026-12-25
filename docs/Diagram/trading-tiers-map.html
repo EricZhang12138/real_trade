@@ -239,7 +239,7 @@ const SPEC={
  L1:{ name:"L1 · Modeled", col:"--l1", status:"✓ BUILT + METERED",
    intro:"Virtual time: your code is metered — the work your on_md() market-data handler does becomes your latency. Tighter code arrives first.",
    diff:"Virtual time where your compute IS your latency: the engine meters the bytecodes your on_md() handler — the function your strategy runs on each market-data tick — executes, so less work arrives earlier and tighter code wins the quote. Strategies can also react between ticks, with on_fill, on_trade and on_reject.",
-   design:"Make 'speed' a deterministic function of code efficiency: opcodes ×10 ns + C-calls ×50 ns (same code → same cost → same golden), a host-owned tamper-resistant meter, and a seeded wake-shuffle so equal-cost ties stay fair.",
+   design:"Make 'speed' a deterministic function of code efficiency: opcodes ×10 ns + C-calls ×50 ns (same code → same cost → same golden), a host-owned meter (hardened, not proven), and a seeded wake-shuffle so equal-cost ties stay fair.",
    ex:{
      setup:`A tick at virtual <code>t = 1,000,000 ns</code> wakes two bots. An ask rests at 10,030, and both reckon the asset is worth about <code>10,100</code>, so both want it. They run their <code>on_md()</code>:`,
      code:[
@@ -256,15 +256,15 @@ const SPEC={
        `    if obs.best_ask < est // len(obs.recent_trades):`,
        `        self.market(Side.BUY, 5)        # ~4,800 bytecodes total`],
      steps:[
-       `Meter: tight = 300 ns, wasteful = 4,800 × 10 = <b>48,000 ns</b> — same 10 ns/bytecode ruler.`,
+       `Meter: tight = 300 ns, wasteful = 4,800 × 10 = <b>48,000 ns</b> — same 10 ns/bytecode ruler. In the arena both also pay 2 to 10 µs for their obs being built, the same for everyone.`,
        `Orders land at <code>tick + cost</code>: tight at <code>t = 1,000,300</code>, wasteful at <code>t = 1,048,000</code>.`,
        `The <code>(ts, seq)</code> queue pops tight first → it buys 5 @ 10,030. ~47.7 µs "later" wasteful arrives and the ask is gone.`],
-     win:`Tight won by doing <b>less Python work</b>, not by being wall-clock faster. Deterministic: same code → same 300 ns → same golden hash. (Had wasteful used the C builtin <code>sum()</code> it'd pay 1 call + 50 ns instead of 4,800 bytecodes — but then it couldn't smuggle the work past the meter either.)`},
+     win:`Tight won by doing <b>less Python work</b>, not by being wall-clock faster. Deterministic: same code → same 300 ns → same golden hash. (Had wasteful used the built-in <code>sum()</code>, it would pay one call, 50 ns, instead of 4,800 bytecodes. A built-in is billed 50 ns however much it does: a known limit of this meter.)`},
    part:{kind:"stack", title:"Players + house bots", house:"house · 6 bots",
      tip:"Same participants as L0 — the player strategies plus the house market maker, 3 noise traders and 2 informed traders (the market you trade against) — but each wake calls your on_md(obs) function (the market-data handler you write), and every bytecode it executes is counted."},
    nodes:[
-     {y:132,h:54,kind:"tier",label:"⏱ Opcode meter",sub:"work your code did = your latency",tip:"Your on_md() function runs under the meter: executed bytecodes ×10 ns + C-calls ×50 ns. Deterministic — same code always costs the same. This measured cost IS your latency."},
-     {y:202,h:108,kind:"tier",label:"Event queue · earliest first",lanes:["order · tight bot · t+3 µs","order · wasteful bot · t+48 µs","tick · t+1 ms"],
+     {y:132,h:54,kind:"tier",label:"⏱ Opcode meter",sub:"work your code did = your latency",tip:"Your on_md() function runs under the meter: executed bytecodes ×10 ns + C-calls ×50 ns. Deterministic — same code always costs the same. This measured cost IS your latency. In the arena, building your obs is billed too: 2 to 10 µs per callback before your code does anything, the same for everyone."},
+     {y:202,h:108,kind:"tier",label:"Event queue · earliest first",lanes:["order · tight bot · t+0.3 µs","order · wasteful bot · t+48 µs","tick · t+1 ms"],
       tip:"Ordinary private memory inside the engine — strategies never touch it. It holds orders (and cancels) still on their way, and upcoming ticks, sorted by time. The driver always takes the earliest: an order goes to the core, a tick moves the hidden fair price and triggers the obs builder. An order's time is when your code started + feed delay + metered cost: react cheaper → arrive earlier → win the quote."},
      {y:360,h:54,kind:"tier",label:"Obs builder",sub:"on every tick, trade, fill or reject",subHot:true,
       tip:"Reads what the players need from the core and hands each one a fresh obs. On a tick, every player gets one, in seeded shuffled order so equal-cost ties stay fair (on_md). Between ticks, only strategies that asked for it get one, right after a trade, their own fill, or a reject (on_trade, on_fill, on_reject). One thing at a time: if your code is still busy, the news waits and arrives together. In the arena the obs travels as JSON over a pipe to the sandbox; that real time doesn't count, only the metered cost does."}],
@@ -277,7 +277,7 @@ const SPEC={
      {hl:2,t:"the tick triggers the obs builder: one fresh obs per player, in shuffled order"},
      {hl:"part",t:"your code runs and returns orders; every bytecode is billed"},
      {hl:0,t:"that metered cost becomes your latency"},
-     {hl:1,t:"your order joins the queue at its arrival time: 3 µs vs 48 µs"},
+     {hl:1,t:"your order joins the queue at its arrival time: 0.3 µs vs 48 µs"},
      {hl:"seq",t:"when an order is the earliest item, it goes to the core"},
      {hl:"row1",t:"the tighter bot reaches the quote first"},
      {hl:"res",t:"trades and rejects come back to the driver"},
@@ -301,9 +301,9 @@ const SPEC={
        `The <b>watcher</b> does nothing but check the ring buffers. The moment an order appears it stamps it with the hardware timer (32 ns steps) and puts it in the single queue — that is the arrival <code>(ts, seq)</code>.`,
        `Identical bots → over many ticks A and B each win ~<b>50%</b>. Make B wait 20 µs before sending → it arrives later → A wins <b>2811 : 6</b>.`],
      win:`Speed here is <b>real</b> and earned on equal hardware. Not seed-reproducible — instead every <code>(ts, seq, msg)</code> is taped, and replaying the tape re-derives the exact match (identical hash).`},
-   part:{kind:"chips", title:"C++ bots · pinned cores",
+   part:{kind:"chips", title:"C++ bots · pinned cores", house:"house · 6 bots",
      chips:["core 1","core 2","core 3"],
-     tip:"L2aBot SDK processes, each pinned to its own CPU core on cluster 0 of the Jetson Orin Nano. They busy-poll the feed and talk in 64-byte wire messages."},
+     tip:"L2aBot SDK processes, each pinned to its own CPU core on cluster 0 of the Jetson Orin Nano. They busy-poll the feed and talk in 64-byte wire messages. The six house bots (one market maker, 3 noise traders, 2 informed traders) join the same way, each with its own ring buffers. They are not racing anyone, so they rest while the feed is quiet instead of holding a core."},
    nodes:[
      {y:84,h:106,kind:"tier",label:"Order ring buffers (shm)",lanes:["bot A ▶","bot B ▶","bot C ▶"],
       tip:"One lock-free SPSC ring buffer per bot in shared memory. One-way hop ≈ 192 ns — no kernel on the hot path."},
@@ -346,9 +346,9 @@ const SPEC={
        `The <b>receiver</b> checks who they are, refuses floods at the door, and sorts all orders by the time they <b>reached our machine</b>. They go into <b>one ring buffer</b>, shared by everyone.`,
        `Near's order arrives ~410 µs before far's, so it is matched first: near buys 5 @ 10,030 (<b>+16,805</b> over the session). Far arrives after the quote was refreshed and pays the spread (<b>−4,293</b>).`],
      win:`The <b>wire</b> decided it — being closer/faster won, on purpose. This deliberately inverts L2a's equal-hardware fairness; still tape-reproducible (12,523 events verified).`},
-   part:{kind:"chips", title:"Remote clients · their boxes", remote:true,
+   part:{kind:"chips", title:"Remote clients · their boxes", remote:true, house:"house · 6 bots",
      chips:["co-location","kernel bypass","tuned NIC"],
-     tip:"L2bBot over two TCP sessions (order entry + market data), 64-byte records, no framing. Faster box, shorter wire, better NIC — that IS the competition. Measured over the USB link: the remote sniper's 441 µs tick-to-trade lost money; the on-box one's 34 µs made it."},
+     tip:"L2bBot over two TCP sessions (order entry + market data), 64-byte records, no framing. Faster box, shorter wire, better NIC — that IS the competition. Measured over the USB link: the remote sniper's 441 µs tick-to-trade lost money; the on-box one's 34 µs made it. The six house bots (one market maker, 3 noise traders, 2 informed traders) connect over TCP too, through the same receiver and sender as the players."},
    mx:490, mw:196, top:118,
    drvTip:"The matching half is the same code as L2a: it takes one entry at a time, applies it to the core, tapes it, and reports the results. What differs is how orders get in and news gets out: over the network, through one buffer each way.",
    net:{label:"Network ☁ · real TCP",tip:"Real TCP. Latency is real, unequal, and deliberately part of the game — L2b inverts L2a's fairness promise."},
@@ -427,20 +427,15 @@ function drawParticipants(p,col){
   const box=mk("rect",{x:28,y:160,width:210,height:270,rx:12,fill:"var(--node)",stroke:`var(${col})`,"stroke-width":2.2,
     "stroke-dasharray":p.remote?"7 5":""},gPart);
   txt(133,190,p.title,"t-title",gPart);
-  if(p.kind==="stack"){
-    // the player strategies, then a muted house-bots row (the market they trade against)
-    const rows=["strat A","strat B","strat C"], H=42, G=10, y0=208;
-    rows.forEach((l,i)=>{ const y=y0+i*(H+G);
-      mk("rect",{x:46,y,width:174,height:H,rx:8,fill:"var(--bg)",stroke:"var(--line)","stroke-width":1.2},gPart);
-      txt(133,y+H/2+5,l,"t-lane",gPart); });
-    if(p.house){ const y=y0+3*(H+G);
-      mk("rect",{x:46,y,width:174,height:H,rx:8,fill:"var(--bg)",stroke:"var(--shared)","stroke-width":1.2,"stroke-dasharray":"4 3"},gPart);
-      const g=txt(133,y+H/2+5,p.house,"t-lane",gPart); g.setAttribute("fill","var(--muted)"); }
-  } else {
-    p.chips.forEach((l,i)=>{ const y=214+i*64;
-      mk("rect",{x:46,y,width:174,height:50,rx:8,fill:"var(--bg)",stroke:"var(--line)","stroke-width":1.2},gPart);
-      txt(133,y+30,(p.remote?"their box · ":"bot · ")+l,"t-lane",gPart); });
-  }
+  // the players (strategies in L0/L1, programs in L2), then a muted house-bots row: the market they trade against
+  const rows=p.kind==="stack"?["strat A","strat B","strat C"]:p.chips.map(l=>(p.remote?"their box · ":"bot · ")+l);
+  const H=42, G=10, y0=208;
+  rows.forEach((l,i)=>{ const y=y0+i*(H+G);
+    mk("rect",{x:46,y,width:174,height:H,rx:8,fill:"var(--bg)",stroke:"var(--line)","stroke-width":1.2},gPart);
+    txt(133,y+H/2+5,l,"t-lane",gPart); });
+  if(p.house){ const y=y0+3*(H+G);
+    mk("rect",{x:46,y,width:174,height:H,rx:8,fill:"var(--bg)",stroke:"var(--shared)","stroke-width":1.2,"stroke-dasharray":"4 3"},gPart);
+    const g=txt(133,y+H/2+5,p.house,"t-lane",gPart); g.setAttribute("fill","var(--muted)"); }
   hot(box,p.title,p.tip,cssv(col));
 }
 
@@ -711,6 +706,7 @@ function showTier(id){ render(id); treeView.hidden=true; tierView.hidden=false; 
     if(t.cost){ const c=el("p","cost","",r); el("b","","The price: ",c); c.append(t.cost); } });
   el("p","tfoot","All four use exactly the same match core. Only what happens around it changes.",root);
   el("p","tfoot tfoot2","In every tier, nobody is told what the asset is worth. Players see only the order book and the trades.",root);
+  el("p","tfoot tfoot2","In every tier you trade against the same six house bots: one market maker, three noise traders, two informed traders.",root);
 })();
 
 /* ---------- tier view: chain + controls ---------- */
