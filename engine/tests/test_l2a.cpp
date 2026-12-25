@@ -1,4 +1,5 @@
 #include "tp_test.hpp"
+#include "pace.hpp"
 #include "tp/l2a_engine.hpp"
 #include "tp/log.hpp"
 #include "tp/market.hpp"
@@ -78,6 +79,7 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
     REQUIRE(eng.valid());
 
     std::atomic<bool> failed{false};
+    tptest::Pace maker_pace(l2.tick_interval_ns), taker_pace(l2.tick_interval_ns);
 
     // Maker: on every tick, cancel yesterday's quotes and re-quote fair +/- 2.
     // The feed does not carry the fair price; this is one of our own bots, so
@@ -95,6 +97,7 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
             if (!c.poll_md(md)) continue;
             if (md.kind == 2) break;
             if (md.kind != 0) continue;
+            maker_pace.saw(md.ts);
             for (tp::OrderId id : live) c.send(tp::OrderWire::cancel(id));
             live.clear();
             if (md.a != 0) failed = true;         // nothing about the fair price is on the feed
@@ -117,6 +120,7 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
             if (!c.poll_md(md)) continue;
             if (md.kind == 2) break;
             if (md.kind != 0) continue;
+            taker_pace.saw(md.ts);
             c.send(tp::OrderWire::market(buy ? tp::Side::Buy : tp::Side::Sell, 1, 3));
             buy = !buy;
         }
@@ -130,7 +134,8 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
 
     REQUIRE(!failed.load());
     CHECK(eng.fair_trace().size() == 300);
-    CHECK(live.total_volume > 0);          // the race actually traded
+    CHECK_PACED(live.total_volume > 0, tptest::kept_pace({&maker_pace, &taker_pace}),   // the race actually traded
+                "the maker and the taker did not get to act in time");
     CHECK(!tape.events.empty());
 
     // The acceptance gate: the recorded tape re-feeds MatchCore bit-identically.
@@ -244,7 +249,10 @@ TEST_CASE("core: self-trade prevention reports the dropped resting order") {
 // ---- Watcher / matcher split (docs/l2a-watcher-design.md) ----
 
 namespace {
-struct Flood { bool valid = false; bool in_order = true; bool replay_ok = false; std::size_t msgs = 0; std::uint64_t stalls = 0; };
+struct Flood {
+    bool valid = false; bool in_order = true; bool replay_ok = false; std::size_t msgs = 0; std::uint64_t stalls = 0;
+    bool paced = false;   // both bots handled their ticks in time
+};
 
 // Two bots send `per_tick` messages each on every tick; returns what the tape says.
 Flood flood(const char* prefix, std::size_t stream_cap, int per_tick) {
@@ -261,6 +269,7 @@ Flood flood(const char* prefix, std::size_t stream_cap, int per_tick) {
     out.valid = eng.valid();
     if (!out.valid) return out;
     std::vector<std::thread> bots;
+    tptest::Pace pace[2] = {tptest::Pace(l2.tick_interval_ns), tptest::Pace(l2.tick_interval_ns)};
     for (int i = 0; i < 2; ++i) bots.emplace_back([&, i] {
         auto c = tp::L2aClient::connect(l2, i);
         tp::MdWire md; tp::AckWire ak;
@@ -270,6 +279,7 @@ Flood flood(const char* prefix, std::size_t stream_cap, int per_tick) {
             if (!c.poll_md(md)) continue;
             if (md.kind == 2) break;
             if (md.kind != 0) continue;
+            pace[i].saw(md.ts);
             for (int k = 0; k < per_tick; ++k)          // tag = this bot's own message number
                 if (c.send(tp::OrderWire::market(tp::Side::Buy, 1, n + 1))) ++n;
             // never retry a full ring forever: on a slow machine (sanitizers, CI)
@@ -292,6 +302,7 @@ Flood flood(const char* prefix, std::size_t stream_cap, int per_tick) {
     tp::l2a_replay(cfg, names, tape, &re);
     out.replay_ok = re.hash() == log.hash();
     out.stalls = eng.stream_stalls();
+    out.paced = tptest::kept_pace({&pace[0], &pace[1]});
     return out;
 }
 } // namespace
@@ -301,7 +312,7 @@ TEST_CASE("l2a: orders and ticks form one stream in time order, with nothing ski
     REQUIRE(f.valid);
     CHECK(f.in_order);
     CHECK(f.replay_ok);
-    CHECK(f.msgs > 100);
+    CHECK_PACED(f.msgs > 100, f.paced, "the two bots sent too little in time");
     CHECK(f.stalls == 0);
 }
 
@@ -311,7 +322,7 @@ TEST_CASE("l2a: a full stream makes the watcher wait, not drop or reorder") {
     CHECK(f.stalls > 0);
     CHECK(f.in_order);
     CHECK(f.replay_ok);
-    CHECK(f.msgs > 0);                                   // how many depends on how crowded the machine is
+    CHECK_PACED(f.msgs > 0, f.paced, "the two bots sent nothing in time");
     CHECK(!flood("/tp_t_l2u", 1000, 1).valid);           // not a power of two: refused up front
 }
 
