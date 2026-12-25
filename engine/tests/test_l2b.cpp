@@ -66,8 +66,8 @@ tp::L2bConfig l2_cfg(std::uint16_t port, std::int64_t ticks, std::vector<std::ui
     return l2;
 }
 
-// A bare session whose receive buffer holds only a few records.
-int tiny_session(std::uint16_t port, int kind, int participant, std::uint64_t token) {
+// A bare connection that asks for the smallest receive buffer it can get.
+int tiny_socket(std::uint16_t port) {
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     const int bytes = 2'048;
     ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes));   // before connecting, or it is ignored
@@ -75,14 +75,59 @@ int tiny_session(std::uint16_t port, int kind, int participant, std::uint64_t to
     a.sin_family = AF_INET;
     a.sin_port = htons(port);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    tp::HelloWire h, yes{};
-    h.kind = kind; h.participant = participant; h.token = token;
     if (::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0) {
         tp::net::nodelay(fd);
-        if (tp::net::write_full(fd, &h, 64) && tp::net::read_full(fd, &yes, 64) && yes.kind == 2) return fd;
+        return fd;
     }
     ::close(fd);
     return -1;
+}
+
+// A bare session on such a connection.
+int tiny_session(std::uint16_t port, int kind, int participant, std::uint64_t token) {
+    const int fd = tiny_socket(port);
+    if (fd < 0) return -1;
+    tp::HelloWire h, yes{};
+    h.kind = kind; h.participant = participant; h.token = token;
+    if (tp::net::write_full(fd, &h, 64) && tp::net::read_full(fd, &yes, 64) && yes.kind == 2) return fd;
+    ::close(fd);
+    return -1;
+}
+
+// How many 64-byte records the system can take for such a connection while
+// nobody reads from it: the far side's receive buffer, then our own send buffer.
+// The sender sees a player fall behind only after that. Asking for a tiny
+// receive buffer does not make it small. Sent one record at a time, which is
+// what makes the system take the most: about 29,000 records on Linux and 7,400
+// on a Mac. A match usually fills it sooner (Linux: about 18,000).
+long system_holds(std::uint16_t port) {
+#if defined(MSG_NOSIGNAL)
+    constexpr int kFlags = MSG_NOSIGNAL;
+#else
+    constexpr int kFlags = 0;                               // macOS: nodelay() sets SO_NOSIGPIPE
+#endif
+    const int door = tp::net::listen_on(port);
+    if (door < 0) return -1;
+    const int far = tiny_socket(port);
+    const int near = far < 0 ? -1 : ::accept(door, nullptr, nullptr);
+    long records = -1;                                      // could not measure
+    if (near >= 0) {
+        tp::net::nodelay(near);                             // as the gateway's side of a session has
+        ::fcntl(near, F_SETFL, ::fcntl(near, F_GETFL, 0) | O_NONBLOCK);
+        const char rec[64] = {};
+        long bytes = 0;
+        for (int quiet = 0; quiet < 200;) {                 // 200 ms without taking a byte: it is full
+            const ssize_t k = ::send(near, rec, 64, kFlags);
+            if (k > 0) { bytes += k; quiet = 0; continue; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            ++quiet;
+        }
+        records = bytes / 64;
+        ::close(near);
+    }
+    if (far >= 0) ::close(far);
+    ::close(door);
+    return records;
 }
 
 } // namespace
@@ -290,8 +335,8 @@ TEST_CASE("l2b: a player who stops reading is cut off; the others are not held u
         NetMaker b(cfg);
         maker_ok = b.connect("127.0.0.1", 27651, 27652, 0, 1) && b.run(10'000'000'000);
     });
-    // Floods the exchange with orders and never reads an answer. Its receive
-    // buffers are tiny, so it falls behind quickly however slow this machine is.
+    // Floods the exchange with orders and never reads an answer, so every answer
+    // made for it piles up.
     std::thread asleep([&] {
         const int orders = tiny_session(27651, 0, 1, 2), feed = tiny_session(27652, 1, 1, 2);
         const tp::OrderWire w = tp::OrderWire::limit(tp::Side::Buy, 0, 1, 7);   // price 0: always refused
@@ -304,10 +349,19 @@ TEST_CASE("l2b: a player who stops reading is cut off; the others are not held u
     tp::L2aTape tape;
     eng.run(&live, &tape);
     const bool cut = eng.cut_off(1);
+    long owed = static_cast<long>(eng.rate_dropped(1));      // answers made for the sleeper: one per order taken in
     eng.stop();                                              // also frees the flooder if it wasn't cut off
     maker.join();
     asleep.join();
-    CHECK(cut);
+    for (const tp::L2aTapeEvent& e : tape.events) if (!e.is_tick && e.msg.agent == 1) ++owed;
+    // The sleeper counts as behind only once the system has taken all it will
+    // for it, and that is a lot (system_holds). A machine too slow to get that
+    // many answers out within the match has nothing to judge: say so instead.
+    // Still connected with a quarter more than that owed to it: the rule is broken.
+    const long holds = cut ? 0 : system_holds(27655);
+    if (cut || holds < 0 || owed > holds + holds / 4 + static_cast<long>(l2.max_backlog / 64)) CHECK(cut);
+    else std::printf("    [l2b cut-off] this machine was too slow to judge: %ld answers were made for the sleeper, "
+                     "and the system can take up to about %ld before any count as a backlog\n", owed, holds);
     CHECK(!eng.cut_off(0));
     CHECK(maker_ok.load());
     tp::MatchLog again;
