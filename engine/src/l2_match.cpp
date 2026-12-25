@@ -44,7 +44,7 @@ MatchResult build_result(const MatchCore& core, const std::vector<std::string>& 
 } // namespace
 
 L2Match::L2Match(MatchConfig cfg, std::vector<std::string> names, L2Sink& sink)
-    : names_(std::move(names)), sink_(sink), level_(cfg.data_level), core_(cfg),
+    : names_(std::move(names)), sink_(sink), level_(cfg.data_level), ids_(cfg.seed), core_(cfg),
       market_(Market::of(cfg)) {
     core_.init_agents(static_cast<int>(names_.size()));
 }
@@ -55,7 +55,7 @@ L2Match::L2Match(MatchConfig cfg, std::vector<std::string> names, L2Sink& sink)
 // there. Level 1 hears of the book at ticks only.
 void L2Match::publish_book(std::int64_t ts) {
     if (level_ >= 3) {
-        for (const BookChange& c : changes_) sink_.md(MdWire::order(ts, c.side, c.id, c.px, c.open));
+        for (const BookChange& c : changes_) sink_.md(MdWire::order(ts, c.side, ids_.shown(c.id), c.px, c.open));
         return;
     }
     for (std::size_t i = 0; i < changes_.size(); ++i) {
@@ -113,7 +113,7 @@ void L2Match::order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std
     m.agent = a;
     if (is_cancel) {
         m.is_cancel = true;
-        m.cancel_id = w.cancel_id;
+        m.cancel_id = ids_.real(w.cancel_id);     // the id a participant names is the one it was shown
     } else {
         m.order.side = static_cast<Side>(w.side);
         m.order.type = static_cast<OrderType>(w.type);
@@ -144,7 +144,7 @@ void L2Match::order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std
             sink_.ack(a, k);
         } else if (core_.next_oid() != oid_before) {
             AckWire k;
-            k.kind = 0; k.ts = ts; k.oid = oid_before; k.tag = w.tag;
+            k.kind = 0; k.ts = ts; k.oid = ids_.shown(oid_before); k.tag = w.tag;
             k.px = w.px; k.qty = w.qty;
             sink_.ack(a, k);
         }
@@ -153,7 +153,7 @@ void L2Match::order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std
     // tell the participant (kind 3), or its book tracking desyncs for good.
     for (const OrderId dropped : stp_) {
         AckWire k;
-        k.kind = 3; k.ts = ts; k.oid = dropped;
+        k.kind = 3; k.ts = ts; k.oid = ids_.shown(dropped);
         sink_.ack(a, k);
     }
     // The book before the trades: a bot that hears of a trade then already has
@@ -164,13 +164,13 @@ void L2Match::order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std
         sink_.md(MdWire::trade(ts, t.px, t.qty, taker_side));
 
         AckWire tf; // taker (the applied agent)
-        tf.kind = 2; tf.ts = ts; tf.oid = t.taker; tf.px = t.px; tf.qty = t.qty;
+        tf.kind = 2; tf.ts = ts; tf.oid = ids_.shown(t.taker); tf.px = t.px; tf.qty = t.qty;
         tf.side = static_cast<std::int32_t>(taker_side);
         sink_.ack(a, tf);
 
         const AgentId mk = (t.buyer == a) ? t.seller : t.buyer; // maker side
         AckWire mf;
-        mf.kind = 2; mf.ts = ts; mf.oid = t.maker; mf.px = t.px; mf.qty = t.qty;
+        mf.kind = 2; mf.ts = ts; mf.oid = ids_.shown(t.maker); mf.px = t.px; mf.qty = t.qty;
         mf.side = static_cast<std::int32_t>(opposite(taker_side));
         sink_.ack(mk, mf);
     }

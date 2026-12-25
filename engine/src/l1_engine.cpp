@@ -13,7 +13,8 @@ L1Engine::L1Engine(MatchConfig cfg, L1Config l1,
       bots_(std::move(agents)),
       names_(std::move(names)),
       core_(cfg_),
-      market_(Market::of(cfg_)) {
+      market_(Market::of(cfg_)),
+      ids_(cfg_.seed) {
     clamp_config(cfg_);                 // what the agents are told is what the core plays by
     const int n = static_cast<int>(bots_.size());
     core_.init_agents(n);
@@ -48,7 +49,14 @@ Observation L1Engine::make_obs(AgentId a, const BookSnapshot& snap,
     obs.position = core_.state(a).position;
     obs.cash = core_.state(a).cash;
     obs.own_orders = core_.book().orders_of(a);
+    ids_.show(obs.own_orders);
     return obs;
+}
+
+BookSnapshot L1Engine::shown_book() const {
+    BookSnapshot s = core_.book().snapshot(cfg_.data_level);
+    ids_.show(s);
+    return s;
 }
 
 // Data seen now reaches the participant after feed_latency; it can start on it
@@ -85,8 +93,8 @@ void L1Engine::send(AgentId a, const Action& act) {
         ts_arr += metered >= 0 ? metered : latency_[ai];
         wake_[ai].busy_until = ts_arr;
     }
-    for (OrderId cid : act.cancels)
-        q_.push(ts_arr, EvKind::Apply, a, SeqMsg{ts_arr, 0, a, true, NewOrder{}, cid});
+    for (OrderId cid : act.cancels)           // the id an agent names is the one it was shown
+        q_.push(ts_arr, EvKind::Apply, a, SeqMsg{ts_arr, 0, a, true, NewOrder{}, ids_.real(cid)});
     for (const NewOrder& no : act.orders)
         q_.push(ts_arr, EvKind::Apply, a, SeqMsg{ts_arr, 0, a, false, no, 0});
 }
@@ -115,7 +123,7 @@ void L1Engine::on_tick(MatchLog* log) {
 
     // The log holds the whole book by price whatever the players are shown;
     // only a level 1 view lacks it.
-    const BookSnapshot snap = core_.book().snapshot(cfg_.data_level);
+    const BookSnapshot snap = shown_book();
     if (log) {
         if (snap.level >= 2) log->record_l1_tick(now_, fair, snap);
         else                 log->record_l1_tick(now_, fair, core_.book().snapshot());
@@ -146,14 +154,13 @@ void L1Engine::on_deliver(AgentId a) {
     if (busy(a)) { queue_deliver(a); return; }            // a tick got in first
     if (w.missed_tick) {
         w.missed_tick = false;
-        run_tick(a, make_obs(a, core_.book().snapshot(cfg_.data_level), recent_trades()));
+        run_tick(a, make_obs(a, shown_book(), recent_trades()));
         return;
     }
     if (w.pending.empty() || w.wakes >= l1_.max_wakes_per_tick) return;   // rest waits for the next tick
     ++w.wakes;
     const Wake batch = std::exchange(w.pending, Wake{});
-    send(a, bots_[ai]->on_wake(make_obs(a, core_.book().snapshot(cfg_.data_level), recent_trades()),
-                               batch, streams_[ai]));
+    send(a, bots_[ai]->on_wake(make_obs(a, shown_book(), recent_trades()), batch, streams_[ai]));
 }
 
 // An order reaches the matcher; whoever asked to hear about the result is woken.
@@ -178,7 +185,7 @@ void L1Engine::on_apply(const Event& e, MatchLog* log) {
         for (const Trade& t : trades) {
             if (w.mask & kWakeTrade) { w.pending.trades.push_back(t); hit = true; }
             if ((w.mask & kWakeFill) && (t.buyer == a || t.seller == a)) {
-                w.pending.fills.push_back(Fill{a == e.msg.agent ? t.taker : t.maker,
+                w.pending.fills.push_back(Fill{ids_.shown(a == e.msg.agent ? t.taker : t.maker),
                                                t.buyer == a ? Side::Buy : Side::Sell, t.px, t.qty});
                 hit = true;
             }

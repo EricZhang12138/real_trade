@@ -39,10 +39,11 @@ the research dataset.
 | `include/tp/agent.hpp` | `Observation`/`Action`/`Agent` (plain serializable data) |
 | `include/tp/bots.hpp` | house bots: market maker, noise traders, informed traders (L0, L1) |
 | `include/tp/l2_house.hpp` · `apps/l2_market.cpp` | the same house bots as L2 programs, and a demo that runs a whole L2 market |
+| `include/tp/id_mask.hpp` | order ids as players are shown them: scrambled for each match, so they count nothing ([design](../docs/order-numbers-design.md)) |
 | `include/tp/log.hpp` · `src/log.cpp` | canonical log + replay hash |
 | `apps/run_match.cpp` | CLI |
 | `include/tp/l2a_sdk.hpp` | the L2 bot SDK: the bot loop, and `L2Book`, which rebuilds the book from the feed |
-| `tests/` | rng, book, market, engine (matching + invariants), determinism/golden, L1, L2a, L2b, house bots, data levels; `pace.hpp` for real-time tests on a slow machine |
+| `tests/` | rng, book, market, engine (matching + invariants), determinism/golden, L1, L2a, L2b, house bots, data levels, order numbers; `pace.hpp` for real-time tests on a slow machine |
 
 ## Determinism notes (why replays are bit-exact)
 

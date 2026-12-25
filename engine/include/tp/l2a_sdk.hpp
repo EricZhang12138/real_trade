@@ -48,7 +48,8 @@ struct LevelMd {              // data level 2
 struct OrderMd {              // data level 3
     std::int64_t ts = 0;
     Side side = Side::Buy;
-    OrderId id = 0;           // the id its owner was given when it was accepted. Not who that is.
+    OrderId id = 0;           // the id its owner was given when it was accepted. Not who that is,
+                              // and not when: ids are scrambled for each match (tp/id_mask.hpp).
     Price px = 0;
     Qty qty = 0;              // what it has open now (0 = it is gone: filled or cancelled)
 };
@@ -56,13 +57,21 @@ struct OrderMd {              // data level 3
 // The book as a bot can know it from the feed: give it every level record (data
 // level 2) or every order record (data level 3) and it holds what the engine
 // holds. With order records it also knows each order, so a bot can ask how much
-// is ahead of its own. A bot that wants one keeps one and feeds it:
+// is ahead of its own. It has to hear the records from the start of the match
+// and in the order they were sent: an order's place in its queue is when its
+// first record came, since ids say nothing about that. A bot that wants one
+// keeps one and feeds it:
 //
 //     void on_level(const LevelMd& l) override { book_.apply(l); }
 //     void on_order(const OrderMd& o) override { book_.apply(o); }
 class L2Book {
 public:
-    struct Resting { Side side = Side::Buy; Price px = 0; Qty qty = 0; };
+    struct Resting {
+        Side side = Side::Buy;
+        Price px = 0;
+        Qty qty = 0;
+        std::uint64_t arrived = 0;    // 1, 2, 3, ... in the order this book first heard of each order
+    };
 
     void apply(const LevelMd& l) { set(l.side, l.px, l.qty); }
     void apply(const OrderMd& o) {
@@ -71,8 +80,13 @@ public:
         const auto& lv = levels(o.side);
         const auto at = lv.find(o.px);
         set(o.side, o.px, (at == lv.end() ? 0 : at->second) + o.qty - had);
-        if (o.qty > 0) orders_[o.id] = Resting{o.side, o.px, o.qty};
-        else if (it != orders_.end()) orders_.erase(it);
+        if (o.qty <= 0) {
+            if (it != orders_.end()) orders_.erase(it);
+        } else if (it == orders_.end()) {
+            orders_[o.id] = Resting{o.side, o.px, o.qty, ++arrivals_};
+        } else {
+            it->second.qty = o.qty;       // partly filled: it keeps its place
+        }
     }
 
     // price -> total size resting there. The best bid is the last of bids(),
@@ -82,16 +96,17 @@ public:
     Price best_bid() const { return bids_.empty() ? 0 : bids_.rbegin()->first; }   // 0 = none, as on a tick
     Price best_ask() const { return asks_.empty() ? 0 : asks_.begin()->first; }
 
-    // Data level 3 only. Orders by id: ids are handed out in arrival order and
-    // an order never moves, so at one price a lower id is ahead in the queue.
+    // Data level 3 only: every resting order, by id. An id says nothing about
+    // when an order came; `arrived` does, and an order never moves, so at one
+    // price whoever arrived earlier is ahead in the queue.
     const std::map<OrderId, Resting>& orders() const { return orders_; }
     // The size resting ahead of this order at its price, or -1 if it is not in the book.
     Qty ahead_of(OrderId id) const {
         const auto me = orders_.find(id);
         if (me == orders_.end()) return -1;
         Qty q = 0;
-        for (auto it = orders_.begin(); it != me; ++it)
-            if (it->second.side == me->second.side && it->second.px == me->second.px) q += it->second.qty;
+        for (const auto& [other, o] : orders_)
+            if (o.arrived < me->second.arrived && o.side == me->second.side && o.px == me->second.px) q += o.qty;
         return q;
     }
 
@@ -105,6 +120,7 @@ private:
 
     std::map<Price, Qty>       bids_, asks_;
     std::map<OrderId, Resting> orders_;
+    std::uint64_t              arrivals_ = 0;
 };
 
 // Transport-generic bot loop: the same strategy code runs over shm (L2a,

@@ -11,7 +11,9 @@ namespace tp {
 struct LevelView { Price px = 0; Qty qty = 0; };
 
 // One resting order as anyone may see it at data level 3. Never who owns it:
-// a player knows its own orders by their ids.
+// a player knows its own orders by their ids. In an Observation every id, here
+// and in own_orders, is the scrambled one (tp/id_mask.hpp); an agent cancels by
+// the id it was shown.
 struct OrderView { OrderId id = 0; Price px = 0; Qty qty = 0; };
 
 // The book, cut to a data level (docs/data-levels-design.md):

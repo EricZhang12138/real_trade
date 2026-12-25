@@ -5,6 +5,7 @@
 #include <vector>
 #include "tp/agent.hpp"
 #include "tp/config.hpp"
+#include "tp/id_mask.hpp"
 #include "tp/l2a_wire.hpp"
 #include "tp/market.hpp"
 #include "tp/match_core.hpp"
@@ -96,6 +97,7 @@ private:
     std::vector<std::string> names_;
     L2Sink&   sink_;
     int       level_;   // the match's data level: what of the book goes on the feed
+    IdMask    ids_;     // order ids as they leave: in answers and on the feed. The core and the tape keep the real ones.
     MatchCore core_;
     Market    market_;
     Seq       next_seq_ = 1;
