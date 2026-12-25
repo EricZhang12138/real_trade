@@ -31,7 +31,10 @@ public:
     void post(const Order& o);                               // rest an order (id & seq preset)
     std::optional<Order> cancel(OrderId id, AgentId owner);  // remove iff owned; returns it
 
-    BookSnapshot            snapshot() const;
+    // The book at a data level: 1 = best price each side, 2 = every price,
+    // 3 = every price and every order (below 1 counts as 1, above 3 as 3).
+    BookSnapshot            snapshot(int level = 2) const;
+    Qty                     level_qty(Side side, Price px) const;  // total resting at one price (0 = none)
     std::vector<OpenOrder>  orders_of(AgentId owner) const;  // deterministic (ordered by OrderId)
 
 private:

@@ -21,7 +21,7 @@ struct alignas(64) Arrival {
     enum class Kind : std::int32_t {
         Order,    // apply to the match core
         Refuse,   // refused at the door (L2b rate limit): answer, but never apply or tape
-        Tick,     // move the hidden fair price, publish the top of the book
+        Tick,     // move the hidden fair price, publish the top of the book (at every data level)
         End,
     };
     Kind         kind = Kind::Order;
@@ -91,9 +91,11 @@ public:
 private:
     void tick(MatchLog* log, L2aTape* tape, std::int64_t ts);
     void order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std::int64_t ts);
+    void publish_book(std::int64_t ts);
 
     std::vector<std::string> names_;
     L2Sink&   sink_;
+    int       level_;   // the match's data level: what of the book goes on the feed
     MatchCore core_;
     Market    market_;
     Seq       next_seq_ = 1;
@@ -101,6 +103,7 @@ private:
     std::vector<Trade>        trades_;   // scratch, kept warm across applies
     std::vector<RejectRecord> rejects_;
     std::vector<OrderId>      stp_;      // scratch: STP-dropped resting orders
+    std::vector<BookChange>   changes_;  // scratch: the resting orders one message touched
 };
 
 // Re-run a recorded match through a fresh MatchCore, re-recording the

@@ -34,7 +34,7 @@ void MatchCore::apply_fill(AgentId buyer, AgentId seller, Price px, Qty qty,
 
 void MatchCore::submit(AgentId a, const NewOrder& no,
                        std::vector<Trade>& trades, std::vector<RejectRecord>& rejects,
-                       std::vector<OrderId>* stp_cancels) {
+                       std::vector<OrderId>* stp_cancels, std::vector<BookChange>* changes) {
     // Validation BEFORE passes_limit: with unbounded qty the limit sum itself
     // wraps (signed overflow = UB, and the wrapped sum passes the check), and
     // unbounded px overflows notional/fees/spread_earned downstream. A px of
@@ -68,6 +68,7 @@ void MatchCore::submit(AgentId a, const NewOrder& no,
         Order& maker = book_.best_order(consume);
         if (maker.owner == a) {                       // self-trade prevention: drop resting
             if (stp_cancels) stp_cancels->push_back(maker.id);
+            if (changes) changes->push_back({maker.id, maker.side, maker.px, 0});
             dec_exposure(maker.owner, maker.side, maker.qty_open);
             book_.remove_best(consume);
             continue;
@@ -89,30 +90,33 @@ void MatchCore::submit(AgentId a, const NewOrder& no,
         mst.spread_earned += edge * traded;
         total_volume_ += traded;
         inc.qty_open -= traded;
+        if (changes) changes->push_back({mkrid, mkside, tpx, maker.qty_open - traded});
         book_.reduce_best(consume, traded);
     }
 
     if (inc.type == OrderType::Limit && inc.qty_open > 0) {
         book_.post(inc);
         inc_exposure(a, inc.side, inc.qty_open);
+        if (changes) changes->push_back({inc.id, inc.side, inc.px, inc.qty_open});
     }
     // A Market or Ioc remainder (if any) is discarded.
 }
 
-void MatchCore::do_cancel(AgentId a, OrderId id) {
+void MatchCore::do_cancel(AgentId a, OrderId id, std::vector<BookChange>* changes) {
     auto removed = book_.cancel(id, a);
-    if (removed) dec_exposure(a, removed->side, removed->qty_open);
-    // else: no-op (unknown or not owned)
+    if (!removed) return;                             // unknown or not owned: nothing happens
+    dec_exposure(a, removed->side, removed->qty_open);
+    if (changes) changes->push_back({removed->id, removed->side, removed->px, 0});
 }
 
 void MatchCore::apply(const SeqMsg& m,
                       std::vector<Trade>& trades, std::vector<RejectRecord>& rejects,
-                      std::vector<OrderId>* stp_cancels) {
+                      std::vector<OrderId>* stp_cancels, std::vector<BookChange>* changes) {
     // The L2a replay path reconstructs SeqMsgs from an external tape — a
     // corrupt/forged agent id must not become an out-of-bounds write.
     if (m.agent < 0 || static_cast<std::size_t>(m.agent) >= agents_.size()) return;
-    if (m.is_cancel) do_cancel(m.agent, m.cancel_id);
-    else             submit(m.agent, m.order, trades, rejects, stp_cancels);
+    if (m.is_cancel) do_cancel(m.agent, m.cancel_id, changes);
+    else             submit(m.agent, m.order, trades, rejects, stp_cancels, changes);
 }
 
 } // namespace tp

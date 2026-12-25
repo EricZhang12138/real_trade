@@ -11,6 +11,7 @@
 //   l2b_race serve  [--ticks N] [--interval-ns N] [--seed S] [--snipers K]
 //                   [--order-port P] [--md-port P] [--quoter-delay-ns N]
 //                   [--cores receiver,matcher,sender,quoter]
+//                   [--data-level 1|2|3]   what of the book is on the feed (default 2)
 //   l2b_race client <host> <participant> [--delay-ns N] [--core C] [--seed S]
 //                   [--order-port P] [--md-port P] [--token T]
 //
@@ -103,6 +104,7 @@ int serve(int argc, char** argv) {
 
     tp::MatchConfig cfg = tp::default_config(seed);
     cfg.position_limit = 1'000'000;
+    cfg.data_level = static_cast<int>(tp::clamp_i(arg_i64(argc, argv, "--data-level", cfg.data_level), 1, 3));
     int cores[4] = {-1, -1, -1, -1};
     for (int i = 1; i + 1 < argc; ++i)
         if (std::strcmp(argv[i], "--cores") == 0)

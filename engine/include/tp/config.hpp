@@ -79,6 +79,13 @@ struct MatchConfig {
 
     int recent_trades_k = 10;    // how many steps of trades an agent observes
 
+    // How much of the book every player in the match is shown
+    // (docs/data-levels-design.md): 1 = the best bid and ask, 2 = every price
+    // with its total size, 3 = every resting order as well. It changes what
+    // players see, never how orders match, and the log records the whole book
+    // by price whatever it is.
+    int data_level = 2;
+
     std::vector<BotSpec> bots;
 };
 

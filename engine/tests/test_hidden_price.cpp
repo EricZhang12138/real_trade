@@ -20,6 +20,12 @@ template <class T> concept HasSignal = requires(T x) { x.signal; };
 template <class T> concept HasFair = requires(T x) { x.fair; };
 static_assert(!HasSignal<Observation> && !HasFair<Observation>);
 static_assert(!HasFair<TickMd>);
+// Nor may anything that shows the book say whose an order is: with names, a
+// player would just copy the informed traders (docs/data-levels-design.md).
+template <class T> concept HasOwner = requires(T x) { x.owner; } || requires(T x) { x.agent; };
+static_assert(!HasOwner<OrderView> && !HasOwner<BookSnapshot> && !HasOwner<BookChange>);
+static_assert(!HasOwner<LevelMd> && !HasOwner<OrderMd> && !HasOwner<TradeMd>);
+static_assert(!HasFair<LevelMd> && !HasFair<OrderMd> && !HasFair<OrderView>);
 
 namespace {
 

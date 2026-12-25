@@ -34,14 +34,15 @@ the research dataset.
 | `include/tp/types.hpp` | domain types + fixed-point helpers (`round_div`, `clamp_i`) |
 | `include/tp/rng.hpp` | xoshiro256\*\* PRNG, named sub-streams, integer noise |
 | `include/tp/market.hpp` | the hidden fair price (a random walk in a band) + `FairFollower`, how informed bots know it |
-| `include/tp/book.hpp` · `src/book.cpp` | price-time-priority order book |
+| `include/tp/book.hpp` · `src/book.cpp` | price-time-priority order book, and its three views: top, by price, every order ([data levels](../docs/data-levels-design.md)) |
 | `include/tp/engine.hpp` · `src/engine.cpp` | step loop, matching, position limits, settlement |
 | `include/tp/agent.hpp` | `Observation`/`Action`/`Agent` (plain serializable data) |
 | `include/tp/bots.hpp` | house bots: market maker, noise traders, informed traders (L0, L1) |
 | `include/tp/l2_house.hpp` · `apps/l2_market.cpp` | the same house bots as L2 programs, and a demo that runs a whole L2 market |
 | `include/tp/log.hpp` · `src/log.cpp` | canonical log + replay hash |
 | `apps/run_match.cpp` | CLI |
-| `tests/` | rng, book, market, engine (matching + invariants), determinism/golden, L1, L2a, L2b, house bots; `pace.hpp` for real-time tests on a slow machine |
+| `include/tp/l2a_sdk.hpp` | the L2 bot SDK: the bot loop, and `L2Book`, which rebuilds the book from the feed |
+| `tests/` | rng, book, market, engine (matching + invariants), determinism/golden, L1, L2a, L2b, house bots, data levels; `pace.hpp` for real-time tests on a slow machine |
 
 ## Determinism notes (why replays are bit-exact)
 

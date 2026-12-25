@@ -44,9 +44,26 @@ MatchResult build_result(const MatchCore& core, const std::vector<std::string>& 
 } // namespace
 
 L2Match::L2Match(MatchConfig cfg, std::vector<std::string> names, L2Sink& sink)
-    : names_(std::move(names)), sink_(sink), core_(cfg),
+    : names_(std::move(names)), sink_(sink), level_(cfg.data_level), core_(cfg),
       market_(Market::of(cfg)) {
     core_.init_agents(static_cast<int>(names_.size()));
+}
+
+// What the last message did to the book, for everyone (docs/data-levels-design.md).
+// Data level 3: one record per order it touched, with the size that order now
+// has. Data level 2: one record per price it touched, with the total now resting
+// there. Level 1 hears of the book at ticks only.
+void L2Match::publish_book(std::int64_t ts) {
+    if (level_ >= 3) {
+        for (const BookChange& c : changes_) sink_.md(MdWire::order(ts, c.side, c.id, c.px, c.open));
+        return;
+    }
+    for (std::size_t i = 0; i < changes_.size(); ++i) {
+        const BookChange& c = changes_[i];
+        // Orders at one price are touched one after another: say that price once.
+        if (i + 1 < changes_.size() && changes_[i + 1].side == c.side && changes_[i + 1].px == c.px) continue;
+        sink_.md(MdWire::level(ts, c.side, c.px, core_.book().level_qty(c.side, c.px)));
+    }
 }
 
 // A market tick: advance the seeded fair, broadcast the best levels to everyone
@@ -108,7 +125,8 @@ void L2Match::order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std
     trades_.clear();
     rejects_.clear();
     stp_.clear();
-    core_.apply(m, trades_, rejects_, &stp_);
+    changes_.clear();
+    core_.apply(m, trades_, rejects_, &stp_, level_ >= 2 ? &changes_ : nullptr);
     if (log) log->record_l2a_apply(m, trades_, rejects_);
     if (tape) {
         L2aTapeEvent e;
@@ -138,6 +156,9 @@ void L2Match::order(MatchLog* log, L2aTape* tape, int a, const OrderWire& w, std
         k.kind = 3; k.ts = ts; k.oid = dropped;
         sink_.ack(a, k);
     }
+    // The book before the trades: a bot that hears of a trade then already has
+    // the book as that trade left it.
+    if (!changes_.empty()) publish_book(ts);
     for (const Trade& t : trades_) {
         const Side taker_side = t.taker_side;
         sink_.md(MdWire::trade(ts, t.px, t.qty, taker_side));

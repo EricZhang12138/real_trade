@@ -34,6 +34,16 @@ struct SeqMsg {
     OrderId      cancel_id = 0;  // valid when is_cancel
 };
 
+// One resting order as a message left it: just added, partly filled, or gone
+// (open == 0). What the public order-by-order feed is made of
+// (docs/data-levels-design.md); it has no owner on it.
+struct BookChange {
+    OrderId id = 0;
+    Side    side = Side::Buy;
+    Price   px = 0;
+    Qty     open = 0;
+};
+
 // The matching core: owns the order book, agent settlement state, the price-time
 // clock and the fee logic. A pure function of the (ts, seq, msg) stream it is
 // fed (plus the fair it is told). No RNG, no market model, no agent polling —
@@ -62,9 +72,13 @@ public:
     // orders dropped by self-trade prevention — L0/L1 agents see own_orders
     // every tick and self-heal, but an L2a participant tracks its book via
     // acks and must be TOLD (its order vanished with no fill and no cancel).
+    // changes (optional) receives every resting order the message touched, in
+    // the order it happened: the L2 feed publishes the book from it. Asking
+    // for either list changes nothing about what the message does.
     void apply(const SeqMsg& m,
                std::vector<Trade>& trades, std::vector<RejectRecord>& rejects,
-               std::vector<OrderId>* stp_cancels = nullptr);
+               std::vector<OrderId>* stp_cancels = nullptr,
+               std::vector<BookChange>* changes = nullptr);
 
     // White-box accessors for the driver / tests / tooling.
     const AgentState& state(AgentId a) const { return agents_[static_cast<std::size_t>(a)]; }
@@ -76,8 +90,8 @@ private:
     bool passes_limit(AgentId a, Side side, Qty qty) const;
     void submit(AgentId a, const NewOrder& no,
                 std::vector<Trade>& trades, std::vector<RejectRecord>& rejects,
-                std::vector<OrderId>* stp_cancels);
-    void do_cancel(AgentId a, OrderId id);
+                std::vector<OrderId>* stp_cancels, std::vector<BookChange>* changes);
+    void do_cancel(AgentId a, OrderId id, std::vector<BookChange>* changes);
     void apply_fill(AgentId buyer, AgentId seller, Price px, Qty qty,
                     AgentId taker, AgentId maker);
     void inc_exposure(AgentId a, Side s, Qty q);
