@@ -12,25 +12,45 @@ import tempfile
 
 from tradingplayground import policy
 
-from .config import SANDBOX_BACKEND, STEP_TIMEOUT_S
+from .config import DATA_LEVELS, SANDBOX_BACKEND, STEP_TIMEOUT_S
 from .sandbox import get_sandbox, write_source
 
-# One resting order of the strategy's own and one public trade, so code that
-# reads their fields is exercised: [id, side, px, qty] and [seq, px, qty, aggressor].
-_SYNTHETIC_OBS = {
-    "step": 0, "steps_remaining": 9, "position": 0, "cash": 0,
-    "bids": [[9990, 5], [9980, 5]], "asks": [[10010, 5]],
-    "own_orders": [[1, 0, 9980, 5]], "recent_trades": [[7, 10010, 3, 0]],
-}
+
+def _synthetic_obs(level):
+    """One observation, as a match at this data level would send it. It has one
+    resting order of the strategy's own and one public trade, so code that reads
+    their fields is exercised: [id, side, px, qty] and [seq, px, qty, aggressor]."""
+    obs = {
+        "step": 0, "steps_remaining": 9, "position": 0, "cash": 0,
+        "bids": [[9990, 5], [9980, 5]], "asks": [[10010, 5]],
+        "own_orders": [[1, 0, 9980, 5]], "recent_trades": [[7, 10010, 3, 0]],
+    }
+    if level == 1:                                   # the best bid and ask only
+        obs["bids"] = obs["bids"][:1]
+    if level == 3:                                   # every order: [id, px, qty]
+        obs["bid_orders"] = [[2, 9990, 5], [1, 9980, 5]]
+        obs["ask_orders"] = [[3, 10010, 5]]
+    return obs
 
 
-def validate_file(path, sandbox=None):
+def validate_file(path, sandbox=None, levels=None):
+    """(ok, reason). The strategy has to work at every data level a league of
+    this arena plays at, because one strategy competes in every league."""
     sb = sandbox or get_sandbox(SANDBOX_BACKEND, step_timeout=STEP_TIMEOUT_S)
+    levels = sorted(set(levels if levels is not None else DATA_LEVELS.values()))
+    for level in levels:
+        ok, why = _validate_at(sb, path, level)
+        if not ok:
+            return False, why if len(levels) == 1 else f"{why} (at data level {level})"
+    return True, "ok"
+
+
+def _validate_at(sb, path, level):
     proc = sb.spawn(path)      # raises if the sandbox itself is broken: not the uploader's fault
     try:
         proc.send({"type": "start", "rng_seed": 1, "agent_id": 0,
-                   "config": {"num_steps": 10, "position_limit": 100, "mu": 10000}})
-        proc.send({"type": "step", "obs": _SYNTHETIC_OBS})
+                   "config": {"num_steps": 10, "position_limit": 100, "mu": 10000, "data_level": level}})
+        proc.send({"type": "step", "obs": _synthetic_obs(level)})
         reply = proc.recv()
         if not isinstance(reply, dict) or "orders" not in reply:
             return False, "strategy did not return a valid action"

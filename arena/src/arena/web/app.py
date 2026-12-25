@@ -13,7 +13,7 @@ from sqlalchemy import func
 from starlette.middleware.sessions import SessionMiddleware
 
 from .. import backtest, review, scheduler, validation
-from ..config import (ADMIN_EMAILS, DEFAULT_LEAGUE, IS_PROD, LEAGUES, SANDBOX_BACKEND,
+from ..config import (ADMIN_EMAILS, DATA_LEVELS, DEFAULT_LEAGUE, IS_PROD, LEAGUES, SANDBOX_BACKEND,
                       SESSION_SECRET, STEP_TIMEOUT_S, check_prod_config)
 from ..db import get_session, init_db
 from ..models import ACTIVE, RETIRED, VALIDATED, Match, Participant, Rating, Strategy, User
@@ -96,7 +96,8 @@ def leaderboard(request: Request, msg: str = "", league: str = DEFAULT_LEAGUE,
             .order_by(Rating.rating.desc()).all())
     return templates.TemplateResponse(
         request, "leaderboard.html",
-        _ctx(request, db, rows=rows, msg=msg, league=league, leagues=LEAGUES))
+        _ctx(request, db, rows=rows, msg=msg, league=league, leagues=LEAGUES,
+             data_level=DATA_LEVELS[league]))
 
 
 @app.get("/leaderboard/mm", response_class=HTMLResponse)
@@ -307,7 +308,7 @@ def match_detail(mid: int, request: Request, db=Depends(get_db)):
                    "note": _note(p)}
                   for p in parts]
     info = {"id": m.id, "seed": m.seed, "final_fair": m.final_fair, "steps": m.steps,
-            "league": m.league, "runtime": m.runtime}
+            "league": m.league, "runtime": m.runtime, "data_level": m.data_level}
     return templates.TemplateResponse(
         request, "match.html", _ctx(request, db, m=info, parts=parts_data, chart=chart))
 

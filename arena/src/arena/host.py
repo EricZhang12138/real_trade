@@ -83,6 +83,12 @@ class _Reject:
 
 
 class _Obs:
+    # Every resting order as (id, px, qty), best price first and then first in
+    # the queue first: data level 3 only (_ObsOrders). None below it, as in the
+    # kit, so code written for level 3 fails loudly at another level.
+    bid_orders = None
+    ask_orders = None
+
     def __init__(self, d):
         self.step = d["step"]
         self.steps_remaining = d["steps_remaining"]
@@ -127,6 +133,17 @@ class _Obs:
     def others_mid(self):
         b, a = self.others_bid, self.others_ask
         return (b + a) // 2 if b is not None and a is not None else None
+
+
+class _ObsOrders(_Obs):
+    """The observation at data level 3 (docs/data-levels-design.md). A class of
+    its own so that below level 3 the code that builds an observation, which a
+    metered strategy is billed for, is exactly what it was."""
+
+    def __init__(self, d):
+        _Obs.__init__(self, d)
+        self.bid_orders = [tuple(x) for x in d["bid_orders"]]
+        self.ask_orders = [tuple(x) for x in d["ask_orders"]]
 
 
 class _Config(types.SimpleNamespace):
@@ -455,6 +472,17 @@ def _wake_args(msg):
             [_Reject(r) for r in msg["rejects"]])
 
 
+def _step_args3(msg):                           # the same two, at data level 3
+    return (_ObsOrders(msg["obs"]),)
+
+
+def _wake_args3(msg):
+    return (_ObsOrders(msg["obs"]),
+            [_Trade(t) for t in msg["trades"]],
+            [_Fill(f) for f in msg["fills"]],
+            [_Reject(r) for r in msg["rejects"]])
+
+
 def _kernel(strat, box, collect, _describe=_describe, _copy=marshal.dumps, _collect=gc.collect):
     """One callback from start to finish. The ONLY place strategy code runs once
     a match has started, and with metering on, the thing that is measured.
@@ -596,6 +624,7 @@ def main():
     # to say later.
     step_fn, wake_fn = Strategy._run_step, Strategy._run_wake
     step_args, wake_args = _step_args, _wake_args
+    step_args3, wake_args3 = _step_args3, _wake_args3
     kernel, metered, clean, reply = _kernel, _metered, _clean, _reply
 
     def send(text):
@@ -626,6 +655,8 @@ def main():
                 meter = _Meter(m.get("ns_per_opcode", 10),
                                m.get("ns_per_c_call", 50))
             cfg = _Config(**msg.get("config", {}))
+            if msg.get("config", {}).get("data_level") == 3:
+                step_args, wake_args = step_args3, wake_args3   # observations list every order
             strat.config = cfg                  # as the kit does: usable from on_step too
             strat.agent_id = msg.get("agent_id")
             try:

@@ -74,6 +74,25 @@ METERED_LEAGUE_OK = sys.version_info >= (3, 12)
 LEAGUES = ("l0", "l1m") if METERED_LEAGUE_OK else ("l0",)
 DEFAULT_LEAGUE = "l0"
 
+
+# How much of the book players are shown (docs/data-levels-design.md): 1 = the
+# best bid and ask, 2 = every price (what the arena always gave), 3 = every
+# resting order as well. A season knob: results at different levels are not
+# comparable. TP_DATA_LEVEL sets it for every league, TP_DATA_LEVEL_<LEAGUE>
+# (TP_DATA_LEVEL_L1M) for one. One strategy plays every league, so leagues at
+# different levels need strategies that handle each (config.data_level).
+def _data_level(name, default):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    if raw not in ("1", "2", "3"):
+        raise RuntimeError(f"{name} must be 1, 2 or 3, not {raw!r}")
+    return int(raw)
+
+
+DATA_LEVEL = _data_level("TP_DATA_LEVEL", 2)
+DATA_LEVELS = {lg: _data_level(f"TP_DATA_LEVEL_{lg.upper()}", DATA_LEVEL) for lg in LEAGUES}
+
 # l1m season knobs. Metering slows real time 10-50x, so the sandbox step
 # timeout must stay generous relative to strategy work per tick.
 L1_TICK_NS = int(os.environ.get("TP_L1_TICK_NS", "1000000"))        # 1 ms virtual tick
