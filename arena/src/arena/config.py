@@ -90,6 +90,17 @@ def _data_level(name, default):
     return int(raw)
 
 
+def _unknown_level_settings(names):
+    """Settings that look like a league's data level but name no league
+    (TP_DATA_LEVEL_L1 for TP_DATA_LEVEL_L1M). The metered league counts as known
+    on every Python, also where it cannot run."""
+    known = {"TP_DATA_LEVEL_L0", "TP_DATA_LEVEL_L1M"}
+    return sorted(n for n in names if n.startswith("TP_DATA_LEVEL_") and n not in known)
+
+
+if _unknown_level_settings(os.environ):
+    raise RuntimeError("no such league: " + ", ".join(_unknown_level_settings(os.environ))
+                       + " (the leagues are L0 and L1M)")
 DATA_LEVEL = _data_level("TP_DATA_LEVEL", 2)
 DATA_LEVELS = {lg: _data_level(f"TP_DATA_LEVEL_{lg.upper()}", DATA_LEVEL) for lg in LEAGUES}
 

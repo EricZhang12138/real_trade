@@ -85,7 +85,10 @@ class _Reject:
 class _Obs:
     # Every resting order as (id, px, qty), best price first and then first in
     # the queue first: data level 3 only (_ObsOrders). None below it, as in the
-    # kit, so code written for level 3 fails loudly at another level.
+    # kit, so code written for level 3 fails loudly at another level. Class
+    # attributes on purpose: building an observation below level 3 runs the
+    # code it always ran, and a metered strategy is billed for that code
+    # (test_data_levels.py pins it).
     bid_orders = None
     ask_orders = None
 
@@ -142,8 +145,9 @@ class _ObsOrders(_Obs):
 
     def __init__(self, d):
         _Obs.__init__(self, d)
-        self.bid_orders = [tuple(x) for x in d["bid_orders"]]
-        self.ask_orders = [tuple(x) for x in d["ask_orders"]]
+        # Tuples of tuples, as the kit gives: nothing to sort or change in place.
+        self.bid_orders = tuple([tuple(x) for x in d["bid_orders"]])
+        self.ask_orders = tuple([tuple(x) for x in d["ask_orders"]])
 
 
 class _Config(types.SimpleNamespace):

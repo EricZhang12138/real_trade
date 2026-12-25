@@ -1,7 +1,8 @@
 """A strategy whose orders depend on everything its data level shows it of the
-book, on ticks and on wake-ups, so a difference between the in-process and the
-sandboxed paths shows up in its orders (docs/data-levels-design.md). Used by
-test_data_levels.py."""
+book: every price, size and id, the order they come in and the types they come
+as, on ticks and on wake-ups. Any difference between what an in-process strategy
+and a sandboxed one are shown changes its orders, and with them the match
+(docs/data-levels-design.md). Used by test_data_levels.py."""
 from tradingplayground import Strategy, Side
 
 
@@ -10,20 +11,26 @@ class LevelUser(Strategy):
         self.level = config.data_level
 
     def shown(self, obs):
-        """A number made of all it can see of the book at its level."""
-        n = len(obs.bids) + 3 * len(obs.asks) + 17 * (self.level == 3)    # config.data_level reaches it too
-        n += sum(px + 7 * qty for px, qty in obs.bids)
-        n += sum(px + 11 * qty for px, qty in obs.asks)
-        if obs.bid_orders is not None:                  # data level 3: every order
-            mine = {o.id for o in obs.own_orders}
-            ahead = 0
-            for oid, px, qty in obs.bid_orders:         # best price first, then the queue
+        """A number made of all it can see of the book at its level. Each thing
+        counts by its place in line, so swapping two changes the number."""
+        n = 17 * (self.level == 3)                      # config.data_level reaches it too
+        for i, (px, qty) in enumerate(obs.bids):
+            n += (i + 1) * (3 * px + 5 * qty)
+        for i, (px, qty) in enumerate(obs.asks):
+            n += (i + 2) * (7 * px + 11 * qty)
+        mine = {o.id for o in obs.own_orders}
+        for side, orders in ((1, obs.bid_orders), (2, obs.ask_orders)):
+            if orders is None:                          # below data level 3
+                continue
+            n += 1009 * side * isinstance(orders, tuple)
+            ahead = 0                                   # what stands before my first order on this side
+            for i, o in enumerate(orders):
+                oid, px, qty = o
+                n += (i + 1) * side * (13 * oid + 17 * px + 19 * qty) + 23 * isinstance(o, tuple)
                 if oid in mine:
-                    break
+                    n += 29 * side * ahead
+                    mine = set()
                 ahead += qty
-            n += 13 * ahead + sum(oid + px + qty for oid, px, qty in obs.ask_orders)
-            if obs.bid_orders:                          # an order is a tuple, in the kit and in the sandbox alike
-                n += 23 * (tuple(obs.bid_orders[0]) == obs.bid_orders[0])
         return n
 
     def quote(self, obs, extra):
@@ -31,12 +38,17 @@ class LevelUser(Strategy):
             return
         for o in obs.own_orders:
             self.cancel(o.id)
-        size = 1 + (self.shown(obs) + extra) % 4
-        self.limit(Side.BUY, obs.best_bid, size)
-        self.limit(Side.SELL, obs.best_ask, size)
+        # Scrambled, so that a change of any size in what it was shown changes the orders.
+        h = ((self.shown(obs) + extra) * 2654435761) % 4294967296
+        self.limit(Side.BUY, obs.best_bid, 1 + (h >> 13) % 4)
+        self.limit(Side.SELL, obs.best_ask, 1 + (h >> 19) % 4)
 
     def on_md(self, obs):
         self.quote(obs, 0)
 
-    def on_fill(self, obs, fills):                      # L1: woken between ticks
+    def on_fill(self, obs, fills):                      # L1: woken between ticks by its own fills
         self.quote(obs, sum(f.qty for f in fills))
+
+    def on_trade(self, obs, trades):                    # and by every other trade
+        if len(trades) % 2:
+            self.quote(obs, len(trades))

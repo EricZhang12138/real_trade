@@ -100,14 +100,13 @@ std::optional<Price> others_best(const std::vector<LevelView>& levels, const Obs
 // Every resting order on one side as (id, px, qty), best price first and then
 // first in the queue first. Only at data level 3; None below it, so that code
 // written for level 3 fails loudly at another level instead of seeing an empty
-// book (docs/data-levels-design.md).
-std::optional<std::vector<std::tuple<OrderId, Price, Qty>>> order_list(const BookSnapshot& book,
-                                                                         const std::vector<OrderView>& orders) {
-    if (book.level < 3) return std::nullopt;
-    std::vector<std::tuple<OrderId, Price, Qty>> v;
-    v.reserve(orders.size());
-    for (const OrderView& o : orders) v.emplace_back(o.id, o.px, o.qty);
-    return v;
+// book (docs/data-levels-design.md). A tuple of tuples, as in the arena's
+// sandbox: a strategy that tries to sort or change it fails the same way in both.
+nb::object order_list(const BookSnapshot& book, const std::vector<OrderView>& orders) {
+    if (book.level < 3) return nb::none();
+    nb::list l;
+    for (const OrderView& o : orders) l.append(nb::make_tuple(o.id, o.px, o.qty));
+    return nb::tuple(l);
 }
 
 MatchResult run_match(nb::object strategy, MatchConfig cfg, const std::string& out_path,
