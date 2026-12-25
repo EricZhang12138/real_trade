@@ -29,6 +29,7 @@ hidden fair price ──▶ informed traders ──buy below it, sell above it�
 | **D-P7** | **Noise traders lean back toward flat** (the more they hold, the likelier they sell). | Their random positions used to pile up, and someone has to hold the other side. |
 | **D-P7b** | **Noise traders refuse a silly price:** they never trade more than 200 ticks from the fair price. Inside that, price does not move them. | They used to take any price. A player could clear the book and leave a sell order at 1,000,000 for them to hit: +2.2 billion a match in my test, against 38,000 for honest market making. The same player now loses 2.1 million. This hole is older than this change; an independent review of it found it. |
 | **D-P8** | **Trades are anonymous:** price, size, and which side crossed (`.aggressor`). Never who. | With names, you would just copy the informed traders. The local kit used to show buyer and seller. |
+| **D-P8b** | **The numbers on trades and orders say nothing either** (added Dec 25, 2026: [order-numbers-design.md](order-numbers-design.md)). A trade's `.seq` counts trades only; order ids are scrambled for each match. | They used to come from one counter over every order and trade. Its gaps showed the orders that left no other trace, and those were the informed traders': 200 of 202. |
 | **D-P9** | **Informed bots get the price from the match seed.** They re-run the price process themselves. The same in all four tiers, with nothing extra on any wire. The L2 race bots work this way now. | L2 bots are separate programs, some across a network. A private channel for the price would be one more thing to get wrong. |
 | **D-P10** | **So the seed stays secret until the match is over.** A sandboxed strategy is given the seed of its own random numbers, made one-way from the match seed (SipHash). The arena draws seeds at random, and one match's seed says nothing about the others in its round. | Whoever has the seed can compute the price, including where it goes next. Before this change the sandbox was sent the match seed, the web app's seeds could be worked out from the number of matches played, and the seeds within a round were consecutive. |
 | **D-P11** | **The market maker and the informed traders may hold 1,000 units; players stay at 100.** | To follow the price across its whole range they need room. At 100 units the market maker runs out 400 ticks from the open (100 × 4). |
@@ -109,6 +110,7 @@ What a player can earn (the kit's example: quote both sides of `others_mid`, lea
   Local and backtest seeds are small numbers, which only lets you cheat against yourself.
 - **Informed and noise orders are not identical.** An informed order stops 10 ticks short of the fair price; a noise
   order keeps going up to 200 past it. Over many trades that can be told apart. It is a hint, not the price.
+  (Until Dec 25 there was a much stronger one, which is closed: the numbers on orders and trades. See D-P8b.)
 
 ## Reviewed
 

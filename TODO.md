@@ -2,8 +2,7 @@
 
 Dec 25, 2026. Everything engine-side is built and green: all four execution tiers (L0, L1-metered, L2a, L2b),
 the arena with per-tier leagues, three data levels in each tier, and metering that is hardened but not proven
-(see the owner decision in item 3). **These are the only four open items.** Item 4 is new and is a leak: read
-it first.
+(see the owner decision in item 3). **These are the only three open items.**
 Anything previously marked "open/deferred" in other docs is folded in here, done, or deliberately parked (see
 the end). Design docs point here instead of keeping their own lists.
 
@@ -56,9 +55,6 @@ compile on a trusted toolchain — safer, enables review) or *connect a pre-buil
   and ask only; the fuller feed carries about four and a half times the records. The L2a race is the same at every level on the
   Jetson and on the Mac ([results](docs/data-levels-design.md)). `l2a_race` and `l2b_race` take `--data-level`.
 - L2b legal/safety stance: remote connections revisit the PRD's isolation + legal position.
-
-- **In an L2 league, comparing order ids must not be how a bot finds its place in a queue,** if item 4 is fixed
-  the way it proposes: `L2Book::ahead_of` then has to go by the order the records arrive in.
 
 ## 2 · L2a D5 isolation hardening (needs the operator at the Jetson — sudo)
 
@@ -114,35 +110,11 @@ remains is genuinely product/ops/legal:
 - [ ] **Targets** set for activation / retention / ranking quality / reliability, and instrumented.
 - [ ] Legal sign-off on "game, not gambling / adults-only / minimal data" positioning (record consent,
       not just an unchecked box).
-
 - [ ] **Changing a league's data level is a new season.** Strategies accepted at the old level may raise at the
       new one, and the ratings were earned on another view of the book. Today the arena tries a strategy again
       only when it is put in to compete, and the board only says that its matches were played at more than one
       level. Still to build if levels are ever changed on a running arena: re-check every stored strategy, and
       start the board again ([design](docs/data-levels-design.md), Not included).
-
-## 4 · Order numbers give away the informed traders
-
-Found Dec 25 by the two independent reviews of the data levels. **It is on `main`, in every tier; data levels
-did not cause it.** It breaks the rule that nobody is told the price ([design](docs/hidden-price-design.md)):
-informed orders are supposed to look like noise.
-
-- **How.** The match core numbers accepted orders and trades with one counter, and players see those numbers:
-  every trade's `.seq`, and the ids of their own orders. An order that is accepted but neither trades nor rests
-  leaves a hole in the numbers. Almost only one kind of order does that: an informed trader's, when someone else
-  took the mispriced quote first.
-- **Measured** (L1, 2,000 ticks, the house bots and one player who only watches, data level 2): 202 such orders
-  counted from the holes between trade numbers, of which 200 were informed traders'. A second seed: 198 of 198.
-  Each one says the best quote was at least 10 ticks from the hidden price at that moment.
-- **Where.** L0 and L1 at every data level, through `.seq`. In L2 trades carry no number, but a player's own
-  order ids sample the same counter, and at data level 3 every resting order's id is on the feed.
-- **Proposed fix** (changes what players see; the match, the log and the golden hashes stay as they are):
-  1. the number players see on a trade counts trades only;
-  2. the order ids players see are scrambled for each match, one to one, and turned back at the edge of the
-     engine, so the core and the log keep the real ones;
-  3. at data level 3 the queue order then comes from the order of the list or of the records, not from comparing
-     ids.
-- **Owner's call.** Until it is decided, do not run a league at data level 3 for anything that matters.
 
 ---
 

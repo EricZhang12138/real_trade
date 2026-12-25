@@ -60,6 +60,9 @@ Four vocabulary items used throughout:
   ([design](hidden-price-design.md)). The bots in the pick-off races below are our own informed bots: they
   are given the match seed and follow the price themselves. In L2 the whole house line-up joins the match as
   programs, the way players do ([design](l2-house-bots-design.md); try `engine/build/l2_market`).
+  The numbers players see say nothing about it either: a trade carries a count of trades, and order ids are
+  scrambled for each match ([design](order-numbers-design.md)). The core's own numbers, which count every order,
+  stay in the log.
 - **The data level** — how much of the book players are shown, set per match and the same in every tier (since
   Dec 25, 2026; [design](data-levels-design.md)): **1** = the best bid and ask, **2** = every price with its total
   size (the default), **3** = every resting order as well, in queue order. It is a different thing from the tier:
@@ -223,7 +226,7 @@ Three transport pieces worth understanding (each is a classic systems pattern):
 | Reproduce by **tape, not seed**: record every (ts, seq, msg) + every tick; replay re-feeds the core | real timing cannot be regenerated from a seed — the arrivals *are* the randomness. So the recording becomes the ground truth, and `replay(tape)` must re-produce a bit-identical hash (it does, verified on every run) |
 | **A dedicated watcher** ([design](l2a-watcher-design.md), added Dec 24): one thread only looks at the ring buffers and timestamps each order as it appears; a second thread does the matching | with one thread doing both, orders that arrived while it was busy matching all looked simultaneous, and a coin flip decided who was first. Now only orders within one quick pass (tens of ns) are ties |
 | **Pairwise-fair ties**: each polling pass draws a random start *and direction* | the war story: plain rotation looks fair but ring *i* precedes ring *j* in (n−(j−i))/n of phases — measured exactly 2:1 favoritism at n=3. A core-swap experiment proved the bias followed the player index, not the CPU core → software bug → fixed to an exact ½ per pair |
-| Private **ack ring** per bot (your order-id, your fills, your STP drops) | you can't cancel an order whose id you never learned; and the public feed must never leak who is quoting |
+| Private **ack ring** per bot (your order-id, your fills, your STP drops) | you can't cancel an order whose id you never learned; and the public feed must never leak who is quoting. The id is a scrambled name for the order, in answers and on the feed alike: the real ones count every order, and that count gave the informed traders away |
 | An optional **cap on messages per bot per second** (off by default; the rest are refused). With it, the engine checks before the match that the feed log is big enough | from data level 2 every order is on the feed, so without a cap one bot can fill the log for everyone ([design](data-levels-design.md), D-V11) |
 | Isolation = pinned cores + (planned) cpuset/IRQ/frequency hardening — **not** gVisor | a syscall-interposing sandbox adds jitter on exactly the path being measured; the fairness boundary here is physical (a core each), the security boundary comes from elsewhere |
 
