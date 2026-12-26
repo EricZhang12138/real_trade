@@ -16,6 +16,8 @@ cmake --build build -j
 
 The real-time tests (L2a, L2b) run live matches on a clock. On a crowded machine some of their lines print
 `[too busy] ... not judged` instead of failing: [`../docs/realtime-tests-design.md`](../docs/realtime-tests-design.md).
+To crowd a machine on purpose use `tools/under_load.sh`, whose loops end by themselves, and never loops started by
+hand.
 
 ## Run a match
 

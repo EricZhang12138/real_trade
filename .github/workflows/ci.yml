@@ -36,6 +36,11 @@ jobs:
         # --verbose: a real-time test that could not judge its timing on a busy
         # runner says so and passes. Show that line even when everything passes.
         run: ctest --test-dir engine/build --verbose --timeout 300
+      - name: Load script (its busy loops must end by themselves)
+        timeout-minutes: 2
+        # Three loops for a few seconds. Checks that under_load.sh leaves nothing
+        # running, also when it is killed before it can stop its loops.
+        run: bash engine/tools/under_load_test.sh
 
   # Lock-free rings, shm, a busy-poll sequencer and adversarial int64 inputs:
   # exactly the code sanitizers exist for. The fuzz test runs under all three.
