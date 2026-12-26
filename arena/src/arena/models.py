@@ -35,6 +35,9 @@ class Strategy(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     name: Mapped[str] = mapped_column(String(100))
     code: Mapped[str] = mapped_column(Text)
+    # What `code` is: "py", a Python strategy for the leagues the arena runs
+    # itself, or "cpp", the C++ source of a bot for the L2a league.
+    kind: Mapped[str] = mapped_column(String(8), default="py")
     version: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(20), default=VALIDATED)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -68,6 +71,9 @@ class Match(Base):
     # before this column existed, which is what they ran at.
     data_level: Mapped[int] = mapped_column(Integer, default=2)
     status: Mapped[str] = mapped_column(String(20), default="done")
+    # Why a match has no result, when it has none ("failed"): an L2a match
+    # whose bot did not compile, or whose machine could not be reached.
+    note: Mapped[str] = mapped_column(String(200), default="")
     final_fair: Mapped[int] = mapped_column(BigInteger, default=0)
     log_hash: Mapped[str] = mapped_column(String(32), default="")   # uint64 as string
     log_path: Mapped[str] = mapped_column(String(255), default="")

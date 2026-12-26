@@ -12,7 +12,8 @@ import tempfile
 
 from tradingplayground import policy
 
-from .config import DATA_LEVELS, SANDBOX_BACKEND, STEP_TIMEOUT_S
+from . import l2a
+from .config import DATA_LEVELS, SANDBOX_BACKEND, STEP_TIMEOUT_S, leagues_of
 from .sandbox import get_sandbox, write_source
 
 
@@ -43,7 +44,7 @@ def validate_file(path, sandbox=None, levels=None):
     """(ok, reason). The strategy has to work at every data level a league of
     this arena plays at, because one strategy competes in every league."""
     sb = sandbox or get_sandbox(SANDBOX_BACKEND, step_timeout=STEP_TIMEOUT_S)
-    levels = sorted(set(levels if levels is not None else DATA_LEVELS.values()))
+    levels = sorted(set(levels if levels is not None else (DATA_LEVELS[lg] for lg in leagues_of("py"))))
     for level in levels:
         ok, why = _validate_at(sb, path, level)
         if not ok:
@@ -81,6 +82,12 @@ def check_source(code):
         return True, "ok"
     more = f" (and {len(problems) - 3} more)" if len(problems) > 3 else ""
     return False, "this code is not allowed in the arena: " + "; ".join(problems[:3]) + more
+
+
+def validate_strategy(code, kind, sandbox=None):
+    """(ok, reason) for what a player hands in, of either kind. A C++ bot is
+    compiled on the L2a machine, inside its fence, and not run."""
+    return l2a.check_source(code) if kind == "cpp" else validate_code(code, sandbox)
 
 
 def validate_code(code, sandbox=None):

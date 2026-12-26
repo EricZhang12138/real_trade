@@ -1,7 +1,7 @@
 # TODO — the only live list
 
-Dec 25, 2026. Everything engine-side is built and green: all four execution tiers (L0, L1-metered, L2a, L2b),
-the arena with per-tier leagues, three data levels in each tier, and metering that is hardened but not proven
+Dec 26, 2026. Everything engine-side is built and green: all four execution tiers (L0, L1-metered, L2a, L2b),
+the arena with leagues for L0, L1-metered and L2a, three data levels in each tier, and metering that is hardened but not proven
 (see the owner decision in item 3). **These are the only three open items.**
 Anything previously marked "open/deferred" in other docs is folded in here, done, or deliberately parked (see
 the end). Design docs point here instead of keeping their own lists.
@@ -12,56 +12,60 @@ the end). Design docs point here instead of keeping their own lists.
 
 Make the real-time tiers playable competitions, like `l0`/`l1m` already are.
 
-**Decided Dec 26, 2026, for L2a: players hand in source code, which we compile.** L2b needs no such decision:
-players run their own program and connect to the gateway, so nothing is uploaded.
+**L2a is a league on the website since Dec 26, 2026.** Built and tested, deployed nowhere. Players hand in C++
+source; it is compiled and run inside a fence on the machine with the cores; the arena plays rated matches there
+and stores the result, the log and the ratings. Two independent reviews tried to break it and what they found is
+fixed. How it works and what was measured: [l2a-fence-design.md](docs/l2a-fence-design.md) (the engine and the
+fence), [l2a-league-design.md](docs/l2a-league-design.md) (the compile and the league); the brief it started
+from: [l2a-league-handoff.md](docs/l2a-league-handoff.md). L2b is not a league yet.
 
-A brief for whoever builds L2a on the website, with what a hostile bot can do today and a suggested order of work:
-[l2a-league-handoff.md](docs/l2a-league-handoff.md). The design for its first two steps, an engine that survives its
-bots and a fence around each bot: [l2a-fence-design.md](docs/l2a-fence-design.md). Not built.
+What is left for L2a:
 
-- Provision the league host (the Jetson is the prototype; a league needs a pool of isolated-core boxes).
-- Scheduler/worker integration: run L2a/L2b matches, store tapes as the match log, per-league ratings
-  (the league plumbing from `arena-leagues-design.md` is ready for new league ids).
-- Protocol gaps accepted in Phase D/E, needed for real players: cancel acks, a cancel-all message, UDP/multicast
-  market data, cancelling a player's resting orders when they disconnect. (Cancel-all matters to our own market
-  maker too: if answers to its orders are lost, it cannot find those orders again. See
-  [l2-house-bots-design.md](docs/l2-house-bots-design.md), Limits.)
+- **The owner's decisions:**
+  - **Who may upload a C++ bot.** Asked on Dec 26, not answered: may people the owner invites play now, or
+    nobody until the owner has read the two reviews? Opening it to everyone also needs the limits on uploads in
+    item 3: every upload is a compile on the L2a machine.
+  - **The message cap and the length of a match.** Today 10,000 messages a second for every seat (twice what the
+    house market maker used) and 20 seconds (`TP_L2A_MAX_MSGS_PER_SEC`, `TP_L2A_TICKS`).
+  - **What happens to a seat that tampered with its ring buffer or flooded.** Today it is shown on the match
+    page and changes nothing else.
+  - **Cap the house market maker's unanswered quotes?** When its answers are many ticks late it quotes again
+    every 4 ticks, without a cap: up to 154 orders resting, seen only under the thread checker with heavy load
+    ([design](docs/l2-house-bots-design.md), Limits). A cap bounds what is in the book but stops it quoting
+    while it waits.
+- **Give the league a home.** The prototype runs from a scratch folder on the Jetson. A league needs the engine
+  installed there for good, the cores of item 2, and in time more than one machine: it plays one match at a time.
+- **A long match needs a feed that does not keep everything.** The feed is one log for the whole match: at a cap
+  of 10,000 a 20-second match of nine seats needs 380 MB for it, and its log is 45 MB. Thirty minutes is out of
+  reach as built.
+- **A bot that dies leaves its orders in the book.** Needs a cancel-all, and cancelling a seat's orders when its
+  program ends. With them: cancel acks. (Cancel-all matters to our own market maker too: if answers to its
+  orders are lost, it cannot find those orders again. See [l2-house-bots-design.md](docs/l2-house-bots-design.md),
+  Limits.)
+- **Two things about timing that were not measured:** a bot that keeps writing to its own ring buffer's counters
+  to slow the watcher's look at it ([fence design](docs/l2a-fence-design.md), Limits), and whether the time an
+  unseen order takes can be read from a live match (below).
+- **The house bots stay threads of the match program** ([fence design](docs/l2a-fence-design.md), D-F16). An
+  earlier entry here asked for programs of their own; the fence made that unnecessary.
+
+For L2b, and for both:
+
+- Scheduler/worker integration for L2b, and its legal and safety stance (remote connections revisit the PRD's
+  isolation and legal position).
+- UDP/multicast market data.
 - **Count what the system holds for a slow player.** In L2b, "1 MB behind" starts counting only after the system's
   own buffers are full: about 1.2 MB more on Linux ([measured](docs/l2b-gateway-design.md), Limits). To count it,
   ask the system how much is still unsent, or set the buffer size ourselves. It changes when a real player is cut
   off, so decide it with the league's rules.
-- **L2a has no protection against a cheating bot.** All bots run as one user, so one bot can open another's ring
-  buffers or overwrite the market data. It could also read a house bot's memory, where the match seed is, and
-  the seed gives away the hidden price. (Between separate programs the Jetson's `kernel.yama.ptrace_scope` of 1
-  blocks that today, but nobody chose that setting for this; in `l2_market` the player is a thread of the same
-  program as the house bots, and the seed is on the demo's command line.) Before outside code runs there: the fence in
-  [the design](docs/l2a-fence-design.md). A user account per bot is not in it: it needs sudo and stops neither of
-  the next two.
-- **Closed in the engine (step 1, Dec 26, 2026):** a bot could crash the L2a engine, or read its memory, with
-  one write to its own ring buffer; kill it by shrinking its own region; and write the feed. The engine now keeps
-  every size and its own counters in its own memory, regions have no names and are sealed, and a bot joins from
-  two handles ([design and results](docs/l2a-fence-design.md), part 1). Still open until the fence (part 2): a
-  program reaching another program's handles through `/proc`.
-- **Start the house bots as programs of their own.** They exist ([design](docs/l2-house-bots-design.md)): market
-  maker, noise traders and informed traders that join an L2 match like players. `l2_market` runs them as threads
-  of one program; a league needs to start them next to the players' programs.
-- **Cap the house market maker's unanswered quotes?** When its answers are many ticks late it quotes again every
-  4 ticks, without a cap: up to 154 orders resting, seen only under the thread checker with heavy load
-  ([design](docs/l2-house-bots-design.md), Limits). A cap bounds what is in the book but stops it quoting while
-  it waits. Decide with the league's rules.
 - **Session reconnect/resume** — players can only join before the match starts, so a client that drops mid-match
   cannot rejoin (it is cleanly *refused*, not resumed; a regression test pins that everyone else is unaffected). Real players will disconnect;
-  resume-vs-restart + MD resync is a protocol decision that shapes with the submission model.
+  resume-vs-restart + MD resync is a protocol decision.
   From data level 2 the feed is the book's *changes* ([design](docs/data-levels-design.md)), so a player who comes
   back needs the whole book sent once before it can follow them again.
-- **Set a message cap for every L2 league, and size the feed from it.** From data level 2 every order and cancel
-  that is applied is on the feed. In L2a the feed is one log for the whole match, and without a cap one bot can
-  fill it for everyone, on purpose or by requoting on every change it causes itself. `L2aConfig::max_msgs_per_sec`
-  refuses the excess, and with it the engine checks before the match that the log is big enough; it is off by
-  default ([design](docs/data-levels-design.md), D-V11). Pick the number per league: the house market maker alone
-  replaces six quotes (twelve messages) whenever it trades, and it does not send a refused cancel again, so a cap
-  that binds it leaves its old quotes in the book. L2b has had a cap all along, but its default (100,000 a second) was chosen when
-  orders did not reach the feed: at that rate every player is sent megabytes a second, and the slowest is cut off.
+- **L2b's message cap was chosen before orders reached the feed.** Its default (100,000 a second) sends every
+  player megabytes a second at data level 2, and the slowest is cut off. L2b refuses what is over the cap,
+  message by message; in L2a that let a flood put the whole match behind
+  ([league design](docs/l2a-league-design.md), Reviewed). Not tried against L2b.
 - **Repeat the L2b measurement across the network at data level 2.** It was taken on the old feed, the best bid
   and ask only; the fuller feed carries about four and a half times the records. The L2a race is the same at every level on the
   Jetson and on the Mac ([results](docs/data-levels-design.md)). `l2a_race` and `l2b_race` take `--data-level`.
@@ -69,7 +73,6 @@ bots and a fence around each bot: [l2a-fence-design.md](docs/l2a-fence-design.md
   show an order that neither trades nor rests ([design](docs/order-numbers-design.md)), but in L2 it still holds
   the matching thread for 0.1 to 0.3 µs. Not measured as an attack. Try it before an L2 league has informed traders
   worth finding.
-- L2b legal/safety stance: remote connections revisit the PRD's isolation + legal position.
 
 ## 2 · L2a D5 isolation hardening (needs the operator at the Jetson — sudo)
 
@@ -119,7 +122,9 @@ remains is genuinely product/ops/legal:
       ([design](docs/hidden-price-design.md), D-P10). The sandbox no longer gets it and the web app draws seeds at
       random; check that the deploy's logs, queue and admin pages don't show the seed of a match still running.
 - [ ] **Abuse controls**: rate-limit the untrusted-code endpoints (`/upload`, `/backtest`) and cap body
-      size — currently unbounded per-IP. (CSRF is partly blunted by `SameSite`, but a token is still TODO.)
+      size — currently unbounded per-IP. With the L2a league an upload of a C++ bot is a compile of up to a
+      minute on the L2a machine, and compiles wait their turn with matches: a stream of uploads holds up the
+      league. (CSRF is partly blunted by `SameSite`, but a token is still TODO.)
 - [ ] Email provider + **magic-link** sign-up with a verified identity (replace the spoofable dev
       email-only auth); Postgres as the prod DB.
 - [ ] **Targets** set for activation / retention / ranking quality / reliability, and instrumented.

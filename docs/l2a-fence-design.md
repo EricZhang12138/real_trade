@@ -203,7 +203,8 @@ as programs, in turn fenced and not. Seven runs each, over two sittings:
 - **The Mac has no fence.** It runs our own bots only.
 - **Without a message cap one seat can stall a match:** 70 ms behind, measured by the review of step 1 on the
   Mac. The engine's own default is still no cap, for our demos and tests. The league's match program always
-  sets one ([league design](l2a-league-design.md), D-G6).
+  sets one, and since the second review what is over the cap is not read at all
+  ([league design](l2a-league-design.md), D-G6).
 - **Emptying its region's pages** makes the engine's next look at them wait for the kernel. Inside the fence it
   is refused (see Result, part 2). Its effect on timing without the fence was not measured.
 - **The system-call list was fixed with our own bots.** A player's bot that uses a part of the C++ library ours
@@ -253,5 +254,6 @@ from shared memory read for use as an address or a bound, the Mac's handles trie
 | The design note listed two tests that did not exist, and said the race's forked bots close what is not theirs. | The race's bots are programs of their own now (part 2), where both are tested. |
 | `--seed` with a negative number silently drew a fresh seed; a check on seals could not fail. | Fixed. |
 
-Not reviewed independently yet: part 2. That review comes with the compile step and the league
-([league design](l2a-league-design.md), Reviewed).
+Part 2 was reviewed together with the compile step and the league, on the Jetson: see
+[league design](l2a-league-design.md), Reviewed. It found no way out of the fence. What it did find, a flood
+that put the whole match behind, was in the engine's message cap, and is fixed there.

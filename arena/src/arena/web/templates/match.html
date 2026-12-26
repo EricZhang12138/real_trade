@@ -2,6 +2,8 @@
 <h1>Match #{{ m.id }}</h1>
 <p class="mono" style="color:var(--muted)">league {{ m.league }}{% if m.runtime %} ({{ m.runtime }}){% endif %}{% if m.data_level %} · data level {{ m.data_level }}{% endif %} · seed {{ m.seed }} · {{ m.steps }} steps · final fair {{ m.final_fair }} ·
  <a href="/match/{{ m.id }}/log/preview">preview log</a> · <a href="/match/{{ m.id }}/log">download log</a></p>
+{% if m.status == "failed" %}<div class="err">This match was not played: {{ m.note }}. Nobody was rated.</div>
+{% elif m.note %}<div class="err">Note: {{ m.note }}.</div>{% endif %}
 {% if chart %}
 <svg width="100%" viewBox="0 0 {{ chart.w }} {{ chart.h }}"
      style="background:var(--panel);border:1px solid var(--border);border-radius:8px">

@@ -31,15 +31,27 @@
  {% endif %}
 {% endif %}
 
+{% if kinds|length > 1 %}
+<p style="font-size:13px">
+ {% if kind == "cpp" %}<a href="/upload?kind=py">Python strategy (L0, L1)</a> · <b>C++ bot (L2a, real time)</b>
+ {% else %}<b>Python strategy (L0, L1)</b> · <a href="/upload?kind=cpp">C++ bot (L2a, real time)</a>{% endif %}</p>
+{% endif %}
+{% if kind == "cpp" %}
+<p style="color:var(--muted);font-size:13px">
+ A C++ bot is one file that defines <span class="mono">class Bot : public tp::L2aBot</span>. We compile it and
+ run it as a program of its own: one thread, no files, no network, and what it prints goes nowhere. It is told
+ the feed and the answers to its own orders, nothing else.</p>
+{% endif %}
 <form method="post" action="/upload">
+ <input type="hidden" name="kind" value="{{ kind }}">
  <p>Name<br><input name="name" required value="{{ name }}"></p>
  <p>Code<br><textarea name="code" required>{{ code }}</textarea></p>
  <p style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
   <label style="font-size:13px;color:var(--muted)">Backtest matches
    <input type="number" name="matches" value="5" min="1" max="20" style="width:64px;display:inline-block">
   </label>
-  <button type="submit" formaction="/backtest" style="background:var(--accent-2)">Backtest</button>
-  <button type="submit">Validate &amp; upload</button>
+  {% if kind != "cpp" %}<button type="submit" formaction="/backtest" style="background:var(--accent-2)">Backtest</button>{% endif %}
+  <button type="submit">{% if kind == "cpp" %}Compile &amp; upload{% else %}Validate &amp; upload{% endif %}</button>
  </p>
 </form>
 {% endblock %}

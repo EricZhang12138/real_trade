@@ -294,7 +294,7 @@ const SPEC={
    badges:{Clock:"virtual ns",Ordering:"(ts, seq) arrival",Transport:"event queue",
      Determinism:"seed → golden ✅",Fairness:"✅ metered + shuffled",Language:"Python"} },
 
- L2a:{ name:"L2a · You host", col:"--l2a", status:"✓ BUILT · isolation pending",
+ L2a:{ name:"L2a · You host", col:"--l2a", status:"✓ BUILT · bots fenced · cores not isolated yet",
    intro:"Real wall-clock on real silicon (Jetson, one pinned core each). Reproduced by tape, not seed.",
    diff:"Real wall-clock on real silicon: a bot per pinned CPU core racing over lock-free shared-memory ring buffers, with the ARM hardware timer stamping arrival — fastest real tick-to-trade wins on equal hardware.",
    design:"Measure true latency without software bias, then reproduce it: a watcher core that does nothing but timestamp orders as they appear, true ties settled 50/50, and — since real time can't be re-run — the TAPE of every (ts,seq,msg) replays to an identical hash.",
@@ -312,10 +312,10 @@ const SPEC={
      win:`Speed here is <b>real</b> and earned on equal hardware. Not seed-reproducible — instead every <code>(ts, seq, msg)</code> is taped, and replaying the tape re-derives the exact match (identical hash).`},
    part:{kind:"chips", title:"C++ bots · pinned cores", house:"house · 6 bots",
      chips:["core 1","core 2","core 3"],
-     tip:"L2aBot SDK processes, each pinned to its own CPU core on cluster 0 of the Jetson Orin Nano. They busy-poll the feed and talk in 64-byte wire messages. The six house bots (one market maker, 3 noise traders, 2 informed traders) join the same way, each with its own ring buffers. They are not racing anyone, so they rest while the feed is quiet instead of holding a core."},
+     tip:"L2aBot SDK processes, each pinned to its own CPU core on cluster 0 of the Jetson Orin Nano. They busy-poll the feed and talk in 64-byte wire messages. A player's bot is a program of its own inside a fence: it is handed the feed, which it cannot write, and its own ring buffers, and nothing else. It stays on its one core, sees no files and no network, and may make only a short list of system calls. The six house bots (one market maker, 3 noise traders, 2 informed traders) join the same way, each with its own ring buffers. They are not racing anyone, so they rest while the feed is quiet instead of holding a core."},
    nodes:[
      {y:84,h:106,kind:"tier",label:"Order ring buffers (shm)",lanes:["bot A ▶","bot B ▶","bot C ▶"],
-      tip:"One lock-free SPSC ring buffer per bot in shared memory. One-way hop ≈ 192 ns — no kernel on the hot path."},
+      tip:"One lock-free SPSC ring buffer per bot in shared memory. One-way hop ≈ 192 ns — no kernel on the hot path. A bot can write anything into its own buffer, so the engine keeps the buffer's size and its own counter in its own memory: nothing written there can move the engine off the buffer."},
      {y:206,h:44,kind:"tier",label:"⏱ Watcher",sub:"stamps each order as it appears",tip:"One thread that only looks: it checks every ring buffer, reads the ARM hardware timer (32 ns steps) the moment an order appears, and puts it in the queue. It never stops to match anything, so orders that arrive close together don't get mixed up. Only two orders seen in the same quick pass are a true tie, and those are settled 50/50."},
      {y:266,h:44,kind:"tier",label:"Single ordered queue",sub:"orders + ticks, earliest first",tip:"The one queue that decides everything: orders and ticks in the order the watcher saw them. A second thread takes them out one at a time, feeds the match core, and sends the acks and market data. However long that takes, the order is already fixed."},
      {y:326,h:106,kind:"tier",label:"Ack ring buffers (shm)",lanes:["◀ bot A","◀ bot B","◀ bot C"],

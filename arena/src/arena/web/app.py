@@ -14,8 +14,8 @@ from sqlalchemy import func
 from starlette.middleware.sessions import SessionMiddleware
 
 from .. import backtest, review, scheduler, validation
-from ..config import (ADMIN_EMAILS, DATA_LEVELS, DEFAULT_LEAGUE, IS_PROD, LEAGUES, SANDBOX_BACKEND,
-                      SESSION_SECRET, STEP_TIMEOUT_S, check_prod_config)
+from ..config import (ADMIN_EMAILS, DATA_LEVELS, DEFAULT_LEAGUE, IS_PROD, KINDS, LEAGUES, SANDBOX_BACKEND,
+                      SESSION_SECRET, STEP_TIMEOUT_S, check_prod_config, leagues_of)
 from ..db import get_session, init_db
 from ..models import ACTIVE, RETIRED, VALIDATED, Match, Participant, Rating, Strategy, User
 from ..sandbox import get_sandbox
@@ -54,6 +54,17 @@ class MyStrategy(Strategy):
         self.limit(Side.BUY,  ref - 25, 5)
         self.limit(Side.SELL, ref + 25, 5)
 """
+
+
+# What a player hands in for the L2a league: the engine's own example.
+_EXAMPLE_CPP_FILE = BASE.parents[3] / "engine" / "examples" / "l2a_example_bot.cpp"
+EXAMPLE_CPP = _EXAMPLE_CPP_FILE.read_text() if _EXAMPLE_CPP_FILE.exists() else \
+    '#include "tp/l2a_sdk.hpp"\n\nclass Bot : public tp::L2aBot {\nprotected:\n' \
+    '    void on_tick(const tp::TickMd& t) override {}\n};\n'
+
+
+def _kind(kind: str) -> str:
+    return kind if kind in KINDS else "py"
 
 
 def get_db():
@@ -149,48 +160,56 @@ def logout(request: Request):
     return RedirectResponse("/leaderboard", status_code=303)
 
 
-@app.get("/upload", response_class=HTMLResponse)
-def upload_form(request: Request, db=Depends(get_db)):
-    if not current_user(request, db):
-        return RedirectResponse("/login", status_code=303)
+def _upload_page(request, db, kind, name, code, error="", result=None):
     return templates.TemplateResponse(
         request, "upload.html",
-        _ctx(request, db, name="my-strategy", code=EXAMPLE_CODE, error="", result=None))
+        _ctx(request, db, name=name, code=code, error=error, result=result, kind=kind, kinds=KINDS))
+
+
+@app.get("/upload", response_class=HTMLResponse)
+def upload_form(request: Request, kind: str = "py", db=Depends(get_db)):
+    if not current_user(request, db):
+        return RedirectResponse("/login", status_code=303)
+    kind = _kind(kind)
+    return _upload_page(request, db, kind, "my-bot" if kind == "cpp" else "my-strategy",
+                        EXAMPLE_CPP if kind == "cpp" else EXAMPLE_CODE)
 
 
 @app.post("/backtest", response_class=HTMLResponse)
 def backtest_route(request: Request, name: str = Form(...), code: str = Form(...),
-                   matches: int = Form(default=5), db=Depends(get_db)):
+                   matches: int = Form(default=5), kind: str = Form(default="py"), db=Depends(get_db)):
     if not current_user(request, db):
         return RedirectResponse("/login", status_code=303)
+    if _kind(kind) == "cpp":
+        # A real-time match cannot be played here: it needs the L2a machine and its cores.
+        return _upload_page(request, db, "cpp", name, code,
+                            error="There is no backtest for a C++ bot. Run it against the house bots "
+                                  "on your own machine with the engine's l2_market.")
     k = max(1, min(20, matches))                      # bound the per-request work
     sb = get_sandbox(SANDBOX_BACKEND, step_timeout=STEP_TIMEOUT_S)
     ok, reason = validation.validate_code(code, sb)   # clean error before the long run
     if not ok:
-        return templates.TemplateResponse(
-            request, "upload.html",
-            _ctx(request, db, name=name, code=code, error=f"Cannot backtest: {reason}", result=None))
+        return _upload_page(request, db, "py", name, code, error=f"Cannot backtest: {reason}")
     result = backtest.backtest_code(code, seeds=k, steps=BACKTEST_STEPS, sandbox=sb)
-    return templates.TemplateResponse(
-        request, "upload.html", _ctx(request, db, name=name, code=code, error="", result=result))
+    return _upload_page(request, db, "py", name, code, result=result)
 
 
 @app.post("/upload")
-def upload(request: Request, name: str = Form(...), code: str = Form(...), db=Depends(get_db)):
+def upload(request: Request, name: str = Form(...), code: str = Form(...),
+           kind: str = Form(default="py"), db=Depends(get_db)):
     user = current_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=303)
-    ok, reason = validation.validate_code(code, get_sandbox(SANDBOX_BACKEND))
+    kind = _kind(kind)
+    ok, reason = validation.validate_strategy(code, kind, get_sandbox(SANDBOX_BACKEND))
     if not ok:
-        return templates.TemplateResponse(
-            request, "upload.html",
-            _ctx(request, db, name=name, code=code, error=f"Rejected: {reason}", result=None))
+        return _upload_page(request, db, kind, name, code, error=f"Rejected: {reason}")
     # Validation only proves the code runs safely; it does NOT start competing.
     # The owner promotes it to ACTIVE from /mine when they're ready.
-    st = Strategy(owner_id=user.id, name=name, code=code, status=VALIDATED)
+    st = Strategy(owner_id=user.id, name=name, code=code, kind=kind, status=VALIDATED)
     db.add(st)
     db.flush()
-    for lg in LEAGUES:   # one rating per league — tiers never share a board
+    for lg in leagues_of(kind):   # one rating per league it can play in: tiers never share a board
         db.add(Rating(strategy_id=st.id, league=lg, rating=1000.0))
     db.commit()
     return RedirectResponse("/mine?msg=Validated+" + name + "+%E2%80%94+not+competing+yet", status_code=303)
@@ -219,11 +238,13 @@ def set_competing(sid: int, request: Request, db=Depends(get_db)):
         return RedirectResponse("/mine?msg=Only+a+validated+strategy+can+compete", status_code=303)
     # It was checked when it was uploaded. The rules, or a league's data level,
     # may have changed since: what would be refused today does not start competing.
-    ok, reason = validation.validate_code(st.code, get_sandbox(SANDBOX_BACKEND))
+    ok, reason = validation.validate_strategy(st.code, st.kind, get_sandbox(SANDBOX_BACKEND))
     if not ok:
-        return RedirectResponse("/mine?msg=" + quote_plus(f"{st.name} cannot compete: {reason}"), status_code=303)
-    # One active strategy per player (the collusion guard) — retire the current pick.
-    for s in db.query(Strategy).filter_by(owner_id=user.id, status=ACTIVE):
+        return RedirectResponse("/mine?msg=" + quote_plus(f"{st.name} cannot compete: {reason}"[:300]), status_code=303)
+    # One active strategy per player and kind (the collusion guard): retire the
+    # current pick of the same kind. A Python strategy and a C++ bot play in
+    # different leagues, so a player may have one of each competing.
+    for s in db.query(Strategy).filter_by(owner_id=user.id, status=ACTIVE, kind=st.kind):
         s.status = RETIRED
     st.status = ACTIVE
     db.commit()
@@ -237,7 +258,8 @@ def matches(request: Request, db=Depends(get_db)):
     for m in ms:
         parts = m.participants                       # ordered by rank; forces load in-session
         data.append({"id": m.id, "seed": m.seed, "status": m.status, "league": m.league,
-                     "n": len(parts), "winner": parts[0].name if parts else "-"})
+                     "n": len(parts),
+                     "winner": parts[0].name if parts else ("not played" if m.status == "failed" else "-")})
     return templates.TemplateResponse(request, "matches.html", _ctx(request, db, matches=data))
 
 
@@ -260,6 +282,11 @@ def run_round(request: Request, db=Depends(get_db)):
         raise HTTPException(403, "admin only")
     created = []
     for lg in LEAGUES:
+        if lg == "l2a":
+            # Real-time matches on the L2a machine, with the league's own length
+            # and seats. Each match draws its own seed over there.
+            created += scheduler.schedule_round(db, None, league=lg)
+            continue
         # No round seed given: the scheduler draws one at random, so nobody can
         # know a match's seed (and with it the hidden fair price) ahead of time.
         created += scheduler.schedule_round(db, get_sandbox(SANDBOX_BACKEND),
@@ -312,12 +339,13 @@ def match_detail(mid: int, request: Request, db=Depends(get_db)):
             return f"forfeited: {p.cheat}"
         if p.errors:
             return f"raised on {p.errors} callback{'s' if p.errors != 1 else ''}: {p.error}"
-        return ""
+        return p.error                               # an L2a seat: what went wrong for its bot, if anything
     parts_data = [{"rank": p.rank, "name": p.name, "position": p.position, "pnl": p.pnl,
                    "note": _note(p)}
                   for p in parts]
     info = {"id": m.id, "seed": m.seed, "final_fair": m.final_fair, "steps": m.steps,
-            "league": m.league, "runtime": m.runtime, "data_level": m.data_level}
+            "league": m.league, "runtime": m.runtime, "data_level": m.data_level,
+            "status": m.status, "note": m.note}
     return templates.TemplateResponse(
         request, "match.html", _ctx(request, db, m=info, parts=parts_data, chart=chart))
 

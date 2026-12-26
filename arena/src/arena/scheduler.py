@@ -12,9 +12,10 @@ import secrets
 
 from tradingplayground import L1Config, default_config
 
-from . import scoring, validation
+from . import l2a, scoring, validation
 from .config import (DATA_LEVEL, DATA_LEVELS, DEFAULT_LEAGUE, L1_FEED_NS, L1_HOUSE_COST_NS,
-                     L1_TICK_NS, LEAGUES, LOGS_DIR, MATCH_STEPS, NS_PER_C_CALL, NS_PER_OPCODE,
+                     L1_TICK_NS, L2A_BOT_CORES, L2A_FENCE, L2A_PLAYERS_PER_MATCH, L2A_TICKS, LEAGUE_KIND, LEAGUES,
+                     LOGS_DIR, MATCH_STEPS, NS_PER_C_CALL, NS_PER_OPCODE,
                      PLAYERS_PER_MATCH, RECENT_TRADES_K, STEP_BUDGET_MS,
                      STRATEGIES_DIR)
 from .models import ACTIVE, Match, Participant, Strategy
@@ -113,6 +114,62 @@ def run_and_store(session, sandbox, group, match_seed, steps, league=DEFAULT_LEA
     return m
 
 
+def run_l2a_and_store(session, group, idx):
+    """One real-time match of C++ bots, played on the L2a machine
+    (docs/l2a-league-design.md). Its seed is drawn there: the arena learns it
+    with the result. A match that could not be played (a bot that does not
+    compile, a machine that does not answer) is stored as failed and rates
+    nobody."""
+    m = Match(seed=0, steps=L2A_TICKS, league="l2a", status="running", data_level=DATA_LEVELS["l2a"])
+    session.add(m)
+    session.flush()
+    names = [f"{st.name} (#{st.id})" for st in group]
+    # Equal bots do not get equal cores, so who sits on which one moves on by
+    # one with every match of the round.
+    turn = idx % len(L2A_BOT_CORES) if L2A_BOT_CORES else 0
+    cores = (L2A_BOT_CORES[turn:] + L2A_BOT_CORES[:turn])[:len(group)]
+    try:
+        r, log = l2a.run_match(list(zip(names, (st.code for st in group))), m.data_level, cores)
+    except Exception as e:                       # the machine could not be reached, or took too long
+        r, log = {"ok": False, "error": str(e)}, b""
+    if r.get("ok") and L2A_FENCE and not r.get("fenced"):
+        r = {"ok": False, "error": "the match was played without the fence"}
+    if r.get("ok") and r.get("stream_stalls"):
+        # The thread that decides who was first had to wait: the order of
+        # arrival cannot be trusted for this match.
+        r = {"ok": False, "error": "the engine fell behind, so who was first cannot be trusted"}
+    if not r.get("ok"):
+        bad = [c["name"] for c in r.get("compile", []) if not c.get("ok")]
+        m.status = "failed"
+        m.note = (str(r.get("error", "the match could not be trusted")) + (": " + ", ".join(bad) if bad else ""))[:200]
+        session.commit()
+        return m
+
+    log_path = LOGS_DIR / f"match_{m.id}.jsonl"
+    log_path.write_bytes(log)
+    res = l2a.as_result(r)
+    house = r["house_bots"]
+    m.seed = r["seed"]
+    m.final_fair = res.final_fair
+    m.log_hash = str(res.log_hash)
+    m.log_path = str(log_path)
+    m.status = "done"
+    if not r.get("house_kept_up", True):
+        m.note = "the house bots could not send their orders in time: the machine was too busy"
+    told = {o["seat"]: o for o in r["outcomes"]}
+    for o in res.outcomes:
+        st = group[o.id - house] if o.id >= house else None
+        session.add(Participant(
+            match_id=m.id, strategy_id=(st.id if st else None),
+            name=(names[o.id - house] if st else o.name),
+            seat=o.id, position=o.position, cash=o.cash, pnl=o.pnl, rank=o.rank,
+            maker_volume=o.maker_volume, spread_earned=o.spread_earned,
+            error=(l2a.seat_note(told[o.id])[:200] if st else "")))
+    scoring.apply_match(session, group, res, house, league="l2a")
+    session.commit()
+    return m
+
+
 def schedule_round(session, sandbox, round_seed=None, players_per_match=None, repeats=1, steps=None,
                    league=DEFAULT_LEAGUE):
     """Run one round. Leave ``round_seed`` out for a real round: it is then drawn
@@ -125,12 +182,14 @@ def schedule_round(session, sandbox, round_seed=None, players_per_match=None, re
                            f"({platform.python_version()}); leagues here: {', '.join(LEAGUES)}")
     if round_seed is None:
         round_seed = secrets.randbits(62)
-    players_per_match = players_per_match or PLAYERS_PER_MATCH
+    players_per_match = players_per_match or (L2A_PLAYERS_PER_MATCH if league == "l2a" else PLAYERS_PER_MATCH)
     steps = steps or MATCH_STEPS
-    strats = session.query(Strategy).filter_by(status=ACTIVE).all()
-    # Uploads are checked on the way in. This catches code stored before a rule
-    # was added: what the arena would refuse today does not compete today.
-    strats = [st for st in strats if validation.check_source(st.code)[0]]
+    # A league plays what it was made for: Python strategies, or C++ bots.
+    strats = session.query(Strategy).filter_by(status=ACTIVE, kind=LEAGUE_KIND[league]).all()
+    if LEAGUE_KIND[league] == "py":
+        # Uploads are checked on the way in. This catches code stored before a rule
+        # was added: what the arena would refuse today does not compete today.
+        strats = [st for st in strats if validation.check_source(st.code)[0]]
     if not strats:
         return []
 
@@ -142,6 +201,10 @@ def schedule_round(session, sandbox, round_seed=None, players_per_match=None, re
         for i in range(0, len(order), players_per_match):
             group = order[i:i + players_per_match]
             if not group:
+                continue
+            if league == "l2a":                   # no seed from here: the match draws its own
+                created.append(run_l2a_and_store(session, group, idx))
+                idx += 1
                 continue
             match_seed = match_seed_for(round_seed, idx)
             idx += 1

@@ -90,6 +90,19 @@ past-match logs from **Datasets** (per-match or a `.tar.gz` bundle).
 `TP_STEPS` · `TP_RECENT_TRADES_K` · `TP_DATA_LEVEL` (1, 2 or 3; `TP_DATA_LEVEL_L1M` for one league).
 Data lands in `arena/arena_data/`.
 
+**The L2a league** (real-time matches between C++ bots) exists only where the arena is told how to reach the
+machine that plays them. Build the engine there, then give the arena the command that runs
+`engine/tools/l2a_host.py` on it ([design and settings](docs/l2a-league-design.md)):
+
+```sh
+# the L2a machine is another one (the Jetson): copy engine/ there, build it, and point the arena at it
+ssh user@jetson 'cd tp/engine && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j6'
+export TP_L2A_CMD="ssh user@jetson python3 tp/engine/tools/l2a_host.py"
+export TP_L2A_BOT_CORES=1,2,3 TP_L2A_WATCH_CORE=0 TP_L2A_MATCH_CORE=4
+# or this machine, for our own bots only where it has no fence (a Mac):
+export TP_L2A_CMD="python3 $PWD/engine/tools/l2a_host.py" TP_L2A_FENCE=off
+```
+
 **Tests:**
 ```sh
 PYTHONPATH=arena/src .venv/bin/python arena/tests/test_parity.py   # in-process == sandboxed (bit-for-bit)
