@@ -9,7 +9,8 @@
 // declared delay — the acceptance gate is that the faster tick-to-trade wins
 // the pick-offs, and that the recorded tape replays bit-identical.
 //
-// Usage: l2a_race [--ticks N] [--interval-ns N] [--seed S]
+// Usage: l2a_race [--ticks N] [--interval-ns N]
+//                 [--seed S]             for a run that has to repeat; otherwise a fresh one is drawn
 //                 [--quoter-delay-ns N] [--s1-delay-ns N] [--s2-delay-ns N]
 //                 [--cores watcher,quoter,s1,s2[,matcher]]
 //                 [--data-level 1|2|3]   what of the book is on the feed (default 2);
@@ -114,7 +115,14 @@ int main(int argc, char** argv) {
     const std::int64_t ticks =
         std::max<std::int64_t>(1, arg_i64(argc, argv, "--ticks", 2'000));
     const std::int64_t interval = arg_i64(argc, argv, "--interval-ns", 500'000);
-    const std::uint64_t seed = static_cast<std::uint64_t>(arg_i64(argc, argv, "--seed", 42));
+    // Whoever has the seed can work out the hidden price, and a command line can
+    // be read by every program on the machine. So a match draws its own seed
+    // unless a run has to repeat; it is printed below, when the match is over.
+    bool seed_given = false;
+    for (int i = 1; i + 1 < argc; ++i) seed_given = seed_given || std::strcmp(argv[i], "--seed") == 0;
+    const std::uint64_t seed = seed_given ? static_cast<std::uint64_t>(arg_i64(argc, argv, "--seed", 0)) : tp::fresh_seed();
+    if (seed_given)
+        std::fprintf(stderr, "note    : --seed is on the command line, where every program on this machine can read it\n");
     const std::int64_t d_quoter = arg_i64(argc, argv, "--quoter-delay-ns", 100'000);
     const std::int64_t d_s1 = arg_i64(argc, argv, "--s1-delay-ns", 0);
     const std::int64_t d_s2 = arg_i64(argc, argv, "--s2-delay-ns", 20'000);
@@ -127,7 +135,6 @@ int main(int argc, char** argv) {
     cfg.position_limit = 1'000'000;  // the race, not risk management, is under test
     cfg.data_level = static_cast<int>(tp::clamp_i(arg_i64(argc, argv, "--data-level", cfg.data_level), 1, 3));
     tp::L2aConfig l2;
-    l2.shm_prefix = "/tp_race";
     l2.tick_interval_ns = interval;
     l2.num_ticks = ticks;
     l2.drain_ns = 10'000'000;
@@ -152,10 +159,10 @@ int main(int argc, char** argv) {
             if (cores[i + 1] >= 0) tp::pin_this_thread(cores[i + 1]);
             if (i == 0) {
                 Quoter q(cfg, delays[0]);
-                if (q.connect(l2, 0)) q.run();
+                if (q.connect(eng.handles(0), 0)) q.run();
             } else {
                 Sniper s(cfg, delays[i]);
-                if (s.connect(l2, i)) s.run();
+                if (s.connect(eng.handles(i), i)) s.run();
             }
             _exit(0);
         }

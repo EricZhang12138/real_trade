@@ -14,10 +14,18 @@
 
 namespace tp {
 
+// What a bot is handed to join a match: two handles (file descriptors) and
+// nothing else (docs/l2a-fence-design.md, D-F8). The regions have no names, and
+// a bot learns their sizes from the handles. Which seat it has is the engine's
+// business: the handle is the seat.
+struct L2aHandles {
+    int feed = -1;   // the market data. It can be read, never written.
+    int own = -1;    // this seat's region: the order ring it writes, the answer ring it reads
+};
+
 // Real-time knobs for L2a. Market model, risk limits and fees still come from
-// MatchConfig; this governs timing, transport sizing and shm naming. The
-// config is the shared contract: participants compute region names and sizes
-// from the same values the sequencer used to create them.
+// MatchConfig; this governs timing and transport sizing. Only the engine needs
+// it: a participant is handed L2aHandles.
 struct L2aConfig {
     std::int64_t tick_interval_ns = 1'000'000;  // real wall-clock between market ticks
     std::int64_t num_ticks = 1'000;             // match length in ticks
@@ -27,7 +35,6 @@ struct L2aConfig {
     std::size_t  md_capacity = 1u << 20;        // broadcast log slots for the whole match
     std::size_t  stream_cap = 1u << 16;         // stamped messages waiting for the matcher (slots)
     int          watch_core = -1;               // CPU core for the watcher thread (-1 = not pinned)
-    std::string  shm_prefix = "/tp_l2a";        // regions: <prefix>_md, <prefix>_p<i>
 
     // The most messages one participant may send per second of the engine's
     // clock. The excess is refused (reject reason 3) and never reaches the core,
@@ -40,9 +47,6 @@ struct L2aConfig {
     // says how big the log has to be, and an engine with a smaller one is not
     // valid: it fails before the match, not in the middle of it.
     int          max_msgs_per_sec = 0;
-
-    std::string md_name() const { return shm_prefix + "_md"; }
-    std::string participant_name(int i) const { return shm_prefix + "_p" + std::to_string(i); }
 
     // Feed log slots after which the log cannot fill, or 0 if there is no cap
     // to bound it. Every tick is one record and the end one more. A message that
@@ -72,16 +76,25 @@ struct L2aConfig {
 //
 // Nothing blocks on a participant: full ack rings drop acks, the broadcast log
 // never waits for readers, and an idle ring costs one cache-line peek per pass.
+// Nor can a participant reach the engine through the region it shares with it:
+// the engine keeps every size and its own counters in its own memory, and
+// checks what it reads from there (tp/spsc_ring.hpp).
 // Two messages seen in the same pass (tens of ns) are a true tie; each pass
 // starts at a random ring in a random direction so ties are pairwise 50/50 —
 // plain rotation is not (see watch()).
 class L2aEngine : private L2Sink {
 public:
-    // Creates the shm regions; participants may attach as soon as this
-    // returns. The engine is the owner — regions unlink when it destructs.
+    // Creates the shm regions; participants may join as soon as this returns.
     L2aEngine(MatchConfig cfg, L2aConfig l2, std::vector<std::string> names);
 
     bool valid() const { return valid_; }  // shm creation succeeded
+
+    // What to hand to the bot in seat `p`. The handles stay the engine's: they
+    // close when it destructs. They do not pass to a program started from this
+    // one unless the launcher passes them on.
+    L2aHandles handles(int p) const {
+        return {md_region_.handle(), p_regions_[static_cast<std::size_t>(p)].handle()};
+    }
 
     // MD events dropped because the broadcast log filled (its last slot is
     // reserved for End-of-match, which is therefore always delivered). Any
@@ -96,6 +109,11 @@ public:
     std::uint64_t stream_stalls() const { return stream_stalls_; }
     // Messages of one participant refused for being over max_msgs_per_sec.
     std::uint64_t rate_dropped(int p) const { return refused_[static_cast<std::size_t>(p)]; }
+    // Times a counter in participant p's region could not be true: it wrote
+    // where only the ring's own code should. Read after run().
+    std::uint64_t ring_faults(int p) const {
+        return in_[static_cast<std::size_t>(p)].faults() + ack_[static_cast<std::size_t>(p)].faults();
+    }
 
     // Run the match in real time, on the calling thread plus the watcher thread
     // it starts. Records the canonical log (hashable tape)
@@ -131,12 +149,12 @@ private:
     std::vector<std::uint64_t> refused_;     // watcher's, one per participant; read after run()
 };
 
-// Participant-side transport: attach to the regions the sequencer created,
-// poll the feed and private acks, send orders. The D4 SDK wraps this; tests
-// use it directly. Cheap value type; one per participant process/thread.
+// Participant-side transport: map the two regions it was handed, poll the feed
+// and private acks, send orders. The D4 SDK wraps this; tests use it directly.
+// One per participant process/thread.
 class L2aClient {
 public:
-    static L2aClient connect(const L2aConfig& l2, int participant);
+    static L2aClient connect(L2aHandles h);
 
     bool valid() const { return valid_; }
     bool send(const OrderWire& w) { return orders_.try_push(w); }

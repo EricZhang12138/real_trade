@@ -51,15 +51,15 @@ bool pin_self(int core) {
 #endif
 }
 
-// Child: open the region by name (the real cross-process path, not the
+// Child: map the region from its handle (the real cross-process path, not the
 // inherited mapping), echo pings back with a receive stamp, then drain the
 // throughput stream until the sentinel.
-int run_echoer(const char* shm_name, std::size_t bytes, std::size_t ba_off, int core) {
+int run_echoer(int handle, std::size_t ba_off, int core) {
     pin_self(core);
-    auto region = tp::ShmRegion::open(shm_name, bytes);
+    auto region = tp::ShmRegion::map(handle, /*writable=*/true);
     if (!region.valid()) return 1;
-    auto ab = tp::SpscRing<Msg>::attach(region.data());
-    auto ba = tp::SpscRing<Msg>::attach(static_cast<char*>(region.data()) + ba_off);
+    auto ab = tp::SpscRing<Msg>::attach(region.data(), ba_off);
+    auto ba = tp::SpscRing<Msg>::attach(static_cast<char*>(region.data()) + ba_off, region.size() - ba_off);
     if (!ab.valid() || !ba.valid()) return 1;
 
     Msg m{};
@@ -97,12 +97,11 @@ void report(const char* label, std::vector<std::int64_t>& ticks, const tp::HwClo
 int main(int argc, char** argv) {
     const int core_a = argc > 2 ? std::atoi(argv[1]) : 2;
     const int core_b = argc > 2 ? std::atoi(argv[2]) : 3;
-    const char* kName = "/tp_bench_ring";
 
     // One region, both rings: [AB ring][BA ring], each offset cache-aligned.
     const std::size_t ring_bytes =
         (tp::SpscRing<Msg>::bytes_for(kCap) + tp::kCacheLine - 1) & ~(tp::kCacheLine - 1);
-    auto region = tp::ShmRegion::create(kName, 2 * ring_bytes);
+    auto region = tp::ShmRegion::create(2 * ring_bytes, /*others_write=*/true);
     if (!region.valid()) {
         std::fprintf(stderr, "shm create failed\n");
         return 1;
@@ -115,13 +114,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "fork failed\n");
         return 1;
     }
-    if (child == 0) {
-        // The fork copied owner_ == true; disown so the child's exit (success
-        // OR failure) can never unlink the name out from under the parent. It
-        // then opens its own mapping by name — the real cross-process path.
-        region.disown();
-        return run_echoer(kName, 2 * ring_bytes, ring_bytes, core_b);
-    }
+    if (child == 0) return run_echoer(region.handle(), ring_bytes, core_b);
 
     const bool pinned = pin_self(core_a);
     tp::HwClock clk;

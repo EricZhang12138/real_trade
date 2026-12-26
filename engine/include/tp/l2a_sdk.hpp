@@ -255,8 +255,8 @@ private:
 // Tier L2a: the shm transport.
 class L2aBot : public BasicBot<L2aClient> {
 public:
-    bool connect(const L2aConfig& l2, int participant) {
-        adopt(L2aClient::connect(l2, participant), participant);
+    bool connect(L2aHandles h, int participant) {
+        adopt(L2aClient::connect(h), participant);
         return c_.valid();
     }
 };

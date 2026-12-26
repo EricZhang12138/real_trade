@@ -88,7 +88,14 @@ int main(int argc, char** argv) {
     const bool tcp = flag(argc, argv, "--tcp");
     const std::int64_t ticks = std::max<std::int64_t>(1, arg_i64(argc, argv, "--ticks", 2'000));
     const std::int64_t interval = arg_i64(argc, argv, "--interval-ns", 1'000'000);
-    const auto seed = static_cast<std::uint64_t>(arg_i64(argc, argv, "--seed", 42));
+    // Whoever has the seed can work out the hidden price, and a command line can
+    // be read by every program on the machine. So a match draws its own seed
+    // unless a run has to repeat; it is printed below, when the match is over.
+    bool seed_given = false;
+    for (int i = 1; i + 1 < argc; ++i) seed_given = seed_given || std::strcmp(argv[i], "--seed") == 0;
+    const std::uint64_t seed = seed_given ? static_cast<std::uint64_t>(arg_i64(argc, argv, "--seed", 0)) : tp::fresh_seed();
+    if (seed_given)
+        std::fprintf(stderr, "note    : --seed is on the command line, where every program on this machine can read it\n");
 
     tp::MatchConfig cfg = tp::default_config(seed);
     cfg.data_level = static_cast<int>(tp::clamp_i(arg_i64(argc, argv, "--data-level", cfg.data_level), 1, 3));
@@ -110,7 +117,6 @@ int main(int argc, char** argv) {
 
     if (!tcp) {
         tp::L2aConfig l2;
-        l2.shm_prefix = "/tp_market";
         l2.tick_interval_ns = interval;
         l2.num_ticks = ticks;
         l2.drain_ns = 10'000'000;
@@ -128,13 +134,13 @@ int main(int argc, char** argv) {
         if (!eng.valid()) { std::fprintf(stderr, "shm setup failed\n"); return 1; }
         for (int s = 0; s < house; ++s)
             bots.emplace_back([&, s] {
-                tp::run_house_seat<tp::L2aBot>(cfg, s, interval, [&](tp::L2aBot& b) { return b.connect(l2, s); },
+                tp::run_house_seat<tp::L2aBot>(cfg, s, interval, [&](tp::L2aBot& b) { return b.connect(eng.handles(s), s); },
                                                0, &stats[static_cast<std::size_t>(s)]);
             });
         if (with_player)
             bots.emplace_back([&] {
                 ExamplePlayer<tp::L2aBot> p(cfg.mu, 25, 4, 5);
-                if (p.connect(l2, house)) p.run();
+                if (p.connect(eng.handles(house), house)) p.run();
             });
         res = eng.run(&live_log, &tape);
         for (auto& t : bots) t.join();

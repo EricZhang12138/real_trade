@@ -17,18 +17,17 @@ public:
     explicit HeapRing(std::size_t capacity)
         : mem_(::operator new(SpscRing<T>::bytes_for(capacity), std::align_val_t{64})) {
         std::memset(mem_.get(), 0, SpscRing<T>::bytes_for(capacity));
-        producer_ = SpscRing<T>::create(mem_.get(), capacity);
+        SpscRing<T>::create(mem_.get(), capacity);
     }
-    static bool valid_capacity(std::size_t c) { return c >= 2 && (c & (c - 1)) == 0; }
+    static bool valid_capacity(std::size_t c) { return SpscRing<T>::valid_capacity(c); }
 
-    // Each end keeps its own cached counters, so each thread needs its own handle.
-    SpscRing<T> producer() const { return producer_; }
+    // Each end keeps its own counters, so each thread takes its own handle, once.
+    SpscRing<T> producer() const { return SpscRing<T>::attach(mem_.get()); }
     SpscRing<T> consumer() const { return SpscRing<T>::attach(mem_.get()); }
 
 private:
     struct Free { void operator()(void* p) const { ::operator delete(p, std::align_val_t{64}); } };
     std::unique_ptr<void, Free> mem_;
-    SpscRing<T> producer_;
 };
 
 } // namespace tp

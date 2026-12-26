@@ -91,6 +91,12 @@ struct MatchConfig {
 
 MatchConfig default_config(std::uint64_t seed);
 
+// A match seed nobody chose: 62 random bits from the operating system, as the
+// arena draws them. Whoever has a match's seed can work out its hidden price,
+// so a real-time match draws its seed inside the program that runs it and
+// shows it only when the match is over (docs/l2a-fence-design.md, D-F9).
+std::uint64_t fresh_seed();
+
 // Safe ceilings for the knobs that sit outside the px/qty validation envelope
 // but still feed int64 outcome math. Applied by clamp_config() at MatchCore
 // construction (the one choke point every tier passes through), so a config
