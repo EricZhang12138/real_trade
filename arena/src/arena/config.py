@@ -1,6 +1,7 @@
 """Arena settings (env-overridable). Dev defaults run entirely on this box."""
 import os
 import pathlib
+import shlex
 import sys
 
 # Deploy mode. Dev defaults are convenient but NOT safe for a public host; set
@@ -43,6 +44,9 @@ def check_prod_config():
     if SANDBOX_BACKEND != "gvisor":
         problems.append("TP_SANDBOX must be 'gvisor' (the subprocess sandbox is NOT an "
                         "isolation boundary for untrusted code)")
+    if L2A_CMD and not L2A_FENCE:
+        problems.append("TP_L2A_FENCE must not be 'off' (without the fence a player's C++ bot "
+                        "is compiled and run with nothing around it)")
     if problems:
         raise RuntimeError("refusing to start with TP_ENV=prod — unsafe config:\n  - "
                            + "\n  - ".join(problems))
@@ -71,8 +75,51 @@ RECENT_TRADES_K = int(os.environ.get("TP_RECENT_TRADES_K", "10"))  # steps of tr
 # problem. So on an older Python there is no metered league at all
 # (docs/sandbox-metering-design.md, D-S9). The sandbox must run the same Python.
 METERED_LEAGUE_OK = sys.version_info >= (3, 12)
-LEAGUES = ("l0", "l1m") if METERED_LEAGUE_OK else ("l0",)
+
+# The L2a league (docs/l2a-league-design.md): real-time matches between C++
+# bots, on a machine set up for it. It exists only where it is switched on, by
+# giving the command that reaches engine/tools/l2a_host.py on that machine:
+#   TP_L2A_CMD="python3 /srv/tp/engine/tools/l2a_host.py"              this machine
+#   TP_L2A_CMD="ssh tp@jetson python3 tp/engine/tools/l2a_host.py"     another one
+# A bot's source goes there on stdin. A match's seed is drawn there and comes
+# back only with the result: the arena never holds the seed of a running match.
+L2A_CMD = shlex.split(os.environ.get("TP_L2A_CMD", ""))
+# Bots are compiled and run inside the fence (docs/l2a-fence-design.md). "off"
+# is for our own bots on a machine that has no fence, a Mac; prod refuses it.
+L2A_FENCE = os.environ.get("TP_L2A_FENCE", "on").strip().lower() not in ("off", "0", "no", "false")
+L2A_TICKS = int(os.environ.get("TP_L2A_TICKS", "20000"))            # match length in ticks
+L2A_TICK_NS = int(os.environ.get("TP_L2A_TICK_NS", "1000000"))      # real time between two ticks
+# The most messages one seat may send a second, house bots included. It has to
+# leave the house market maker room: about 6,000 a second at 1 ms ticks.
+L2A_MAX_MSGS_PER_SEC = int(os.environ.get("TP_L2A_MAX_MSGS_PER_SEC", "10000"))
+
+
+def _cores(name):
+    return [int(c) for c in os.environ.get(name, "").split(",") if c.strip()]
+
+
+def _core(name):
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw else None
+
+
+# One core per player. Equal bots do not get equal cores (core 3 beats core 2
+# about 55 to 45 on the Jetson), so the players of a round rotate through them.
+L2A_BOT_CORES = _cores("TP_L2A_BOT_CORES")
+L2A_WATCH_CORE = _core("TP_L2A_WATCH_CORE")       # the thread that decides who was first
+L2A_MATCH_CORE = _core("TP_L2A_MATCH_CORE")       # the thread that matches; it may be a slower core
+L2A_PLAYERS_PER_MATCH = int(os.environ.get("TP_L2A_PLAYERS_PER_MATCH", str(len(L2A_BOT_CORES) or 2)))
+
+LEAGUES = (("l0", "l1m") if METERED_LEAGUE_OK else ("l0",)) + (("l2a",) if L2A_CMD else ())
 DEFAULT_LEAGUE = "l0"
+# What a league's players hand in: a Python strategy, or the C++ source of a
+# bot. One of each may compete per player.
+LEAGUE_KIND = {"l0": "py", "l1m": "py", "l2a": "cpp"}
+KINDS = ("py", "cpp") if L2A_CMD else ("py",)
+
+
+def leagues_of(kind):
+    return tuple(lg for lg in LEAGUES if LEAGUE_KIND[lg] == kind)
 
 
 # How much of the book players are shown (docs/data-levels-design.md): 1 = the
@@ -94,13 +141,13 @@ def _unknown_level_settings(names):
     """Settings that look like a league's data level but name no league
     (TP_DATA_LEVEL_L1 for TP_DATA_LEVEL_L1M). The metered league counts as known
     on every Python, also where it cannot run."""
-    known = {"TP_DATA_LEVEL_L0", "TP_DATA_LEVEL_L1M"}
+    known = {"TP_DATA_LEVEL_L0", "TP_DATA_LEVEL_L1M", "TP_DATA_LEVEL_L2A"}
     return sorted(n for n in names if n.startswith("TP_DATA_LEVEL_") and n not in known)
 
 
 if _unknown_level_settings(os.environ):
     raise RuntimeError("no such league: " + ", ".join(_unknown_level_settings(os.environ))
-                       + " (the leagues are L0 and L1M)")
+                       + " (the leagues are L0, L1M and L2A)")
 DATA_LEVEL = _data_level("TP_DATA_LEVEL", 2)
 DATA_LEVELS = {lg: _data_level(f"TP_DATA_LEVEL_{lg.upper()}", DATA_LEVEL) for lg in LEAGUES}
 

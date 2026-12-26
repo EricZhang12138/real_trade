@@ -3,7 +3,7 @@ scheduling rounds, print the leaderboard. Run:
     PYTHONPATH=arena/src python -m arena.seed_demo
 """
 from . import scheduler, validation
-from .config import LEAGUES, SANDBOX_BACKEND
+from .config import LEAGUES, SANDBOX_BACKEND, leagues_of
 from .db import get_session, init_db
 from .models import ACTIVE, RETIRED, Rating, Strategy, User
 from .sandbox import get_sandbox
@@ -73,7 +73,7 @@ def upload(session, email, name, code, sandbox):
     st = Strategy(owner_id=user.id, name=name, code=code, version=1, status=ACTIVE)
     session.add(st)
     session.flush()
-    for lg in LEAGUES:   # one rating per league — tiers never share a board
+    for lg in leagues_of("py"):   # one rating per league — tiers never share a board
         session.add(Rating(strategy_id=st.id, league=lg, rating=1000.0))
     session.commit()
     return st
@@ -103,7 +103,7 @@ def main():
     else:
         print("  no l1m (metered) league on this Python: it needs 3.12 or newer")
 
-    for lg in LEAGUES:
+    for lg in leagues_of("py"):
         print(f"\nLeaderboard [{lg}]:")
         print(f"  {'rank':<4} {'strategy':<14} {'rating':>7} {'played':>7} {'avg profit':>12}")
         rows = (session.query(Strategy, Rating)

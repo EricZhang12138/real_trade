@@ -44,6 +44,11 @@ in the match core) ────┼─ 2: + every price, total size ────�
 | **D-V10** | **A strategy has to work at every level a league of the arena plays at.** It is tried once per level when it is uploaded, and again when it is put in to compete. The refusal says at which level it failed. | One strategy competes in every league. A strategy that reads the orders would otherwise be accepted and then raise on every step of a level 2 league. |
 | **D-V11** | **L2a can cap the messages a bot may send a second** (`max_msgs_per_sec`; the rest are refused, as in L2b). With a cap, the engine works out how big the feed log can get and refuses to start with a smaller one. Off by default. | From level 2 every order and cancel that is applied is on the feed. Without a cap one bot can fill the log for everyone, on purpose or by requoting on every change it causes itself (found by the review). With one, a full log is a mistake caught before the match. |
 
+**Since Dec 26, 2026** the L2a cap is a steady rate, and what a bot sends over it is not refused: it waits,
+unread, in the bot's own ring buffer ([l2a-league-design.md](l2a-league-design.md), D-G6). Refusing each excess
+message cost the engine a queue entry and an answer, and a bot that flooded put the whole match behind. The
+bound on the feed below holds as before. L2b still refuses.
+
 The feed cannot grow faster than **one record a tick, plus three for every message applied** (one at level 1):
 an order resting is one record, and its being filled later is two, the change to the book and the trade. That is
 what D-V11's check uses.

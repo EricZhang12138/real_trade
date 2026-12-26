@@ -103,3 +103,14 @@ jobs:
             python "arena/tests/$t.py"
             echo "::endgroup::"
           done
+      # The L2a league: a C++ bot is uploaded, compiled and played in a real-time
+      # match on this machine. A runner has no fence, so this is the path for our
+      # own bots; the fence itself is tested on the Jetson (docs/l2a-fence-design.md).
+      - name: Build the L2a match program
+        run: |
+          cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build -j4 --target l2a_match
+      - name: Arena L2a league test
+        env:
+          PYTHONPATH: arena/src
+        run: python arena/tests/test_l2a_league.py
