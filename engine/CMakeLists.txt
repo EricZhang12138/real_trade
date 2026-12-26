@@ -56,7 +56,10 @@ if(PROJECT_IS_TOP_LEVEL)
   # Linux they carry everything they need (static). A sanitizer build cannot
   # be linked that way; there the fence tests are not judged.
   add_executable(l2a_race_bot apps/l2a_race_bot.cpp)
-  add_executable(l2a_example_bot examples/l2a_example_bot.cpp)
+  # The example is what a player hands in: a file with `class Bot`, built with our main.
+  add_executable(l2a_example_bot apps/l2a_bot_main.cpp)
+  target_compile_definitions(l2a_example_bot PRIVATE
+    TP_BOT_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/examples/l2a_example_bot.cpp")
   add_executable(l2a_fence_probe apps/l2a_fence_probe.cpp)
   set(TP_BOT_PROGRAMS l2a_race_bot l2a_example_bot l2a_fence_probe)
   set(TP_BOTS_STATIC OFF)
@@ -70,6 +73,10 @@ if(PROJECT_IS_TOP_LEVEL)
     endif()
   endforeach()
   add_dependencies(l2a_race l2a_race_bot)
+
+  # One match of the L2a league: house bots inside, players' bots as fenced programs.
+  add_executable(l2a_match apps/l2a_match.cpp)
+  target_link_libraries(l2a_match PRIVATE tp_core Threads::Threads)
 
   # L2b acceptance harness: serve (engine+gateway) / client (remote sniper).
   add_executable(l2b_race apps/l2b_race.cpp)
@@ -112,4 +119,14 @@ if(PROJECT_IS_TOP_LEVEL)
   endif()
   add_dependencies(tp_tests ${TP_BOT_PROGRAMS})
   add_test(NAME tp_tests COMMAND tp_tests)
+
+  # Compiling what a player hands in, and a league match from start to end
+  # (tools/l2a_host.py). Needs only Python's standard library.
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_FOUND)
+    add_test(NAME l2a_host COMMAND ${CMAKE_COMMAND} -E env TP_L2A_BUILD=${CMAKE_CURRENT_BINARY_DIR}
+             ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_l2a_host.py)
+    # One engine program at a time: they share ports (and a busy machine cannot keep real time).
+    set_tests_properties(tp_tests l2a_host PROPERTIES RUN_SERIAL TRUE)
+  endif()
 endif()

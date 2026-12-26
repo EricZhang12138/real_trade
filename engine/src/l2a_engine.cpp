@@ -7,25 +7,18 @@
 
 namespace tp {
 
-namespace {
-
-std::size_t align64(std::size_t x) { return (x + 63) & ~static_cast<std::size_t>(63); }
-
-} // namespace
-
 L2aEngine::L2aEngine(MatchConfig cfg, L2aConfig l2, std::vector<std::string> names)
     : l2_(std::move(l2)),
       n_(static_cast<int>(names.size())),
       level_(cfg.data_level),
       match_(std::move(cfg), std::move(names), *this),
-      refused_(static_cast<std::size_t>(n_), 0),      // n_, not names: match_ has taken those by now
-      joined_(static_cast<std::size_t>(n_), false) {
+      joined_(static_cast<std::size_t>(n_), false) {  // n_, not names: match_ has taken those by now
     md_region_ = ShmRegion::create(BroadcastLog<MdWire>::bytes_for(l2_.md_capacity), /*others_write=*/false);
     if (!md_region_.valid()) return;
     md_ = BroadcastLog<MdWire>::create(md_region_.data(), l2_.md_capacity);
 
-    const std::size_t ord_bytes = align64(SpscRing<OrderWire>::bytes_for(l2_.order_ring_cap));
-    const std::size_t ack_bytes = align64(SpscRing<AckWire>::bytes_for(l2_.ack_ring_cap));
+    const std::size_t ord_bytes = l2a_align64(SpscRing<OrderWire>::bytes_for(l2_.order_ring_cap));
+    const std::size_t ack_bytes = l2a_align64(SpscRing<AckWire>::bytes_for(l2_.ack_ring_cap));
     for (int i = 0; i < n_; ++i) {
         ShmRegion r = ShmRegion::create(ord_bytes + ack_bytes, /*others_write=*/true);
         if (!r.valid()) return;
@@ -89,10 +82,14 @@ void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
         while (!out.try_push(x)) {}
     };
     TickTimer timer(t0, l2_.tick_interval_ns, l2_.num_ticks, l2_.drain_ns);
-    // The message cap: how many each ring has handed in during this second.
+    // The message cap, as a steady rate. A ring is read again once `gap` has
+    // passed since its last message, except that it may run up to `burst` ahead
+    // of that. A ring that is ahead of its rate is not looked at: what its bot
+    // sends waits there, and costs this thread and the matcher nothing.
     const int cap = l2_.max_msgs_per_sec;
-    std::vector<int> used(static_cast<std::size_t>(n_), 0);
-    std::int64_t second_ends = t0 + 1'000'000'000;
+    const std::int64_t gap = cap > 0 ? 1'000'000'000 / cap : 0;
+    const std::int64_t burst = gap * (std::max(1, cap / 100) - 1);
+    std::vector<std::int64_t> free_at(static_cast<std::size_t>(n_), t0);
     Arrival x;
     // Tie arbitration. Plain rotation is NOT pairwise fair: with n rings, ring i
     // precedes ring j in (n-(j-i)) of the n phases, so when two messages are
@@ -112,10 +109,6 @@ void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
             continue; // catch up owed ticks before the next pass
         }
         if (timer.over(now)) break;
-        if (cap > 0 && now >= second_ends) {    // a new second: everyone starts from nothing again
-            second_ends = now + 1'000'000'000;
-            std::fill(used.begin(), used.end(), 0);
-        }
         // One message per ring per pass (a flooder gains nothing), randomized
         // start + direction per pass (see above).
         arb ^= arb << 13; arb ^= arb >> 7; arb ^= arb << 17;
@@ -128,13 +121,12 @@ void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
         int found = 0;
         for (int k = 0; k < n_; ++k) {
             const int a = (start + k * dir) % n_;
-            if (!in_[static_cast<std::size_t>(a)].try_pop(x.w)) continue;
+            const auto i = static_cast<std::size_t>(a);
+            if (cap > 0 && free_at[i] > now + burst) continue;   // ahead of its rate: its ring waits, unread
+            if (!in_[i].try_pop(x.w)) continue;
             if (x.w.kind == OrderWire::kHello) continue;      // "I have joined": nothing to stamp or to answer
+            if (cap > 0) free_at[i] = std::max(free_at[i], now) + gap;
             x.kind = Arrival::Kind::Order;
-            if (cap > 0 && ++used[static_cast<std::size_t>(a)] > cap) {
-                x.kind = Arrival::Kind::Refuse;           // answered with reject reason 3; never applied, taped or published
-                ++refused_[static_cast<std::size_t>(a)];
-            }
             x.agent = a;
             x.ts = clk_.now_ns();
             put(x);
@@ -155,26 +147,6 @@ MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
     const MatchResult res = match_.run(from_watcher, log, tape, /*yield_idle=*/false);
     watcher.join();
     return res;
-}
-
-// Everything a participant needs to know is in the two regions: how big they
-// are (from the handles), and how big each ring and the log is (from their
-// headers, which the engine wrote and which are checked against those sizes).
-L2aClient L2aClient::connect(L2aHandles h) {
-    L2aClient c;
-    c.md_region_ = ShmRegion::map(h.feed, /*writable=*/false);
-    c.p_region_ = ShmRegion::map(h.own, /*writable=*/true);
-    if (!c.md_region_.valid() || !c.p_region_.valid()) return c;
-    c.md_ = BroadcastLog<MdWire>::attach(c.md_region_.data(), c.md_region_.size());
-    c.orders_ = SpscRing<OrderWire>::attach(c.p_region_.data(), c.p_region_.size());
-    if (!c.md_.valid() || !c.orders_.valid()) return c;
-    const std::size_t ord_bytes = align64(SpscRing<OrderWire>::bytes_for(c.orders_.capacity()));
-    if (ord_bytes >= c.p_region_.size()) return c;
-    c.acks_ = SpscRing<AckWire>::attach(static_cast<char*>(c.p_region_.data()) + ord_bytes,
-                                        c.p_region_.size() - ord_bytes);
-    c.valid_ = c.acks_.valid();
-    if (c.valid_) c.orders_.try_push(OrderWire::hello());
-    return c;
 }
 
 } // namespace tp

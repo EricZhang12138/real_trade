@@ -623,7 +623,7 @@ TEST_CASE("l2 feed: applying a record twice, or one for an order never seen, doe
 
 // ---- the message cap -----------------------------------------------------------
 
-TEST_CASE("l2a: over its message cap a bot is refused, and with a cap the feed log is known to be big enough") {
+TEST_CASE("l2a: what a bot sends over its message cap waits in its own ring, and with a cap the feed log is known to be big enough") {
     MatchConfig cfg = default_config(9);
     L2aConfig l2;
     l2.tick_interval_ns = 500'000;
@@ -654,13 +654,13 @@ TEST_CASE("l2a: over its message cap a bot is refused, and with a cap the feed l
     l2.md_capacity = 321;                              // exactly what it could need
     L2aEngine eng(cfg, l2, names);
     REQUIRE(eng.valid());
-    std::atomic<std::int64_t> refusals{0}, accepts{0}, order_records{0};
+    std::atomic<std::int64_t> refusals{0}, accepts{0}, order_records{0}, sent{0};
     std::thread bot([&] {
         auto c = L2aClient::connect(eng.handles(0));
         if (!c.valid()) return;
         // 400 orders at once, each at a price of its own far below the market:
         // every one that is applied rests, and is on the feed.
-        for (int i = 0; i < 400; ++i) c.send(OrderWire::limit(Side::Buy, 100 + i, 1, static_cast<std::uint64_t>(i) + 1));
+        for (int i = 0; i < 400; ++i) sent += c.send(OrderWire::limit(Side::Buy, 100 + i, 1, static_cast<std::uint64_t>(i) + 1));
         MdWire md;
         AckWire ak;
         const auto answers = [&] {
@@ -682,28 +682,34 @@ TEST_CASE("l2a: over its message cap a bot is refused, and with a cap the feed l
     eng.run(&log, &tape);
     bot.join();
 
-    std::int64_t taped = 0;
-    for (const L2aTapeEvent& e : tape.events) taped += !e.is_tick;
-    const auto dropped = static_cast<std::int64_t>(eng.rate_dropped(0));
-    CHECK(taped <= 2 * 50);                            // never more than the cap lets through, whatever was sent
-    CHECK(taped + dropped <= 400);
-    CHECK(refusals.load() == dropped);                 // each refusal was answered, with reason 3
-    CHECK(accepts.load() == taped);                    // 100 fit the position limit: all that got through rest
+    std::int64_t taped = 0, first = 0, last = 0;
+    for (const L2aTapeEvent& e : tape.events) {
+        if (first == 0) first = e.ts;
+        last = e.ts;
+        taped += !e.is_tick;
+    }
+    // One message at once, then one every fiftieth of a second for as long as
+    // the match lasted: a handful, whatever was sent.
+    if (taped == 0) std::printf("    [too busy] the bot did not get an order in before the 20 ms match was over: not judged\n");
+    CHECK(taped <= 2 + (last - first) * 50 / 1'000'000'000);
+    CHECK(refusals.load() == 0);                       // the excess is not answered: it was never read
+    CHECK(static_cast<std::int64_t>(eng.left_waiting(0)) == sent.load() - taped);   // it is still in the bot's ring
+    CHECK(sent.load() == 400);
+    CHECK(accepts.load() == taped);                    // all that got through rest
     CHECK(order_records.load() == taped);              // and each is on the feed once
     CHECK(eng.md_dropped() == 0);                      // the log held everything
-    CHECK_PACED(dropped >= 300, taped + dropped == 400, "the bot did not get its 400 orders in before the match was over");
     MatchLog replay;
     l2a_replay(cfg, names, tape, &replay);
-    CHECK(replay.hash() == log.hash());                // what was refused is not part of the match
-    std::printf("    [message cap] 400 orders sent at once with a cap of 50 a second: %lld applied, %lld refused\n",
-                static_cast<long long>(taped), static_cast<long long>(dropped));
+    CHECK(replay.hash() == log.hash());
+    std::printf("    [message cap] 400 orders sent at once with a cap of 50 a second: %lld applied, %lld left waiting\n",
+                static_cast<long long>(taped), static_cast<long long>(eng.left_waiting(0)));
 }
 
-TEST_CASE("l2a: the message cap starts again every second") {
+TEST_CASE("l2a: the message cap is a steady rate for the whole match") {
     MatchConfig cfg = default_config(9);
     L2aConfig l2;
-    l2.tick_interval_ns = 50'000'000;                  // 24 ticks over 1.2 seconds
-    l2.num_ticks = 24;
+    l2.tick_interval_ns = 50'000'000;                  // 36 ticks over 1.8 seconds
+    l2.num_ticks = 36;
     l2.drain_ns = 10'000'000;
     l2.max_msgs_per_sec = 6;
     const std::vector<std::string> names = {"steady"};
@@ -729,9 +735,9 @@ TEST_CASE("l2a: the message cap starts again every second") {
     bot.join();
     std::int64_t taped = 0;
     for (const L2aTapeEvent& e : tape.events) taped += !e.is_tick;
-    CHECK(taped <= 2 * 6);                             // two seconds were touched, six messages each
-    CHECK(taped + static_cast<std::int64_t>(eng.rate_dropped(0)) <= 24 * 4);
-    // Six got through in the first second. More than six in all means the count started again.
+    CHECK(taped <= 2 * 6);                             // 1.81 seconds at six a second, and the one at the start: 11
+    // Six would be one second's worth. More than six means the allowance went
+    // on coming; a bot that starts up to 0.7 s late still gets there.
     CHECK_PACED(taped > 6, tptest::kept_pace({&pace}), "the bot was not there for the ticks of the second second");
 }
 

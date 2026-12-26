@@ -1,4 +1,5 @@
 #include "tp_test.hpp"
+#include "pace.hpp"
 #include "tp/broadcast_log.hpp"
 #include "tp/config.hpp"
 #include "tp/heap_ring.hpp"
@@ -490,6 +491,102 @@ TEST_CASE("l2a: a seat that overwrites its own region cannot stop the match or t
     for (const L2aTapeEvent& e : tape.events)
         if (!e.is_tick && e.msg.agent == 0) CHECK((e.tag >> 56) != 0xBA);
 
+    MatchLog replay_log;
+    l2a_replay(cfg, names, tape, &replay_log);
+    CHECK(replay_log.hash() == live_log.hash());
+}
+
+// ---- A seat that floods ----
+
+TEST_CASE("l2a: a seat that floods is read at its cap, is told nothing more, and costs the engine nothing") {
+    // Before Dec 26, 2026 each message over the cap was taken, queued and
+    // answered with a refusal. A bot that sent as fast as it could put the
+    // whole match behind: on the Jetson an honest neighbour went from +9,000
+    // to -319,000 (the independent review of the fence). Now the excess is
+    // not read at all.
+    MatchConfig cfg = default_config(42);
+    L2aConfig l2;
+    l2.tick_interval_ns = 500'000;
+    l2.num_ticks = 300;
+    l2.drain_ns = 5'000'000;
+    l2.max_msgs_per_sec = 2'000;
+    const std::vector<std::string> names = {"honest", "flood"};
+    L2aEngine eng(cfg, l2, names);
+    REQUIRE(eng.valid());
+
+    std::atomic<bool> failed{false};
+    std::uint64_t sent = 0;
+    std::int64_t ticks = 0;
+    std::set<std::uint64_t> answered;
+    tptest::Pace pace(l2.tick_interval_ns);
+    // The honest seat: an order on every fourth tick, a quarter of what the cap lets through.
+    std::thread honest([&] {
+        auto c = L2aClient::connect(eng.handles(0));
+        if (!c.valid()) { failed = true; return; }
+        MdWire md;
+        AckWire ak;
+        const auto note = [&] {
+            while (c.poll_ack(ak))
+                if (ak.kind == 0 || ak.kind == 1) answered.insert(ak.tag);
+        };
+        for (;;) {
+            note();
+            if (!c.poll_md(md)) continue;
+            if (md.kind == 2) break;
+            if (md.kind != 0) continue;
+            pace.saw(md.ts);
+            if (ticks++ % 4 == 0 && c.send(OrderWire::limit(Side::Buy, 9'000, 1, sent + 1))) ++sent;
+        }
+        note();
+    });
+    std::atomic<std::uint64_t> refusals{0}, answers{0};
+    std::thread flood([&] {
+        auto c = L2aClient::connect(eng.handles(1));
+        if (!c.valid()) { failed = true; return; }
+        MdWire md;
+        AckWire ak;
+        std::uint64_t i = 0;
+        for (;;) {
+            // As fast as it can: orders far below the market, which rest until
+            // its position limit is used up and are refused by the match after.
+            for (int k = 0; k < 64; ++k) { c.send(OrderWire::limit(Side::Buy, 100 + static_cast<Price>(i % 50), 1, i + 1)); ++i; }
+            while (c.poll_ack(ak)) { ++answers; refusals += ak.kind == 1 && ak.reason == 3; }
+            if (c.poll_md(md) && md.kind == 2) break;
+        }
+        while (c.poll_ack(ak)) { ++answers; refusals += ak.kind == 1 && ak.reason == 3; }
+    });
+    MatchLog live_log;
+    L2aTape tape;
+    eng.run(&live_log, &tape);
+    honest.join();
+    flood.join();
+    REQUIRE(!failed.load());
+
+    std::int64_t first = 0, last = 0;
+    std::uint64_t from_flood = 0, next = 0;
+    bool own = true, all_answered = true;
+    for (const L2aTapeEvent& e : tape.events) {
+        if (first == 0) first = e.ts;
+        last = e.ts;
+        if (e.is_tick) continue;
+        if (e.msg.agent == 1) { ++from_flood; continue; }
+        own = own && e.tag == ++next;
+        all_answered = all_answered && answered.count(e.tag) == 1;
+    }
+    // Twenty at once, then 2,000 a second for as long as the match lasted. (On a
+    // machine too busy to run the two bots during the match, less gets in.)
+    const bool kept = tptest::kept_pace({&pace});
+    CHECK_PACED(from_flood >= 20, kept, "the flooding bot did not get to run while the match was on");
+    CHECK(from_flood <= 21 + static_cast<std::uint64_t>((last - first) * 2'000 / 1'000'000'000));
+    CHECK(answers.load() <= from_flood);            // an answer for each message that was read, and for no other
+    CHECK(refusals.load() == 0);
+    CHECK(eng.left_waiting(1) > 0);                 // the rest is where it was put: in the flooder's own ring
+    CHECK(eng.stream_stalls() == 0);                // the engine was never behind
+    CHECK(own);                                     // and the honest seat's orders went through, each answered
+    CHECK(all_answered);
+    // Nothing of the honest seat's was held back. (A bot that handles its last
+    // ticks after the match is over sends orders nobody is there to read.)
+    CHECK_PACED(eng.left_waiting(0) == 0, kept, "the honest bot handled ticks after the match was over");
     MatchLog replay_log;
     l2a_replay(cfg, names, tape, &replay_log);
     CHECK(replay_log.hash() == live_log.hash());

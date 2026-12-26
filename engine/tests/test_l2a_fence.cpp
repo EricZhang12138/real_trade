@@ -6,6 +6,7 @@
 #include "tp/log.hpp"
 #include "tp/shm.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <string>
@@ -91,6 +92,32 @@ bool has(const Said& s, const char* word) { return s.text.find(word) != std::str
     } while (0)
 
 } // namespace
+
+#if defined(__linux__) && defined(__aarch64__)
+#include <sys/syscall.h>
+
+TEST_CASE("fence: the list of system calls a bot may make is this list") {
+    // Written out a second time on purpose. The probe shows that some calls end
+    // a bot; it cannot show that every call off the list does. So adding a call
+    // to the list has to be done here as well, where it is seen.
+    std::vector<int> expected = {
+        SYS_exit, SYS_exit_group,
+        SYS_read, SYS_write, SYS_close, SYS_fstat, SYS_newfstatat, SYS_lseek,
+        SYS_brk, SYS_mmap, SYS_munmap, SYS_mprotect, SYS_mremap,
+        SYS_futex, SYS_nanosleep, SYS_clock_nanosleep, SYS_sched_yield,
+        SYS_clock_gettime, SYS_gettimeofday,
+        SYS_set_tid_address, SYS_set_robust_list, SYS_rseq, SYS_getrandom,
+        SYS_rt_sigaction, SYS_rt_sigprocmask, SYS_rt_sigreturn, SYS_sigaltstack,
+        SYS_getpid, SYS_gettid, SYS_sched_getaffinity, SYS_uname,
+        SYS_wait4,
+        SYS_execve,
+    };
+    std::vector<int> allowed = l2a_fence_allowed_calls();
+    std::sort(expected.begin(), expected.end());
+    std::sort(allowed.begin(), allowed.end());
+    CHECK(allowed == expected);
+}
+#endif
 
 TEST_CASE("fence: a bot started as a program holds its two handles and was told nothing") {
     ShmRegion feed = ShmRegion::create(1 << 16, false), own = ShmRegion::create(1 << 16, true);

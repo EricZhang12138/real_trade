@@ -26,6 +26,9 @@ struct L2aHandles {
 // (tp/l2a_launch.hpp, tp/l2a_bot_main.hpp). 5 is for our own bots only.
 inline constexpr int kBotFeedFd = 3, kBotOwnFd = 4, kBotExtraFd = 5;
 
+// Where a region's second ring starts: on a cache line of its own.
+inline std::size_t l2a_align64(std::size_t x) { return (x + 63) & ~static_cast<std::size_t>(63); }
+
 // Real-time knobs for L2a. Market model, risk limits and fees still come from
 // MatchConfig; this governs timing and transport sizing. Only the engine needs
 // it: a participant is handed L2aHandles.
@@ -39,9 +42,14 @@ struct L2aConfig {
     std::size_t  stream_cap = 1u << 16;         // stamped messages waiting for the matcher (slots)
     int          watch_core = -1;               // CPU core for the watcher thread (-1 = not pinned)
 
-    // The most messages one participant may send per second of the engine's
-    // clock. The excess is refused (reject reason 3) and never reaches the core,
-    // the tape or the feed. 0 = no cap, as it always was.
+    // The most messages of one participant that are read per second of the
+    // engine's clock, as a steady rate: one every 1/cap of a second, with up to
+    // a hundredth of a second's worth read at once. What a bot sends faster
+    // than that is not refused: it waits, unread, in the bot's own ring, and
+    // when that ring is full the bot's sends fail. So an excess costs the
+    // engine nothing at all. (Until Dec 26, 2026 each excess message was taken,
+    // queued and answered with a refusal: a bot that flooded put the whole
+    // match behind. docs/l2a-league-design.md, Reviewed.) 0 = no cap.
     //
     // From data level 2 every order and cancel that is applied is on the feed,
     // and the feed is one log sized for the whole match: without a cap a single
@@ -110,8 +118,11 @@ public:
     // Times the watcher had to wait because the matcher fell stream_cap behind.
     // Nonzero means arrival stamps were delayed: raise stream_cap.
     std::uint64_t stream_stalls() const { return stream_stalls_; }
-    // Messages of one participant refused for being over max_msgs_per_sec.
-    std::uint64_t rate_dropped(int p) const { return refused_[static_cast<std::size_t>(p)]; }
+    // Messages of participant p that were still unread in its ring when the
+    // match ended: it sent faster than max_msgs_per_sec lets through (or sent
+    // in the last moment). By the bot's own word, so only good for telling the
+    // bot's owner. Read after run().
+    std::uint64_t left_waiting(int p) const { return in_[static_cast<std::size_t>(p)].waiting(); }
     // Times a counter in participant p's region could not be true: it wrote
     // where only the ring's own code should. Read after run().
     std::uint64_t ring_faults(int p) const {
@@ -158,7 +169,6 @@ private:
     std::uint64_t       md_dropped_ = 0;
     std::uint64_t       tied_passes_ = 0;    // watcher's; read after run()
     std::uint64_t       stream_stalls_ = 0;  // watcher's; read after run()
-    std::vector<std::uint64_t> refused_;     // watcher's, one per participant; read after run()
     std::vector<bool>          joined_;      // wait_joined()'s
 };
 
@@ -188,5 +198,27 @@ private:
     std::uint64_t        cursor_ = 0;
     bool valid_ = false;
 };
+
+// In the header: a bot's program is built from the headers alone, with no
+// library of ours to link (tools/l2a_host.py).
+// Everything a participant needs to know is in the two regions: how big they
+// are (from the handles), and how big each ring and the log is (from their
+// headers, which the engine wrote and which are checked against those sizes).
+inline L2aClient L2aClient::connect(L2aHandles h) {
+    L2aClient c;
+    c.md_region_ = ShmRegion::map(h.feed, /*writable=*/false);
+    c.p_region_ = ShmRegion::map(h.own, /*writable=*/true);
+    if (!c.md_region_.valid() || !c.p_region_.valid()) return c;
+    c.md_ = BroadcastLog<MdWire>::attach(c.md_region_.data(), c.md_region_.size());
+    c.orders_ = SpscRing<OrderWire>::attach(c.p_region_.data(), c.p_region_.size());
+    if (!c.md_.valid() || !c.orders_.valid()) return c;
+    const std::size_t ord_bytes = l2a_align64(SpscRing<OrderWire>::bytes_for(c.orders_.capacity()));
+    if (ord_bytes >= c.p_region_.size()) return c;
+    c.acks_ = SpscRing<AckWire>::attach(static_cast<char*>(c.p_region_.data()) + ord_bytes,
+                                        c.p_region_.size() - ord_bytes);
+    c.valid_ = c.acks_.valid();
+    if (c.valid_) c.orders_.try_push(OrderWire::hello());
+    return c;
+}
 
 } // namespace tp

@@ -97,6 +97,13 @@ public:
         return true;
     }
 
+    // Consumer only: how many messages are waiting to be read, by the producer's
+    // word. A count that cannot be true is 0.
+    std::uint64_t waiting() const {
+        const std::uint64_t n = h_->tail.load(std::memory_order_acquire) - head_;
+        return n > cap_ ? 0 : n;
+    }
+
     // Consumer only. `out` is a copy: check it, never the slot it came from,
     // which the producer can rewrite at any moment.
     bool try_pop(T& out) {

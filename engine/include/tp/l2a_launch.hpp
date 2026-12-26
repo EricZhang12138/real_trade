@@ -45,6 +45,11 @@ bool l2a_fence_available();
 // Call it before the calling program starts threads.
 pid_t l2a_launch(const L2aLaunch& how);
 
+// The numbers of the system calls a fenced bot may make, for the test that
+// pins them: a call added here by mistake is a hole in the fence that no
+// attempt in the probe would find. Empty where there is no fence.
+std::vector<int> l2a_fence_allowed_calls();
+
 // Other programs of the same user can no longer read this program's memory or
 // open its handles through /proc (Linux; nothing elsewhere). The match program
 // calls it before it draws the seed (D-F15).
