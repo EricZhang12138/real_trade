@@ -22,6 +22,9 @@ struct L2aHandles {
     int feed = -1;   // the market data. It can be read, never written.
     int own = -1;    // this seat's region: the order ring it writes, the answer ring it reads
 };
+// The numbers a bot that is a program of its own finds them under
+// (tp/l2a_launch.hpp, tp/l2a_bot_main.hpp). 5 is for our own bots only.
+inline constexpr int kBotFeedFd = 3, kBotOwnFd = 4, kBotExtraFd = 5;
 
 // Real-time knobs for L2a. Market model, risk limits and fees still come from
 // MatchConfig; this governs timing and transport sizing. Only the engine needs
@@ -115,6 +118,15 @@ public:
         return in_[static_cast<std::size_t>(p)].faults() + ack_[static_cast<std::size_t>(p)].faults();
     }
 
+    // A bot says hello when it has joined (L2aClient::connect does). This waits
+    // until every seat has, or `timeout_ns` has passed, and returns how many
+    // have. A bot that is a program of its own takes a moment to start, and a
+    // match that began without it would hand it ticks that are already over.
+    // A seat that never says hello delays the start by the timeout and no more.
+    // Call it before run(), or not at all.
+    int wait_joined(std::int64_t timeout_ns);
+    bool joined(int p) const { return joined_[static_cast<std::size_t>(p)]; }
+
     // Run the match in real time, on the calling thread plus the watcher thread
     // it starts. Records the canonical log (hashable tape)
     // into `log` and the replayable event stream into `tape`, if given.
@@ -147,6 +159,7 @@ private:
     std::uint64_t       tied_passes_ = 0;    // watcher's; read after run()
     std::uint64_t       stream_stalls_ = 0;  // watcher's; read after run()
     std::vector<std::uint64_t> refused_;     // watcher's, one per participant; read after run()
+    std::vector<bool>          joined_;      // wait_joined()'s
 };
 
 // Participant-side transport: map the two regions it was handed, poll the feed

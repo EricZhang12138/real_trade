@@ -28,7 +28,8 @@
 namespace tp {
 
 struct OrderWire {
-    std::int32_t  kind = 0;       // 0 = new order, 1 = cancel
+    static constexpr std::int32_t kHello = 2;
+    std::int32_t  kind = 0;       // 0 = new order, 1 = cancel, 2 = hello: "I have joined" (L2a; never answered)
     std::int32_t  side = 0;       // Side (new)
     std::int32_t  type = 0;       // OrderType (new): 0 limit, 1 market, 2 immediate-or-cancel
     std::int32_t  pad0 = 0;
@@ -65,6 +66,11 @@ struct OrderWire {
         OrderWire w;
         w.kind = 1;
         w.cancel_id = id;
+        return w;
+    }
+    static OrderWire hello() {
+        OrderWire w;
+        w.kind = kHello;
         return w;
     }
 };

@@ -20,6 +20,7 @@ add_library(tp_core
   src/l1_engine.cpp
   src/l2_match.cpp
   src/l2a_engine.cpp
+  src/l2a_launch.cpp
   src/l2b_engine.cpp
   src/config.cpp
 )
@@ -49,6 +50,27 @@ if(PROJECT_IS_TOP_LEVEL)
   add_executable(l2a_race apps/l2a_race.cpp)
   target_link_libraries(l2a_race PRIVATE tp_core)
 
+  # Bots as programs of their own (docs/l2a-fence-design.md): the race's three
+  # bots, an example of what a player hands in, and the probe the fence tests
+  # run as a hostile bot. Inside the fence a bot sees no file but itself, so on
+  # Linux they carry everything they need (static). A sanitizer build cannot
+  # be linked that way; there the fence tests are not judged.
+  add_executable(l2a_race_bot apps/l2a_race_bot.cpp)
+  add_executable(l2a_example_bot examples/l2a_example_bot.cpp)
+  add_executable(l2a_fence_probe apps/l2a_fence_probe.cpp)
+  set(TP_BOT_PROGRAMS l2a_race_bot l2a_example_bot l2a_fence_probe)
+  set(TP_BOTS_STATIC OFF)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "-fsanitize")
+    set(TP_BOTS_STATIC ON)
+  endif()
+  foreach(bot ${TP_BOT_PROGRAMS})
+    target_link_libraries(${bot} PRIVATE tp_core Threads::Threads)
+    if(TP_BOTS_STATIC)
+      target_link_options(${bot} PRIVATE -static)
+    endif()
+  endforeach()
+  add_dependencies(l2a_race l2a_race_bot)
+
   # L2b acceptance harness: serve (engine+gateway) / client (remote sniper).
   add_executable(l2b_race apps/l2b_race.cpp)
   target_link_libraries(l2b_race PRIVATE tp_core Threads::Threads)
@@ -71,6 +93,7 @@ if(PROJECT_IS_TOP_LEVEL)
     tests/test_ring.cpp
     tests/test_l2a.cpp
     tests/test_l2a_hostile.cpp
+    tests/test_l2a_fence.cpp
     tests/test_l2b.cpp
     tests/test_l2_house.cpp
     tests/test_fuzz.cpp
@@ -80,5 +103,13 @@ if(PROJECT_IS_TOP_LEVEL)
   )
   target_include_directories(tp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(tp_tests PRIVATE tp_core Threads::Threads)
+  target_compile_definitions(tp_tests PRIVATE TP_BUILD_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+  if(TP_BOTS_STATIC)
+    target_compile_definitions(tp_tests PRIVATE TP_BOTS_STATIC=1)
+  endif()
+  if("${CMAKE_CXX_FLAGS}" MATCHES "-fsanitize")
+    target_compile_definitions(tp_tests PRIVATE TP_SANITIZED=1)
+  endif()
+  add_dependencies(tp_tests ${TP_BOT_PROGRAMS})
   add_test(NAME tp_tests COMMAND tp_tests)
 endif()
