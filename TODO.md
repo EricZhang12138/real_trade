@@ -12,14 +12,12 @@ the end). Design docs point here instead of keeping their own lists.
 
 Make the real-time tiers playable competitions, like `l0`/`l1m` already are.
 
-**Gated on an owner decision, for L2a only: how a player hands in a bot** (tiers design §12). Either they upload
-source that we compile (safer, and we can read what we run), or they hand in a ready-made program (more ways to
-attack us). On Dec 26, 2026 source was recommended to the owner, who answered "cool"; it is not confirmed in so
-many words. L2b needs no such decision: players run their own program and connect to the gateway, so nothing is
-uploaded.
+**Decided Dec 26, 2026, for L2a: players hand in source code, which we compile.** L2b needs no such decision:
+players run their own program and connect to the gateway, so nothing is uploaded.
 
 A brief for whoever builds L2a on the website, with what a hostile bot can do today and a suggested order of work:
-[l2a-league-handoff.md](docs/l2a-league-handoff.md).
+[l2a-league-handoff.md](docs/l2a-league-handoff.md). The design for its first two steps, an engine that survives its
+bots and a fence around each bot: [l2a-fence-design.md](docs/l2a-fence-design.md). Not built.
 
 - Provision the league host (the Jetson is the prototype; a league needs a pool of isolated-core boxes).
 - Scheduler/worker integration: run L2a/L2b matches, store tapes as the match log, per-league ratings
@@ -36,13 +34,17 @@ A brief for whoever builds L2a on the website, with what a hostile bot can do to
   buffers or overwrite the market data. It could also read a house bot's memory, where the match seed is, and
   the seed gives away the hidden price. (Between separate programs the Jetson's `kernel.yama.ptrace_scope` of 1
   blocks that today, but nobody chose that setting for this; in `l2_market` the player is a thread of the same
-  program as the house bots, and the seed is on the demo's command line.) Before outside code runs there: a user
-  account per bot, and read-only market data.
+  program as the house bots, and the seed is on the demo's command line.) Before outside code runs there: the fence in
+  [the design](docs/l2a-fence-design.md). A user account per bot is not in it: it needs sudo and stops neither of
+  the next two.
 - **A bot can crash the L2a engine with one write to its own ring buffer** (measured on the Mac, Dec 26, 2026). A
   ring buffer keeps its capacity in the shared header and reads it on every push and pop; a bot that changes it
   makes the engine write outside the region. Separating the bots does not help, because a bot has to be able to
   write its own region: the engine must keep the capacity on its own side and check every counter it reads from a
   bot's memory ([how to repeat it](docs/l2a-league-handoff.md)).
+- **A bot can kill the L2a engine by shrinking its own region, and on Linux a read-only handle to the feed can be
+  opened again for writing** (both measured on the Jetson with stand-in programs, Dec 26, 2026). Sealing the
+  regions stops both ([design](docs/l2a-fence-design.md), D-F6 and D-F7).
 - **Start the house bots as programs of their own.** They exist ([design](docs/l2-house-bots-design.md)): market
   maker, noise traders and informed traders that join an L2 match like players. `l2_market` runs them as threads
   of one program; a league needs to start them next to the players' programs.
