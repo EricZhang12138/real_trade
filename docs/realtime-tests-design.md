@@ -51,6 +51,33 @@ old tests can be made to fail the way they did on GitHub. Five have a line that 
 - **All 90 engine tests pass** on the Mac (normal build, thread checker, address checker) and on the Jetson
   (normal build, thread checker twice).
 
+## Starving a machine on purpose
+
+The results above come from running a test while busy loops fight it for the processor. Use
+`engine/tools/under_load.sh` for that, and never loops started by hand:
+
+```
+engine/tools/under_load.sh --loops 40 --seconds 300 -- ./engine/build/tp_tests
+engine/tools/under_load.sh --loops 12 --seconds 300 --core 2 -- ./engine/build-tsan/tp_tests    # the Jetson
+```
+
+| What it does | Why |
+|---|---|
+| Every loop ends by itself after `--seconds` | It still ends when the script is cut off before it can stop the loops. |
+| `--core` puts the loops and the test on one core (Linux) | That is what makes the old tests fail on the Jetson. Loops spread over all six cores did not. |
+| Exit status 3 when the loops ended before the test did | The load was then not there for the whole run, and the result says nothing. |
+
+- **Why a script.** On Dec 26, 2026 a session started 40 loops by hand, three times, each with a `kill` as the last
+  line of the same command. The commands were cut off before that line. The 120 loops kept a ten-core Mac at 100%
+  for nine hours, and everything timed on it in those hours was timed on a starved machine.
+- **Measured** on the Mac (bash 3.2) and the Jetson (bash 5.1), with three loops and a limit of 6 seconds: killed
+  outright, the loops were gone after their 6 seconds; asked to stop, the loops and the command were gone within a
+  second. With `--core 5` on the Jetson the command and the loops ran on core 5.
+- **The script has its own check,** `engine/tools/under_load_test.sh` (12 checks, about 25 seconds), which also
+  runs in the engine's job on GitHub. Broken on purpose in five ways, the script failed a check each time.
+- **GitHub's machines cannot be hit this way.** Every job in `.github/workflows/ci.yml` has a time limit (15, 20
+  and 30 minutes), and its machine is thrown away when the job ends.
+
 ## Limits
 
 - **On a machine that slow, those lines are not checked in that run.** The log says which.
