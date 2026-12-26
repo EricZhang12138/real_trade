@@ -37,14 +37,11 @@ bots and a fence around each bot: [l2a-fence-design.md](docs/l2a-fence-design.md
   program as the house bots, and the seed is on the demo's command line.) Before outside code runs there: the fence in
   [the design](docs/l2a-fence-design.md). A user account per bot is not in it: it needs sudo and stops neither of
   the next two.
-- **A bot can crash the L2a engine with one write to its own ring buffer** (measured on the Mac, Dec 26, 2026). A
-  ring buffer keeps its capacity in the shared header and reads it on every push and pop; a bot that changes it
-  makes the engine write outside the region. Separating the bots does not help, because a bot has to be able to
-  write its own region: the engine must keep the capacity on its own side and check every counter it reads from a
-  bot's memory ([how to repeat it](docs/l2a-league-handoff.md)).
-- **A bot can kill the L2a engine by shrinking its own region, and on Linux a read-only handle to the feed can be
-  opened again for writing** (both measured on the Jetson with stand-in programs, Dec 26, 2026). Sealing the
-  regions stops both ([design](docs/l2a-fence-design.md), D-F6 and D-F7).
+- **Closed in the engine (step 1, Dec 26, 2026):** a bot could crash the L2a engine, or read its memory, with
+  one write to its own ring buffer; kill it by shrinking its own region; and write the feed. The engine now keeps
+  every size and its own counters in its own memory, regions have no names and are sealed, and a bot joins from
+  two handles ([design and results](docs/l2a-fence-design.md), part 1). Still open until the fence (part 2): a
+  program reaching another program's handles through `/proc`.
 - **Start the house bots as programs of their own.** They exist ([design](docs/l2-house-bots-design.md)): market
   maker, noise traders and informed traders that join an L2 match like players. `l2_market` runs them as threads
   of one program; a league needs to start them next to the players' programs.

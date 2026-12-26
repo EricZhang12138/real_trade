@@ -18,15 +18,14 @@ L2aEngine::L2aEngine(MatchConfig cfg, L2aConfig l2, std::vector<std::string> nam
       level_(cfg.data_level),
       match_(std::move(cfg), std::move(names), *this),
       refused_(static_cast<std::size_t>(n_), 0) {     // n_, not names: match_ has taken those by now
-    md_region_ = ShmRegion::create(l2_.md_name().c_str(),
-                                   BroadcastLog<MdWire>::bytes_for(l2_.md_capacity));
+    md_region_ = ShmRegion::create(BroadcastLog<MdWire>::bytes_for(l2_.md_capacity), /*others_write=*/false);
     if (!md_region_.valid()) return;
     md_ = BroadcastLog<MdWire>::create(md_region_.data(), l2_.md_capacity);
 
     const std::size_t ord_bytes = align64(SpscRing<OrderWire>::bytes_for(l2_.order_ring_cap));
     const std::size_t ack_bytes = align64(SpscRing<AckWire>::bytes_for(l2_.ack_ring_cap));
     for (int i = 0; i < n_; ++i) {
-        ShmRegion r = ShmRegion::create(l2_.participant_name(i).c_str(), ord_bytes + ack_bytes);
+        ShmRegion r = ShmRegion::create(ord_bytes + ack_bytes, /*others_write=*/true);
         if (!r.valid()) return;
         in_.push_back(SpscRing<OrderWire>::create(r.data(), l2_.order_ring_cap));
         ack_.push_back(SpscRing<AckWire>::create(static_cast<char*>(r.data()) + ord_bytes,
@@ -53,7 +52,7 @@ void L2aEngine::ack(AgentId to, const AckWire& k) {
 // degrades (md_dropped_ counts it, the tape is unaffected), but End always
 // lands — otherwise every participant would busy-spin forever waiting for it.
 void L2aEngine::md(const MdWire& m) {
-    if (m.kind == 2 || md_.size() + 1 < md_.capacity()) {
+    if (m.kind == 2 || md_.written() + 1 < md_.capacity()) {
         md_.push(m);
     } else {
         ++md_dropped_;
@@ -138,21 +137,22 @@ MatchResult L2aEngine::run(MatchLog* log, L2aTape* tape) {
     return res;
 }
 
-L2aClient L2aClient::connect(const L2aConfig& l2, int participant) {
+// Everything a participant needs to know is in the two regions: how big they
+// are (from the handles), and how big each ring and the log is (from their
+// headers, which the engine wrote and which are checked against those sizes).
+L2aClient L2aClient::connect(L2aHandles h) {
     L2aClient c;
-    c.md_region_ = ShmRegion::open(l2.md_name().c_str(),
-                                   BroadcastLog<MdWire>::bytes_for(l2.md_capacity));
-    if (!c.md_region_.valid()) return c;
-    c.md_ = BroadcastLog<MdWire>::attach(c.md_region_.data());
-
-    const std::size_t ord_bytes = align64(SpscRing<OrderWire>::bytes_for(l2.order_ring_cap));
-    const std::size_t ack_bytes = align64(SpscRing<AckWire>::bytes_for(l2.ack_ring_cap));
-    c.p_region_ = ShmRegion::open(l2.participant_name(participant).c_str(),
-                                  ord_bytes + ack_bytes);
-    if (!c.p_region_.valid()) return c;
-    c.orders_ = SpscRing<OrderWire>::attach(c.p_region_.data());
-    c.acks_ = SpscRing<AckWire>::attach(static_cast<char*>(c.p_region_.data()) + ord_bytes);
-    c.valid_ = c.md_.valid() && c.orders_.valid() && c.acks_.valid();
+    c.md_region_ = ShmRegion::map(h.feed, /*writable=*/false);
+    c.p_region_ = ShmRegion::map(h.own, /*writable=*/true);
+    if (!c.md_region_.valid() || !c.p_region_.valid()) return c;
+    c.md_ = BroadcastLog<MdWire>::attach(c.md_region_.data(), c.md_region_.size());
+    c.orders_ = SpscRing<OrderWire>::attach(c.p_region_.data(), c.p_region_.size());
+    if (!c.md_.valid() || !c.orders_.valid()) return c;
+    const std::size_t ord_bytes = align64(SpscRing<OrderWire>::bytes_for(c.orders_.capacity()));
+    if (ord_bytes >= c.p_region_.size()) return c;
+    c.acks_ = SpscRing<AckWire>::attach(static_cast<char*>(c.p_region_.data()) + ord_bytes,
+                                        c.p_region_.size() - ord_bytes);
+    c.valid_ = c.acks_.valid();
     return c;
 }
 

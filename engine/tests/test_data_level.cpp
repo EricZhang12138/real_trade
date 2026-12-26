@@ -626,7 +626,6 @@ TEST_CASE("l2 feed: applying a record twice, or one for an order never seen, doe
 TEST_CASE("l2a: over its message cap a bot is refused, and with a cap the feed log is known to be big enough") {
     MatchConfig cfg = default_config(9);
     L2aConfig l2;
-    l2.shm_prefix = "/tp_t_cap";
     l2.tick_interval_ns = 500'000;
     l2.num_ticks = 20;
     l2.drain_ns = 10'000'000;
@@ -647,7 +646,6 @@ TEST_CASE("l2a: over its message cap a bot is refused, and with a cap the feed l
     CHECK(!L2aEngine(cfg, l2, names).valid());         // refused before the match, not found out during it
     cfg.data_level = 1;
     CHECK(L2aEngine(cfg, l2, names).valid());          // level 1 needs 121
-    uncapped.shm_prefix = "/tp_t_cap";
     uncapped.md_capacity = 256;
     cfg.data_level = 2;
     CHECK(L2aEngine(cfg, uncapped, names).valid());    // without a cap nothing is checked, as before
@@ -658,7 +656,7 @@ TEST_CASE("l2a: over its message cap a bot is refused, and with a cap the feed l
     REQUIRE(eng.valid());
     std::atomic<std::int64_t> refusals{0}, accepts{0}, order_records{0};
     std::thread bot([&] {
-        auto c = L2aClient::connect(l2, 0);
+        auto c = L2aClient::connect(eng.handles(0));
         if (!c.valid()) return;
         // 400 orders at once, each at a price of its own far below the market:
         // every one that is applied rests, and is on the feed.
@@ -704,7 +702,6 @@ TEST_CASE("l2a: over its message cap a bot is refused, and with a cap the feed l
 TEST_CASE("l2a: the message cap starts again every second") {
     MatchConfig cfg = default_config(9);
     L2aConfig l2;
-    l2.shm_prefix = "/tp_t_cap2";
     l2.tick_interval_ns = 50'000'000;                  // 24 ticks over 1.2 seconds
     l2.num_ticks = 24;
     l2.drain_ns = 10'000'000;
@@ -714,7 +711,7 @@ TEST_CASE("l2a: the message cap starts again every second") {
     REQUIRE(eng.valid());
     tptest::Pace pace(l2.tick_interval_ns);
     std::thread bot([&] {
-        auto c = L2aClient::connect(l2, 0);
+        auto c = L2aClient::connect(eng.handles(0));
         if (!c.valid()) return;
         MdWire md;
         AckWire ak;
@@ -804,7 +801,6 @@ TEST_CASE("l2a live: a player rebuilds the book from the feed, at data level 2 a
         const int house = static_cast<int>(names.size());
         names.push_back("keeper");
         L2aConfig l2;
-        l2.shm_prefix = "/tp_t_lvl";
         l2.tick_interval_ns = 500'000;
         l2.num_ticks = 400;
         l2.drain_ns = 10'000'000;
@@ -816,13 +812,13 @@ TEST_CASE("l2a live: a player rebuilds the book from the feed, at data level 2 a
         std::vector<L2HouseStats> stats(static_cast<std::size_t>(house));
         for (int s = 0; s < house; ++s)
             bots.emplace_back([&, s] {
-                if (run_house_seat<L2aBot>(cfg, s, l2.tick_interval_ns, [&](L2aBot& b) { return b.connect(l2, s); },
+                if (run_house_seat<L2aBot>(cfg, s, l2.tick_interval_ns, [&](L2aBot& b) { return b.connect(eng.handles(s), s); },
                                            30'000'000'000LL, &stats[static_cast<std::size_t>(s)]))
                     ++clean;
             });
         BookKeeper<L2aBot> keeper;
         bots.emplace_back([&] {
-            if (keeper.connect(l2, house) && keeper.run(30'000'000'000LL)) ++clean;
+            if (keeper.connect(eng.handles(house), house) && keeper.run(30'000'000'000LL)) ++clean;
         });
         MatchLog log;
         L2aTape tape;

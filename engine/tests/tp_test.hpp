@@ -35,10 +35,15 @@ inline void check(bool cond, const char* expr, const char* file, int line) {
 #define CHECK(cond) tptest::check((cond), #cond, __FILE__, __LINE__)
 #define REQUIRE(cond) do { bool _c = (cond); tptest::check(_c, #cond, __FILE__, __LINE__); if (!_c) return; } while (0)
 
+// `tp_tests some words` runs only the tests whose name contains "some words".
 #define TP_TEST_MAIN                                                                  \
-    int main() {                                                                      \
-        const int total = static_cast<int>(tptest::registry().size());                \
+    int main(int argc, char** argv) {                                                 \
+        std::string only;                                                             \
+        for (int i = 1; i < argc; ++i) only += (i > 1 ? " " : "") + std::string(argv[i]); \
+        int total = 0;                                                                \
         for (auto& c : tptest::registry()) {                                          \
+            if (c.name.find(only) == std::string::npos) continue;                     \
+            ++total;                                                                  \
             const int before = tptest::failures();                                    \
             std::printf("[ RUN  ] %s\n", c.name.c_str());                             \
             c.fn();                                                                   \

@@ -119,12 +119,12 @@ TEST_CASE("ring: cross-thread transfer preserves order and content") {
     CHECK(!cons.try_pop(s));
 }
 
-TEST_CASE("shm: create/open share one region, owner cleans up") {
-    const char* kName = "/tp_test_shm";
-    auto owner = tp::ShmRegion::create(kName, 4096);
+TEST_CASE("shm: a region mapped from its handle is the same memory") {
+    auto owner = tp::ShmRegion::create(4096, /*others_write=*/true);
     REQUIRE(owner.valid());
-    auto other = tp::ShmRegion::open(kName, 4096);
+    auto other = tp::ShmRegion::map(owner.handle(), /*writable=*/true);
     REQUIRE(other.valid());
+    CHECK(other.size() >= 4096);              // the Mac rounds a region up to whole pages
 
     // Writes through one mapping are visible through the other.
     static_cast<std::uint64_t*>(owner.data())[0] = 0xFEEDFACEULL;
@@ -132,7 +132,7 @@ TEST_CASE("shm: create/open share one region, owner cleans up") {
 
     // A ring placed in the region works across the two mappings.
     auto prod = tp::SpscRing<Slot>::create(owner.data(), 16);
-    auto cons = tp::SpscRing<Slot>::attach(other.data());
+    auto cons = tp::SpscRing<Slot>::attach(other.data(), other.size());
     REQUIRE(cons.valid());
     CHECK(prod.try_push({7, 42}));
     Slot s{};

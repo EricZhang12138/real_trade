@@ -70,6 +70,7 @@ if(PROJECT_IS_TOP_LEVEL)
     tests/test_clock.cpp
     tests/test_ring.cpp
     tests/test_l2a.cpp
+    tests/test_l2a_hostile.cpp
     tests/test_l2b.cpp
     tests/test_l2_house.cpp
     tests/test_fuzz.cpp

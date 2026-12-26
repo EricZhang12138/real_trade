@@ -1,10 +1,17 @@
 #include "tp/config.hpp"
+#include <random>
 
 namespace tp {
 
 // The default house market: one market maker, three noise traders and two
 // informed traders. Only the informed traders trade on the fair price; their
 // buying and selling is how it reaches the book (docs/hidden-price-design.md).
+std::uint64_t fresh_seed() {
+    std::random_device os;   // the operating system's random source, on Linux and on the Mac
+    const std::uint64_t hi = os(), lo = os();
+    return ((hi << 32) | (lo & 0xFFFFFFFFu)) >> 2;
+}
+
 MatchConfig default_config(std::uint64_t seed) {
     // Room for the market maker and the informed traders to follow the price
     // across the whole band: (fmax - mu) / inventory_skew = 500 units, doubled.

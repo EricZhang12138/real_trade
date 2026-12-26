@@ -1,8 +1,8 @@
 # L2a: an engine that survives its bots, and a fence around each bot
 
-Dec 26, 2026 · **A design for the owner's go-ahead. None of it is built.** Covers steps 1 and 2 of
-[l2a-league-handoff.md](l2a-league-handoff.md). "Measured" means run today with small stand-in programs, on the
-Mac or on the Jetson. Everything else is read from the code or from the manuals, and says so.
+Dec 26, 2026 · **Part 1 is built** and measured on the Mac and on the Jetson (see Result). **Part 2 is not.**
+Covers steps 1 and 2 of [l2a-league-handoff.md](l2a-league-handoff.md). In the design tables "measured" means run
+with small stand-in programs before anything was built; what the built code does is under Result.
 
 ## The owner's answers, Dec 26
 
@@ -36,7 +36,7 @@ keeps every size and its own counters in its own memory            holds these t
 
 | id | decision | why |
 |---|---|---|
-| **D-F1** | **A ring buffer's handle object keeps the capacity and its own counter in its own memory.** From shared memory it reads the other side's counter and the slots, nothing else. The same code on both ends. | Nothing the engine uses to work out an address can be changed by a bot. It is also one shared read less per message. |
+| **D-F1** | **A ring buffer's handle object keeps the capacity and its own counter in its own memory.** From shared memory it reads the other side's counter and the slots, nothing else. The same code on both ends. | Nothing the engine uses to work out an address can be changed by a bot. |
 | **D-F2** | **The other side's counter is checked whenever it is read.** One that cannot be true (behind the engine's own, or more than a full ring ahead) makes an order ring read as empty and an answer ring as full; the answer is dropped, like any answer to a full ring. The engine counts this per seat. | A bot that lies about its counter loses its own orders or answers. The engine never loops on a counter, so it still never waits for a bot. What a league does to a seat that tampered is for the league's rules. |
 | **D-F3** | **A slot is copied out once, and the copy is checked.** It is so today (`L2Match::order`, shared with L2b, where orders come from the network). A test feeds random bytes as orders. | A bot can rewrite a slot while the engine reads it. |
 | **D-F4** | **The feed's writer keeps its count and capacity in its own memory. A reader takes the capacity once, when it joins, and never reads past it.** | One rule everywhere: no address is worked out from shared memory. The house bots read the feed inside the engine's program. |
@@ -46,21 +46,47 @@ keeps every size and its own counters in its own memory            holds these t
 | **D-F8** | **A bot is given two handles, the feed and its own region, and learns the sizes from them.** `L2aClient::connect(feed, own)`. `shm_prefix` and the region names go. | A program started separately had no way to learn its seat, the names or the sizes. Now it needs none of them. |
 | **D-F9** | **The match program draws the seed itself** (62 random bits from the operating system, as the arena's are), **and the seed leaves it only with the result, after the match.** The demos keep `--seed` for runs that must repeat, and say that every program on the machine can see it. Without it they draw one. | No argument, no environment, no file and no queue ever holds the seed of a running match. An L2a match is replayed from its recording, so nobody has to choose the seed. |
 
-**Tests.** Each has to fail with its fix taken out (the project's rule).
+### Result, part 1
 
-- The handoff's recipe (false capacity, moved counters), on a ring buffer with guard bytes around it: nothing
-  outside is written, and a value planted next to it never comes back in an answer.
-- Every kind of impossible counter: reads as empty or full, is counted, and the ring works again once it is true.
-- A live match in which one seat overwrites its whole region with random bytes throughout: the other seats' orders
-  are all answered and the recording replays.
-- No region can be opened by name. A forked bot that closed the rest holds two handles.
-- The feed cannot be mapped writable, made writable afterwards, or reopened for writing (Linux).
-- Linux: shrinking a region is refused.
-- `bench_ring` and `l2a_race` before and after, on both machines. Both golden hashes unchanged. The thread checker
-  on both machines.
+**The attacks no longer work.** `engine/tests/test_l2a_hostile.cpp`, nine tests:
 
-**What changes in the code:** about 15 places that call `connect(config, seat)`, in tests and demos; `bench_ring`;
-the children that `l2a_race` forks close the other seats' handles.
+| A bot | Now |
+|---|---|
+| writes a false capacity and moves both counters (the handoff's recipe, and 20,000 random headers) | nothing outside the ring is written, and nothing from outside comes back as an "order" |
+| sets a counter that cannot be true | the ring reads as empty or full, the engine counts it (`ring_faults`), and the ring works again once the counter is true |
+| overwrites its whole region with random bytes for a whole live match, as a program of its own | the match ends, the feed is whole, the other seats' orders are their own and all answered, the recording replays |
+| sends 20,000 orders of random bytes | each is answered or refused at the door, and the match replays |
+| tries to write the feed: a writable mapping, making a mapping writable, reopening through `/proc`, a plain write | all refused; a write through its mapping ends that program only |
+| tries to resize a region | refused |
+
+- **120 engine tests pass** on the Mac and on the Jetson: normal build, thread checker, address and
+  undefined-behaviour checkers. Both golden hashes are unchanged.
+- **Each fix was taken out on purpose, one at a time: 20 of 20 made a test fail** on the Jetson. On the Mac 16 of
+  19 did at first. The three that did not: two lines that set a flag the Mac already sets (deleted), and the
+  random-bytes test, which never sent a bad order kind with otherwise good fields (it does now).
+
+**Timing on the Jetson** (`--cores 0,1,2,3,4`, seed 42, clocks not locked; the clock steps in 32 ns):
+
+| | before | after |
+|---|---|---|
+| Race, 5 runs: the faster sniper wins | 1,850 to 1,863 of about 1,858 | 1,851 to 1,866 of about 1,859 |
+| Race: tick to order, median | 1,664 ns in 5 of 5 | 1,664 ns in 3 of 5, 1,696 ns in 2 |
+| Race: tick to order, 99th percentile | 10.2 to 12.6 µs | 10.7 to 12.1 µs |
+| Race: pairs applied in the wrong order | 0 | 0 |
+| Ring benchmark, one way, median | 192 ns | 192 ns |
+| Ring benchmark, messages a second (4 runs each, in turn) | 85 million | 80 million |
+
+- **The race does not show the change. The ring benchmark is 6% slower in throughput.** It comes from the ring
+  code, not from the new kind of region: the new ring code on the old regions gives 75 million. The new code does
+  less work per call. My guess, not shown: a side that polls in a tighter loop takes the shared counter away from
+  the other side more often. A match does not poll one ring in a loop, which fits the race being unchanged.
+
+**What changed for the code that uses it.** `L2aClient::connect(handles)` in place of `connect(config, seat)`;
+`shm_prefix` and the region names are gone; `l2a_race` and `l2_market` draw a seed unless given `--seed`;
+`tp_tests some words` runs only the tests whose name contains those words.
+
+**Not done in step 1:** nothing here stops a program from reaching another program's handles through `/proc`, or
+a forked child from using the mappings it was born with. Both are part 2: a bot becomes a program of its own.
 
 ## Part 2: the fence (step 2)
 
@@ -112,7 +138,7 @@ bubblewrap ──▶ /bot   their bot class, our main: one file, the only one it
 ## Limits, and not included
 
 - **Step 1 is not a fence.** After it, on Linux, bots that are forks of one program (`l2a_race`) can still reach
-  each other's handles through `/proc`. That closes in step 2.
+  each other's handles through `/proc`, and hold every mapping their parent had. That closes in step 2.
 - **A bot can make the watcher's look at its own ring buffer slow** by writing to it without pause: the memory
   then has to travel between two cores each time. That delays every seat's stamp alike. Not measured; it will be,
   with D-F18.

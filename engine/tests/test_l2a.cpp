@@ -69,7 +69,6 @@ TEST_CASE("l2a: replay of a hand-built tape is deterministic and settles correct
 TEST_CASE("l2a: live shm match replays to an identical tape hash") {
     tp::MatchConfig cfg = tp::default_config(42);
     tp::L2aConfig l2;
-    l2.shm_prefix = "/tp_t_l2a";
     l2.tick_interval_ns = 500'000; // 2 kHz ticks
     l2.num_ticks = 300;            // ~150 ms match: time to trade even on a crowded machine
     l2.drain_ns = 5'000'000;
@@ -85,7 +84,7 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
     // The feed does not carry the fair price; this is one of our own bots, so
     // it follows it from the match seed.
     std::thread maker([&] {
-        auto c = tp::L2aClient::connect(l2, 0);
+        auto c = tp::L2aClient::connect(eng.handles(0));
         if (!c.valid()) { failed = true; return; }
         tp::FairFollower follow(cfg);
         std::vector<tp::OrderId> live;
@@ -110,7 +109,7 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
     // Taker: alternate market buy / market sell 1 each tick (stays inside the
     // position limit, crosses the maker whenever a quote rests).
     std::thread taker([&] {
-        auto c = tp::L2aClient::connect(l2, 1);
+        auto c = tp::L2aClient::connect(eng.handles(1));
         if (!c.valid()) { failed = true; return; }
         bool buy = true;
         tp::MdWire md;
@@ -154,7 +153,6 @@ TEST_CASE("l2a: live shm match replays to an identical tape hash") {
 TEST_CASE("l2a: gateway rejects invalid messages without touching the tape") {
     tp::MatchConfig cfg = tp::default_config(9);
     tp::L2aConfig l2;
-    l2.shm_prefix = "/tp_t_l2x";
     l2.tick_interval_ns = 200'000;
     l2.num_ticks = 400;                      // ~80 ms: the bot may start late on a crowded machine
     l2.drain_ns = 2'000'000;
@@ -165,7 +163,7 @@ TEST_CASE("l2a: gateway rejects invalid messages without touching the tape") {
 
     std::atomic<int> reject_reason{-1};
     std::thread bot([&] {
-        auto c = tp::L2aClient::connect(l2, 0);
+        auto c = tp::L2aClient::connect(eng.handles(0));
         if (!c.valid()) return;
         tp::OrderWire bad;
         bad.kind = 0;
@@ -255,10 +253,9 @@ struct Flood {
 };
 
 // Two bots send `per_tick` messages each on every tick; returns what the tape says.
-Flood flood(const char* prefix, std::size_t stream_cap, int per_tick) {
+Flood flood(std::size_t stream_cap, int per_tick) {
     tp::MatchConfig cfg = tp::default_config(5);
     tp::L2aConfig l2;
-    l2.shm_prefix = prefix;
     l2.tick_interval_ns = 500'000;
     l2.num_ticks = 200;
     l2.drain_ns = 20'000'000;
@@ -271,7 +268,7 @@ Flood flood(const char* prefix, std::size_t stream_cap, int per_tick) {
     std::vector<std::thread> bots;
     tptest::Pace pace[2] = {tptest::Pace(l2.tick_interval_ns), tptest::Pace(l2.tick_interval_ns)};
     for (int i = 0; i < 2; ++i) bots.emplace_back([&, i] {
-        auto c = tp::L2aClient::connect(l2, i);
+        auto c = tp::L2aClient::connect(eng.handles(i));
         tp::MdWire md; tp::AckWire ak;
         std::uint64_t n = 0;
         for (;;) {
@@ -308,7 +305,7 @@ Flood flood(const char* prefix, std::size_t stream_cap, int per_tick) {
 } // namespace
 
 TEST_CASE("l2a: orders and ticks form one stream in time order, with nothing skipped") {
-    const Flood f = flood("/tp_t_l2w", 1u << 16, 20);
+    const Flood f = flood(1u << 16, 20);
     REQUIRE(f.valid);
     CHECK(f.in_order);
     CHECK(f.replay_ok);
@@ -317,13 +314,13 @@ TEST_CASE("l2a: orders and ticks form one stream in time order, with nothing ski
 }
 
 TEST_CASE("l2a: a full stream makes the watcher wait, not drop or reorder") {
-    const Flood f = flood("/tp_t_l2v", 2, 50);           // room for two messages only
+    const Flood f = flood(2, 50);                        // room for two messages only
     REQUIRE(f.valid);
     CHECK(f.stalls > 0);
     CHECK(f.in_order);
     CHECK(f.replay_ok);
     CHECK_PACED(f.msgs > 0, f.paced, "the two bots sent nothing in time");
-    CHECK(!flood("/tp_t_l2u", 1000, 1).valid);           // not a power of two: refused up front
+    CHECK(!flood(1000, 1).valid);                        // not a power of two: refused up front
 }
 
 // ---- L2 without a price on the feed (docs/l2-house-bots-design.md) ----
@@ -441,7 +438,6 @@ TEST_CASE("l2a: the house bots join as programs, and the book follows the hidden
     const std::vector<std::string> names = tp::seat_house_bots(cfg);
     const int n = static_cast<int>(names.size());
     tp::L2aConfig l2;
-    l2.shm_prefix = "/tp_t_l2h";
     l2.tick_interval_ns = 500'000;
     l2.num_ticks = 600;
     l2.drain_ns = 10'000'000;
@@ -454,7 +450,7 @@ TEST_CASE("l2a: the house bots join as programs, and the book follows the hidden
     for (int s = 0; s < n; ++s)
         bots.emplace_back([&, s] {
             if (tp::run_house_seat<tp::L2aBot>(cfg, s, l2.tick_interval_ns,
-                                               [&](tp::L2aBot& b) { return b.connect(l2, s); },
+                                               [&](tp::L2aBot& b) { return b.connect(eng.handles(s), s); },
                                                30'000'000'000LL, &stats[static_cast<std::size_t>(s)]))
                 ++clean;
         });
