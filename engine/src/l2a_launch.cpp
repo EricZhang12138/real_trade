@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 
 #include <fcntl.h>
 #include <signal.h>
@@ -144,6 +145,14 @@ bool arrange_handles(const std::vector<int>& from, const std::vector<int>& to) {
 }
 
 } // namespace
+
+std::vector<int> l2a_fence_allowed_calls() {
+#ifdef TP_HAVE_FENCE
+    return std::vector<int>(std::begin(kAllowed), std::end(kAllowed));
+#else
+    return {};
+#endif
+}
 
 bool l2a_fence_available() {
 #ifdef TP_HAVE_FENCE

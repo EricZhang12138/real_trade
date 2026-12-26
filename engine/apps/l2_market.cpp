@@ -11,8 +11,9 @@
 //                                 and ask at ticks only, every price as it changes
 //                                 (the default), or every order as it changes
 //          [--max-msgs-per-sec N] the most messages one participant may send a second;
-//                                 the rest are refused (default: no cap in shared
-//                                 memory, 100000 over TCP)
+//                                 the rest wait in its own ring (shared memory) or
+//                                 are refused (TCP). Default: no cap in shared
+//                                 memory, 100000 over TCP
 //
 // Prints who earned what, how far the middle of the book was from the hidden
 // price, and checks that the recording replays to the same match.

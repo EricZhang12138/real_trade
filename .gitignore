@@ -3,6 +3,7 @@ engine/build/
 engine/build-asan/
 engine/build-tsan/
 engine/build-*/
+engine/l2a_work/
 kit/build/
 .venv/
 
