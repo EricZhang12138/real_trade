@@ -1,8 +1,9 @@
 # L2a: an engine that survives its bots, and a fence around each bot
 
-Dec 26, 2026 · **Part 1 is built** and measured on the Mac and on the Jetson (see Result). **Part 2 is not.**
-Covers steps 1 and 2 of [l2a-league-handoff.md](l2a-league-handoff.md). In the design tables "measured" means run
-with small stand-in programs before anything was built; what the built code does is under Result.
+Dec 26, 2026 · **Built.** Both parts are measured on the Mac and on the Jetson (see the two Result sections);
+the fence exists on Linux only. Covers steps 1 and 2 of [l2a-league-handoff.md](l2a-league-handoff.md). In the
+design tables "measured" means run with small stand-in programs before anything was built; what the built code
+does is under Result.
 
 ## The owner's answers, Dec 26
 
@@ -104,13 +105,67 @@ bubblewrap ──▶ /bot   their bot class, our main: one file, the only one it
 |---|---|---|
 | **D-F10** | **A player's bot is a program of its own, started fresh. Never a thread of ours, never only a fork.** One file with everything linked in (static). | A thread shares our memory, and a fork starts as a copy of it, seed included. Static, so the bot needs no other file. Measured: static linking works on the Jetson. |
 | **D-F11** | **bubblewrap builds the walls:** its own user, process, network, IPC and file views (namespaces). The only file in view is the bot, read-only. It dies when the match program does. | Installed, needs no sudo, and Flatpak relies on it for the same job. Measured with a static program inside: no `/proc`, no `/home`, process numbers of its own, and a handle passed in still works. |
-| **D-F12** | **An allow-list of system calls (seccomp), which bubblewrap puts on before the bot's first instruction.** On it: what a static program needs to start and to exit, memory, sleeping. Anything else kills the bot: opening a file, a socket, a new process or thread, a signal, changing its core, resizing memory it shares. We fix the list by running our own bots under it. | Once started, a bot works with memory and the clock, which is a CPU register. "Before the first instruction", because a player's global objects run before our `main`. |
+| **D-F12** | **An allow-list of system calls (seccomp), which bubblewrap puts on before the bot's first instruction.** On it: what a static program needs to start and to exit, memory, sleeping, reading and writing the handles it holds. Anything else ends the bot: opening a file, a socket, a new process or thread, a signal, changing its core, resizing or emptying memory it shares. Three calls the C library makes are answered instead of ending the bot: "is this a terminal?" and "where is my own file?" get "no", and advice about memory gets "done" with nothing done. The list was fixed by running our own bots under it (`engine/src/l2a_launch.cpp`). | Once started, a bot works with memory and the clock, which is a CPU register. "Before the first instruction", because a player's global objects run before our `main`. |
 | **D-F13** | **One core: pinned before the start, and the allow-list forbids changing it. A bot is one thread.** | The cpuset that would do this needs sudo: only the memory and pids controllers are handed to our user (measured). Pinning, plus no new threads, gives the same. |
 | **D-F14** | **Memory is capped by a limit on address space, set before the start.** | No sudo, and a bot cannot touch what it cannot map. |
 | **D-F15** | **The match program makes itself unreadable to other programs of its user** (not dumpable), before it draws the seed. | Measured: this closes the way to its handles through `/proc`. Its memory is closed today only by a system setting nobody chose. |
 | **D-F16** | **The house bots stay threads of the match program.** | They are ours and are given the seed. D-F11 and D-F15 keep players out of that program. |
 | **D-F17** | **One function starts a fenced bot.** `l2a_race --fence` uses it; the league's runner will. | The timing test and the league then run the same code. |
+| **D-F19** | **A bot says hello when it has joined, and the match can wait for that** (`L2aEngine::wait_joined`, up to a timeout). A hello is not an order and is never answered. | A program of its own takes a moment to start. A match that began without it would hand it ticks that are already over. A bot that never says hello delays the start by the timeout and no more. |
 | **D-F18** | **The fence is accepted only if the race cannot tell.** `l2a_race` with the bots fenced and not: time from tick to order, and who wins. If the fence costs more than two runs without it differ, it is not good enough. | The tiers design ruled gVisor out on timing without measuring. The fence gets the same test, measured. |
+
+### Result, part 2
+
+**From inside the fence.** A probe of ours is started as a bot and tries one thing per run, inside the fence and,
+as a control, without it (`engine/tests/test_l2a_fence.cpp`, `engine/apps/l2a_fence_probe.cpp`). On the Jetson:
+
+| A bot tries | Without the fence | Inside the fence | Stopped by |
+|---|---|---|---|
+| to open any file | works | the bot is ended | D-F12; and there is no file (D-F11) |
+| to open a rival's region through `/proc` | works | ended | D-F12, D-F11 |
+| a signal to the match program | works | ended | D-F12 |
+| the network | works | ended | D-F12 |
+| a second program, a second thread | works | ended | D-F12 |
+| to leave its core | works | ended; it may run on 1 core | D-F13 |
+| half a gigabyte of memory | works | refused | D-F14 |
+| to become another program | works | refused: there is none to become | D-F11 |
+| to empty its region's pages under the engine (two ways) | works | ended; or nothing happens | D-F12 |
+| to write the feed | refused | refused | the seal (D-F7) |
+| to shrink its own region | refused | ended | the seal (D-F6), D-F12 |
+| to read the match program's memory, or attach to it | refused here | ended | a system setting; D-F12 |
+
+- **A fenced bot holds its two handles and nothing else,** was told nothing (no arguments, and of the
+  environment only that it is in `/`), sees no file but itself and no program but itself, and is gone within a
+  moment of the match program dying.
+- **Once the match program hides itself, the way to its handles through `/proc` is refused even to a program
+  outside the fence** (D-F15).
+- **Bots started as programs play a match:** two example bots, fenced, against the six house bots; they join,
+  quote, leave by themselves when the feed says the match is over, and the recording replays.
+- **126 engine tests pass** on the Mac and on the Jetson, in the normal build and under the thread, address and
+  undefined-behaviour checkers. In a checker build the lines that need the fence are not judged: such a bot
+  cannot be linked into one file.
+- **Each part was taken out on purpose: 17 of 17 made a test fail** on the Jetson. One more was not noticed and
+  need not be: with resizing allowed on the list, the seal still refuses it.
+
+**The race cannot tell** (D-F18). `l2a_race --cores 0,1,2,3,4 --seed 42` on the Jetson, its three bots started
+as programs, in turn fenced and not. Seven runs each, over two sittings:
+
+| | not fenced | fenced |
+|---|---|---|
+| The faster sniper wins | 1,825 to 1,860 of about 1,850 | 1,838 to 1,862 of about 1,855 |
+| Tick to order, median | 1,568 to 1,696 ns | 1,568 to 1,664 ns |
+| Tick to order, 99th percentile | 9.0 to 11.5 µs | 8.8 to 10.9 µs |
+
+- The difference between fenced and not is smaller than the difference between two runs of either. One run of
+  twenty-six was disturbed (not fenced, the first after a build: 99th percentile 149 µs).
+- Bots as programs race as the forked bots of step 1 did (median 1,664 to 1,696 ns there).
+
+**Found while building it:**
+- bubblewrap's own keeper inside the fence wears the same list, so the list has the one call it needs to wait
+  for the bot.
+- bubblewrap tells a bot where it is (`PWD`). Inside the fence that is always `/`.
+- The Jetson's kernel log names every refused call, which is how the list was fixed without a tracing tool.
+- A checker build opens a handle of its own inside a bot, so there the list of handles is checked less strictly.
 
 **Who stops what.** Every row gets a test that tries it from inside the fence (the handoff's "done when").
 
@@ -146,12 +201,16 @@ bubblewrap ──▶ /bot   their bot class, our main: one file, the only one it
 - **The fence is made of kernel features, so it is as good as the kernel.** CPU faults of the Spectre kind between
   programs on one machine were not looked at.
 - **The Mac has no fence.** It runs our own bots only.
-- **Not measured yet:** anything in part 2 beyond the stand-in programs. In particular the allow-list is a
-  design, and D-F15 rests on one probe.
+- **Without a message cap one seat can stall a match:** 70 ms behind, measured by the review of step 1 on the
+  Mac. The engine's own default is still no cap, for our demos and tests. The league's match program always
+  sets one ([league design](l2a-league-design.md), D-G6).
+- **Emptying its region's pages** makes the engine's next look at them wait for the kernel. Inside the fence it
+  is refused (see Result, part 2). Its effect on timing without the fence was not measured.
+- **The system-call list was fixed with our own bots.** A player's bot that uses a part of the C++ library ours
+  do not may be ended by a call nobody thought of. The match page says when the fence ended a bot.
 - **Not here:** orders left by a bot that died, and cancel-all ([TODO.md](../TODO.md) item 1); isolated cores and
   locked clocks (item 2, the owner with sudo; the fence does not replace them); compiling what a player hands in
   (step 3); the league (step 4); the independent review (step 5).
-- **The tiers diagram** (both copies) gets the fence when step 2 is built.
 
 ## What a player will notice
 
@@ -178,3 +237,21 @@ Stand-in programs, not the engine. Jetson: kernel 5.15.148-tegra, glibc 2.35, bu
 
 Manuals relied on, not yet tried here: `bwrap(1)` for `--seccomp`, `seccomp(2)`, `prctl(2)` (`PR_SET_DUMPABLE`),
 `setrlimit(2)` (`RLIMIT_AS`), `memfd_create(2)` and `fcntl(2)` for the seals.
+
+## Reviewed
+
+An independent review of step 1, Dec 26, with the task of breaking it. It found no way for a bot's writes to
+move the engine off its own memory: a hostile writer against the ring and the feed for 12 seconds, every load
+from shared memory read for use as an address or a bound, the Mac's handles tried eleven ways. What it did find:
+
+| what it found | what was done |
+|---|---|
+| With no message cap, one seat puts the whole match 70 ms behind and grows the engine by 100 MB a second. Older than this change. | The league always has a cap; see Limits. |
+| On the Mac a region's name could be guessed for the moment it exists: opened and written in 1,095 of 1,200 tries. | The name is 96 random bits. |
+| The live test with the vandal passed while answers went to the wrong seat, and while the engine read outside the ring (only the single-threaded test caught that). | The honest seat checks that every answer is its own; the random-bytes test checks who each answer goes to. A break of each is caught now. The ring's own tests remain the ones that catch a read outside it. |
+| Emptying a region's pages was listed as harmless; it makes the watcher wait on a bot. | Refused inside the fence, with two attempts in the probe. |
+| The design note listed two tests that did not exist, and said the race's forked bots close what is not theirs. | The race's bots are programs of their own now (part 2), where both are tested. |
+| `--seed` with a negative number silently drew a fresh seed; a check on seals could not fail. | Fixed. |
+
+Not reviewed independently yet: part 2. That review comes with the compile step and the league
+([league design](l2a-league-design.md), Reviewed).

@@ -1,6 +1,7 @@
 #include "tp/l2a_engine.hpp"
 #include "tp/pin.hpp"
 #include <algorithm>
+#include <chrono>
 #include <thread>
 #include <utility>
 
@@ -17,7 +18,8 @@ L2aEngine::L2aEngine(MatchConfig cfg, L2aConfig l2, std::vector<std::string> nam
       n_(static_cast<int>(names.size())),
       level_(cfg.data_level),
       match_(std::move(cfg), std::move(names), *this),
-      refused_(static_cast<std::size_t>(n_), 0) {     // n_, not names: match_ has taken those by now
+      refused_(static_cast<std::size_t>(n_), 0),      // n_, not names: match_ has taken those by now
+      joined_(static_cast<std::size_t>(n_), false) {
     md_region_ = ShmRegion::create(BroadcastLog<MdWire>::bytes_for(l2_.md_capacity), /*others_write=*/false);
     if (!md_region_.valid()) return;
     md_ = BroadcastLog<MdWire>::create(md_region_.data(), l2_.md_capacity);
@@ -56,6 +58,23 @@ void L2aEngine::md(const MdWire& m) {
         md_.push(m);
     } else {
         ++md_dropped_;
+    }
+}
+
+int L2aEngine::wait_joined(std::int64_t timeout_ns) {
+    const std::int64_t until = clk_.now_ns() + timeout_ns;
+    for (;;) {
+        int n = 0;
+        for (int a = 0; a < n_; ++a) {
+            const auto i = static_cast<std::size_t>(a);
+            // One look a seat a round. What a seat sends before it has said
+            // hello is not an order, whatever it is: it is dropped.
+            OrderWire w;
+            if (!joined_[i] && in_[i].try_pop(w)) joined_[i] = w.kind == OrderWire::kHello;
+            n += joined_[i];
+        }
+        if (n == n_ || clk_.now_ns() >= until) return n;
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
 }
 
@@ -110,6 +129,7 @@ void L2aEngine::watch(SpscRing<Arrival> out, std::int64_t t0) {
         for (int k = 0; k < n_; ++k) {
             const int a = (start + k * dir) % n_;
             if (!in_[static_cast<std::size_t>(a)].try_pop(x.w)) continue;
+            if (x.w.kind == OrderWire::kHello) continue;      // "I have joined": nothing to stamp or to answer
             x.kind = Arrival::Kind::Order;
             if (cap > 0 && ++used[static_cast<std::size_t>(a)] > cap) {
                 x.kind = Arrival::Kind::Refuse;           // answered with reject reason 3; never applied, taped or published
@@ -153,6 +173,7 @@ L2aClient L2aClient::connect(L2aHandles h) {
     c.acks_ = SpscRing<AckWire>::attach(static_cast<char*>(c.p_region_.data()) + ord_bytes,
                                         c.p_region_.size() - ord_bytes);
     c.valid_ = c.acks_.valid();
+    if (c.valid_) c.orders_.try_push(OrderWire::hello());
     return c;
 }
 
