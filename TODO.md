@@ -6,6 +6,10 @@ the arena with leagues for L0, L1-metered and L2a, three data levels in each tie
 Anything previously marked "open/deferred" in other docs is folded in here, done, or deliberately parked (see
 the end). Design docs point here instead of keeping their own lists.
 
+**Jan 1, 2027: a proposal to keep only the real-time modes (L2a, L2b) and take L0 and L1 out** is in
+[real-time-only-design.md](docs/real-time-only-design.md). Nothing is removed yet. If it goes ahead, its last
+step rewrites this list.
+
 ---
 
 ## 1 · L2a / L2b as arena leagues
