@@ -153,6 +153,12 @@ exercised in `bench_ring`, never under `ctest`/TSan. `obs.bids` and `obs.asks` a
 fresh copy on every read in the kit, so a strategy that sorts one in place plays differently in the two (the new
 order lists are tuples for that reason; changing these two changes what the metered league bills).
 
+**A real-time test line that a slow machine fails (seen Jan 1, 2027 on GitHub's macOS runner):** the L2b
+house-bots test (`engine/tests/test_l2b.cpp`) allows 1 house order in 10 to arrive a step late, and 264 of about
+1,240 did. It judges that line whenever the bots *sent* in time (88 of 1,332 were dropped as late, under its 1 in
+10), but an order sent in time can still arrive late over TCP on a busy machine. Test only: the 126 other engine
+tests passed there, and all 127 pass on the Mac. Not yet reproduced on the Jetson.
+
 ---
 
 **Parked on purpose (ideas, not to-dos):** `on_timer` wakeups;
