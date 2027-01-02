@@ -53,5 +53,5 @@ the research dataset.
 - One specified PRNG with our own distribution sampling (`std::*_distribution` is not
   portable); randomness comes from named independent sub-streams off the master seed.
 - Ordered containers only; single-threaded matching.
-- The golden test pins a known-good hash. CI checks it on Linux (x86). On ARM it is checked when the tests
-  are run on the Mac and the Jetson, by hand, before a merge.
+- The golden test pins a known-good hash. CI checks it on both chips on every pull request (ARM Linux and
+  x86 Linux). The Mac and the Jetson check it too when the tests are run there.

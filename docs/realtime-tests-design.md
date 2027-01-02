@@ -87,4 +87,5 @@ engine/tools/under_load.sh --loops 12 --seconds 300 --core 2 -- ./engine/build-t
   that day.
 - **Not covered here:** the two open points of the house-bot tests ([house bots](l2-house-bots-design.md), Limits).
 - **GitHub's macOS job stayed "allowed to fail", and on Jan 2, 2027 the owner had it taken out of CI.** It often
-  never started, and the run on `main` was then marked as failed. The ARM machine that counts is the Jetson.
+  never started, and the run on `main` was then marked as failed. Since the same day CI runs on GitHub's Linux ARM
+  machine. For the fence and for timing on pinned cores, the ARM machine that counts is still the Jetson.
