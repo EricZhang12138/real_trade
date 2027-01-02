@@ -161,8 +161,8 @@ TEST_CASE("golden: the match core after 20,000 made-up messages is pinned") {
     CHECK(f == GOLDEN);
 }
 
-// The edges of what the core takes. The highest price and the largest size are
-// walked by the long recording in test_l2a.cpp; these two had no test at all.
+// Two rules of the core, each said by name. The long recording in test_l2a.cpp
+// walks both sides of the lowest price as well; the fee rates had no test.
 TEST_CASE("core: a limit order at the lowest price is accepted, and one below it is refused") {
     const MatchConfig cfg = default_config(1);
     MatchCore core(cfg);
@@ -191,6 +191,14 @@ TEST_CASE("core: the taker and the maker each pay their own fee rate") {
     core.apply(SeqMsg{2, 2, 1, false, {Side::Buy, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
     CHECK(core.state(0).cash == 1'000'000 - 300);      // the maker sold 100 at 10,000 and pays 3 basis points of 1,000,000
     CHECK(core.state(1).cash == -1'000'000 - 1'000);   // the taker bought them and pays 10 basis points
+
+    // The other way round, so that "the taker" cannot be taken for "the buyer".
+    MatchCore other(cfg);
+    other.init_agents(2);
+    other.apply(SeqMsg{1, 1, 0, false, {Side::Buy, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
+    other.apply(SeqMsg{2, 2, 1, false, {Side::Sell, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
+    CHECK(other.state(0).cash == -1'000'000 - 300);    // the maker bought
+    CHECK(other.state(1).cash == 1'000'000 - 1'000);   // the taker sold
 }
 
 // clamp_config guards the two int64 outcome factors that are mutable from the

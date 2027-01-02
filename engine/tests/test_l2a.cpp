@@ -84,10 +84,10 @@ struct MadeUpRecording {
     int cancels = 0;
     int cancels_that_hit = 0;    // removed a resting order of the sender
     int cancels_of_others = 0;   // aimed at another seat's resting order
-    int others_removed = 0;      // ... and removed it: must stay 0
+    int others_removed = 0;      // cancels, aimed or not, that removed another seat's order: must stay 0
 };
 
-// `seats` seats in all; the last `idle` of them send nothing.
+// `seats` seats in all; the last `idle` of them send nothing. At least two must send.
 MadeUpRecording made_up_recording(const tp::MatchConfig& cfg, int seats, int idle, int events) {
     MadeUpRecording out;
     tp::Rng rng = tp::make_stream(cfg.seed, "made-up-recording");
@@ -125,8 +125,13 @@ MadeUpRecording made_up_recording(const tp::MatchConfig& cfg, int seats, int idl
         m.seq = seq++;
         m.agent = static_cast<tp::AgentId>(rng.below(active));
         const std::vector<tp::OpenOrder> mine = core.book().orders_of(m.agent);
-        tp::AgentId other = -1;          // the seat whose order a cancel is aimed at, if it is not the sender's
-        std::size_t theirs_before = 0;
+        const auto resting_of_others = [&] {   // how many orders the other sending seats have in the book
+            std::size_t n = 0;
+            for (tp::AgentId s = 0; s < static_cast<tp::AgentId>(active); ++s)
+                if (s != m.agent) n += core.book().orders_of(s).size();
+            return n;
+        };
+        std::size_t others_before = 0;
         if (rng.below(5) == 0) {
             m.is_cancel = true;
             ++out.cancels;
@@ -138,8 +143,6 @@ MadeUpRecording made_up_recording(const tp::MatchConfig& cfg, int seats, int idl
                 m.cancel_id = mine[static_cast<std::size_t>(rng.below(mine.size()))].id;
             } else if (aim < 8 && !theirs.empty()) {   // another seat's resting order: nothing may happen
                 m.cancel_id = theirs[static_cast<std::size_t>(rng.below(theirs.size()))].id;
-                other = someone;
-                theirs_before = theirs.size();
                 ++out.cancels_of_others;
             } else if (aim == 8) {                     // what the door writes for a number that names no order
                 m.cancel_id = -1;
@@ -147,6 +150,7 @@ MadeUpRecording made_up_recording(const tp::MatchConfig& cfg, int seats, int idl
                 m.cancel_id = static_cast<tp::OrderId>(
                     rng.below(static_cast<std::uint64_t>(core.next_oid()) + 10));
             }
+            others_before = resting_of_others();
         } else {
             m.order.side = rng.below(2) ? tp::Side::Buy : tp::Side::Sell;
             const std::uint64_t type = rng.below(10);
@@ -188,7 +192,7 @@ MadeUpRecording made_up_recording(const tp::MatchConfig& cfg, int seats, int idl
         for (const tp::RejectRecord& r : rejects) ++(r.reason == 1 ? out.refused_position : out.refused_invalid);
         out.dropped_own += static_cast<int>(dropped.size());
         if (m.is_cancel && core.book().orders_of(m.agent).size() < mine.size()) ++out.cancels_that_hit;
-        if (other >= 0 && core.book().orders_of(other).size() < theirs_before) ++out.others_removed;
+        if (m.is_cancel && resting_of_others() < others_before) ++out.others_removed;
 
         tp::L2aTapeEvent e;
         e.ts = ts;
@@ -383,29 +387,38 @@ TEST_CASE("golden: the replay of a long made-up recording is pinned") {
 
 // Players who did not trade all end on a profit of 0, and the ranks feed the
 // ratings pair by pair (arena/scoring.py). So who comes first of two equal
-// profits is a rule of the game.
+// profits is a rule of the game. 200 seats, because a sort of a few equal
+// entries leaves them in seat order whatever the rule says: with three seats
+// this test passed with the rule taken out.
 TEST_CASE("l2: seats with the same profit are ranked by seat number, lowest first") {
-    const tp::MatchResult r = tp::l2a_replay(tp::default_config(1), {"a", "b", "c"}, tp::L2aTape{});
-    REQUIRE(r.outcomes.size() == 3);
-    for (int i = 0; i < 3; ++i) {
-        CHECK(r.outcomes[static_cast<std::size_t>(i)].id == i);
-        CHECK(r.outcomes[static_cast<std::size_t>(i)].rank == i + 1);
-        CHECK(r.outcomes[static_cast<std::size_t>(i)].pnl == 0);
+    std::vector<std::string> names;
+    for (int i = 0; i < 200; ++i) names.push_back("seat" + std::to_string(i));
+    const tp::MatchResult r = tp::l2a_replay(tp::default_config(1), names, tp::L2aTape{});
+    REQUIRE(r.outcomes.size() == 200);
+    bool in_seat_order = true;
+    for (int i = 0; i < 200; ++i) {
+        const tp::AgentOutcome& o = r.outcomes[static_cast<std::size_t>(i)];
+        if (o.id != i || o.rank != i + 1 || o.pnl != 0) in_seat_order = false;
     }
+    CHECK(in_seat_order);
 }
 
 // The live half of a match, fed by hand: no clock, no thread, no shared memory.
 // What a maker earned is measured against the hidden price of the last price
 // move, so the match has to tell the core that price at every move, live and in
-// the replay. Nothing else checked this for real time.
+// the replay. Nothing else checked this for real time. Two price moves come
+// before the trade: with one, the last move cannot be told from the first.
 TEST_CASE("l2 live: what a maker earned is measured against the last price move, and the replay agrees") {
     const tp::MatchConfig cfg = tp::default_config(7);
     const std::vector<std::string> names = {"alice", "bob"};
     tp::HeapRing<tp::Arrival> ring(64);
     tp::SpscRing<tp::Arrival> in = ring.producer();
+    REQUIRE(in.valid());
     tp::Arrival x;
     x.kind = tp::Arrival::Kind::Tick;
     x.ts = 1'000;
+    REQUIRE(in.try_push(x));
+    x.ts = 1'200;
     REQUIRE(in.try_push(x));
     x.kind = tp::Arrival::Kind::Order;
     x.agent = 0;
@@ -424,8 +437,11 @@ TEST_CASE("l2 live: what a maker earned is measured against the last price move,
     tp::L2Match match(cfg, names, sink);
     tp::L2aTape tape;
     const tp::MatchResult live = match.run(ring.consumer(), nullptr, &tape, false);
-    const tp::Price fair = tp::FairFollower(cfg).at(0);   // where this seed's price is after its first move
-    CHECK(fair != 0);
+    tp::FairFollower follow(cfg);
+    const tp::Price first = follow.at(0);
+    const tp::Price fair = follow.at(1);   // where this seed's price is after its second move
+    CHECK(first != fair);
+    CHECK(fair - 9'999 > 1);               // an edge of 1 could not tell "3 units" from "3 units at 1 each"
     const tp::AgentOutcome* alice = seat_of(live, 0);
     const tp::AgentOutcome* bob = seat_of(live, 1);
     REQUIRE(alice && bob);

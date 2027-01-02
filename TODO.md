@@ -159,13 +159,14 @@ order lists are tuples for that reason; changing these two changes what the mete
 
 **Left open by the review of the pinned real-time tests (Jan 2, 2027; [real-time-only-design.md](docs/real-time-only-design.md), Checked):**
 - `round_div` rounding a tie up instead of to even is noticed by no test. Only fees and the pull to `mu` use it,
-  and both are off today.
+  and both are off today. (Taking the position-limit clamp out of `clamp_config` is noticed by nothing either,
+  but by reading it changes nothing for any limit up to 1e12.)
 - The pinned state of the core after the 20,000-message stream (`test_fuzz.cpp`) was never the only test to
   notice a break, in 61 tries. A third of its messages name a seat that does not exist, and 2 of its 3,294
   cancels remove an order.
 - Breaks were tried on the core, the book, the log, the replay and the result. Of the live half of a match only
-  the door, the size at a price on the feed and a trade's side and ids were tried: the watcher, the answers and
-  the rest of the feed were not.
+  the door, the price a move tells the core, the size at a price on the feed and a trade's side and ids were
+  tried: the watcher, the answers and the rest of the feed were not.
 
 **A real-time test line that a slow machine fails (seen Jan 1, 2027 on GitHub's macOS runner):** the L2b
 house-bots test (`engine/tests/test_l2b.cpp`) allows 1 house order in 10 to arrive a step late, and 264 of about
