@@ -150,8 +150,8 @@ The owner's, with the reason where it is not obvious.
 - **Design first, and short.** For a bigger change write a short note in `docs/` with the decisions in a table, and
   get a go-ahead before writing code.
 - **Work on a branch, open a pull request, ask before merging to `main`.** A yes for one pull request does not
-  cover the next. Once the owner says merge, do not wait for GitHub's macOS check while it is only queued: that job
-  is allowed to fail on purpose.
+  cover the next. All five checks count. (Until Jan 2, 2027 there was a sixth, on macOS, that was allowed to fail
+  on purpose; the owner had it taken out.)
 - **Short answers in plain words, and explain jargon.** Say "data level 2", never "Level 2": L0, L1 and L2 are the
   tiers. Say "step" for time and "tick" for the unit of price; the code says `tick` for both.
 - **Measure before claiming, and say plainly what was not tested.**
