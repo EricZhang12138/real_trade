@@ -147,10 +147,10 @@ remains is genuinely product/ops/legal:
 **Not re-run since the price was hidden (Dec 24):** the L2b race across the network (L2a on the Jetson has been:
 unchanged).
 
-**Testing/CI gaps worth closing (not deploy-gating):** no ARM machine in CI at all since Jan 2, 2027, when
-GitHub's macOS runner was taken out (it often never started). Determinism's ARM gate is manual, on the Mac and
-the Jetson — a QEMU-user golden run would automate it, and so would GitHub's Linux ARM runner
-(`ubuntu-24.04-arm`, free for public repos since Aug 2025); the cross-*process* shm ring is only
+**Testing/CI gaps worth closing (not deploy-gating):** since Jan 2, 2027 CI runs on ARM (GitHub's Linux ARM
+machine), with the plain engine tests once more on x86, so the pinned hashes are checked on both chips on every
+pull request. Still by hand on the Jetson before a merge: the fence, pinned cores, the Jetson's own compiler
+(gcc 11) and the address checkers on ARM (in CI they run on x86); the cross-*process* shm ring is only
 exercised in `bench_ring`, never under `ctest`/TSan. `obs.bids` and `obs.asks` are one list in the sandbox and a
 fresh copy on every read in the kit, so a strategy that sorts one in place plays differently in the two (the new
 order lists are tuples for that reason; changing these two changes what the metered league bills).
@@ -162,6 +162,24 @@ house-bots test (`engine/tests/test_l2b.cpp`) allows 1 house order in 10 to arri
 tests passed there, and all 127 pass on the Mac. Not yet reproduced on the Jetson. The next push of the same code
 passed on that runner, which points at timing. That runner is out of CI since Jan 2, 2027; the line is still
 weak and can fail again on another slow machine.
+
+**Two more such lines (seen Jan 2, 2027 on GitHub's ARM machine, under the address checkers):** both house-bots
+tests (`test_l2a.cpp`, `test_l2b.cpp`) check that the house market maker never has more than three ladders of
+orders resting, and they judge that line even when they say the machine was too busy to judge the timing. There
+the test program took 305 s (17.5 s on GitHub's x86 machine, 141 s on the Jetson), the house traders dropped
+1,786 of 1,789 orders as late, and the market maker had 228 orders resting. No memory fault was reported. CI
+runs the address checkers on x86 for that reason. It is the open question above, "Cap the house market maker's
+unanswered quotes?", seen from the tests' side.
+
+**The fence in CI (looked at on Jan 2, 2027, not done):** neither of GitHub's machines can make the fence as it
+comes, so the six fence tests and the fence lines of the engine tests are skipped there.
+- The ARM machine (Ubuntu 24.04) has no bubblewrap installed, and it restricts user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns = 1`).
+- The x86 machine (Ubuntu 26.04) has bubblewrap, and a plain `bwrap --unshare-all` works there, but
+  `l2a_host.py fence` still says no. Probably its view of the compiler leaves out `/usr/lib64`, where x86 Linux
+  keeps its program loader (from reading `_toolchain_view`; not tried). The x86 fence has never run anywhere.
+- The list of system calls a fenced bot may make was found with the Jetson's C library. A newer one may need
+  more.
 
 ---
 

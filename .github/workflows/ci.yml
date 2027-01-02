@@ -12,11 +12,12 @@ jobs:
   # at home, mostly on x86 PCs, and because two chips are what tests that a
   # match computes the same thing on every machine.
   #
-  # Which machines: ARM is GitHub's Ubuntu 24.04. The Jetson is Ubuntu 22.04,
-  # but GitHub retires its 22.04 machines on Apr 17, 2027. x86 is GitHub's
-  # newest Ubuntu. So the compilers differ as well as the chips, and the
-  # Jetson's own compiler (gcc 11) is still tried by hand before a merge. The
-  # fence and the pinned cores are tested on the Jetson only.
+  # Which machines: ARM is GitHub's Ubuntu 24.04 (gcc 13 in Jan 2027). The
+  # Jetson is Ubuntu 22.04, but GitHub retires its 22.04 machines on Apr 17,
+  # 2027. x86 is GitHub's newest Ubuntu (gcc 15). So the compilers differ as
+  # well as the chips, and the Jetson's own compiler (gcc 11) is still tried by
+  # hand before a merge. Neither machine can make the fence (TODO.md says what
+  # was found), so the fence and the pinned cores are tested on the Jetson only.
   #
   # (A macOS runner was in this job until Jan 2, 2027. GitHub often never
   # started it, and the run on `main` was then marked as failed.)
@@ -43,14 +44,6 @@ jobs:
       - name: Clock probe (VM counters are weird; see tp/clock.hpp)
         timeout-minutes: 2
         run: ./engine/build/bench_clock | head -6
-      - name: TEMPORARY why is there no fence here
-        timeout-minutes: 2
-        run: |
-          uname -srm
-          ls -l /usr/bin/bwrap || echo "bwrap is not installed"
-          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone user.max_user_namespaces 2>&1 || true
-          /usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /bin/true; echo "bwrap exit $?"
-          python3 engine/tools/l2a_host.py fence || true
       - name: Test (includes live shm + TCP matches, goldens, fuzz)
         timeout-minutes: 8
         # --verbose: a real-time test that could not judge its timing on a busy
