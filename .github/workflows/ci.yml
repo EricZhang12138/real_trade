@@ -6,14 +6,32 @@ on:
   pull_request:
 
 jobs:
-  # The C++ engine on Linux (x86). CI has no ARM machine: the ARM clock path
-  # (cntvct_el0) is exercised when the tests are run on the Mac and on the
-  # Jetson, by hand, before a merge. A macOS runner was in this job until
-  # Jan 2, 2027. GitHub often never started it ("job was not acquired by
-  # Runner"), and the run on `main` was then marked as failed, so it was taken
-  # out.
+  # The C++ engine, on both chips. League matches run on an ARM machine (the
+  # Jetson), so ARM is where the whole suite runs: this job and the two jobs
+  # below. This one also runs on x86, because players build and try their bots
+  # at home, mostly on x86 PCs, and because two chips are what tests that a
+  # match computes the same thing on every machine.
+  #
+  # Which machines: ARM is GitHub's Ubuntu 24.04 (gcc 13 in Jan 2027). The
+  # Jetson is Ubuntu 22.04, but GitHub retires its 22.04 machines on Apr 17,
+  # 2027. x86 is GitHub's newest Ubuntu (gcc 15). So the compilers differ as
+  # well as the chips, and the Jetson's own compiler (gcc 11) is still tried by
+  # hand before a merge. Neither machine can make the fence (TODO.md says what
+  # was found), so the fence and the pinned cores are tested on the Jetson only.
+  #
+  # (A macOS runner was in this job until Jan 2, 2027. GitHub often never
+  # started it, and the run on `main` was then marked as failed.)
   engine:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - chip: arm
+            os: ubuntu-24.04-arm
+          - chip: x86
+            os: ubuntu-latest
+    name: engine (${{ matrix.chip }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +57,13 @@ jobs:
 
   # Lock-free rings, shm, a busy-poll sequencer and adversarial int64 inputs:
   # exactly the code sanitizers exist for. The fuzz test runs under all three.
+  #
+  # The thread checker runs on ARM, like the rest. The address checkers run on
+  # x86: on GitHub's ARM machine they make the test program about 17 times
+  # slower than on its x86 one (305 s against 17.5 s, Jan 2, 2027), which is
+  # too slow for the real-time tests. The house bots then dropped 1,786 of
+  # their 1,789 orders as late and two of their tests failed. On the Jetson the
+  # address checkers pass (141 s); they are run there by hand before a merge.
   engine-sanitizers:
     strategy:
       fail-fast: false
@@ -46,10 +71,12 @@ jobs:
         include:
           - san: "address,undefined"
             name: asan-ubsan
+            os: ubuntu-latest
           - san: "thread"
             name: tsan
+            os: ubuntu-24.04-arm
     name: engine-${{ matrix.name }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -76,7 +103,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10", "3.13"]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm   # ARM: see the note on the engine job
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
