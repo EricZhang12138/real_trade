@@ -43,6 +43,14 @@ jobs:
       - name: Clock probe (VM counters are weird; see tp/clock.hpp)
         timeout-minutes: 2
         run: ./engine/build/bench_clock | head -6
+      - name: TEMPORARY why is there no fence here
+        timeout-minutes: 2
+        run: |
+          uname -srm
+          ls -l /usr/bin/bwrap || echo "bwrap is not installed"
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone user.max_user_namespaces 2>&1 || true
+          /usr/bin/bwrap --unshare-all --die-with-parent --ro-bind / / /bin/true; echo "bwrap exit $?"
+          python3 engine/tools/l2a_host.py fence || true
       - name: Test (includes live shm + TCP matches, goldens, fuzz)
         timeout-minutes: 8
         # --verbose: a real-time test that could not judge its timing on a busy
@@ -56,6 +64,13 @@ jobs:
 
   # Lock-free rings, shm, a busy-poll sequencer and adversarial int64 inputs:
   # exactly the code sanitizers exist for. The fuzz test runs under all three.
+  #
+  # The thread checker runs on ARM, like the rest. The address checkers run on
+  # x86: on GitHub's ARM machine they make the test program about 17 times
+  # slower than on its x86 one (305 s against 17.5 s, Jan 2, 2027), which is
+  # too slow for the real-time tests. The house bots then dropped 1,786 of
+  # their 1,789 orders as late and two of their tests failed. On the Jetson the
+  # address checkers pass (141 s); they are run there by hand before a merge.
   engine-sanitizers:
     strategy:
       fail-fast: false
@@ -63,10 +78,12 @@ jobs:
         include:
           - san: "address,undefined"
             name: asan-ubsan
+            os: ubuntu-latest
           - san: "thread"
             name: tsan
+            os: ubuntu-24.04-arm
     name: engine-${{ matrix.name }}
-    runs-on: ubuntu-24.04-arm   # ARM: see the note on the engine job
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
