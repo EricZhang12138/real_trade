@@ -147,8 +147,10 @@ remains is genuinely product/ops/legal:
 **Not re-run since the price was hidden (Dec 24):** the L2b race across the network (L2a on the Jetson has been:
 unchanged).
 
-**Testing/CI gaps worth closing (not deploy-gating):** no Jetson/aarch64 leg in CI (determinism's ARM
-gate is manual — a QEMU-user golden run would automate it); the cross-*process* shm ring is only
+**Testing/CI gaps worth closing (not deploy-gating):** no ARM machine in CI at all since Jan 2, 2027, when
+GitHub's macOS runner was taken out (it often never started). Determinism's ARM gate is manual, on the Mac and
+the Jetson — a QEMU-user golden run would automate it, and so would GitHub's Linux ARM runner
+(`ubuntu-24.04-arm`, free for public repos since Aug 2025); the cross-*process* shm ring is only
 exercised in `bench_ring`, never under `ctest`/TSan. `obs.bids` and `obs.asks` are one list in the sandbox and a
 fresh copy on every read in the kit, so a strategy that sorts one in place plays differently in the two (the new
 order lists are tuples for that reason; changing these two changes what the metered league bills).
@@ -157,7 +159,9 @@ order lists are tuples for that reason; changing these two changes what the mete
 house-bots test (`engine/tests/test_l2b.cpp`) allows 1 house order in 10 to arrive a step late, and 264 of about
 1,240 did. It judges that line whenever the bots *sent* in time (88 of 1,332 were dropped as late, under its 1 in
 10), but an order sent in time can still arrive late over TCP on a busy machine. Test only: the 126 other engine
-tests passed there, and all 127 pass on the Mac. Not yet reproduced on the Jetson.
+tests passed there, and all 127 pass on the Mac. Not yet reproduced on the Jetson. The next push of the same code
+passed on that runner, which points at timing. That runner is out of CI since Jan 2, 2027; the line is still
+weak and can fail again on another slow machine.
 
 ---
 

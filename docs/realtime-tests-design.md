@@ -86,4 +86,5 @@ engine/tools/under_load.sh --loops 12 --seconds 300 --core 2 -- ./engine/build-t
 - **The four unchanged tests may yet fail on a runner worse than what was tried here.** The helper is there for
   that day.
 - **Not covered here:** the two open points of the house-bot tests ([house bots](l2-house-bots-design.md), Limits).
-- **GitHub's macOS job stays "allowed to fail".** The ARM machine that counts is the Jetson.
+- **GitHub's macOS job stayed "allowed to fail", and on Jan 2, 2027 the owner had it taken out of CI.** It often
+  never started, and the run on `main` was then marked as failed. The ARM machine that counts is the Jetson.
