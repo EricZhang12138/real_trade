@@ -156,8 +156,41 @@ TEST_CASE("golden: the match core after 20,000 made-up messages is pinned") {
     bool ok = false;
     const std::uint64_t f = run_gauntlet(1234, 20'000, &ok);
     CHECK(ok);
+    std::printf("    [golden-core] seed 1234 fingerprint=%llu\n", (unsigned long long)f);
     constexpr std::uint64_t GOLDEN = 3487144187601357933ULL;
     CHECK(f == GOLDEN);
+}
+
+// The edges of what the core takes. The highest price and the largest size are
+// walked by the long recording in test_l2a.cpp; these two had no test at all.
+TEST_CASE("core: a limit order at the lowest price is accepted, and one below it is refused") {
+    const MatchConfig cfg = default_config(1);
+    MatchCore core(cfg);
+    core.init_agents(1);
+    std::vector<Trade> tr;
+    std::vector<RejectRecord> rj;
+    core.apply(SeqMsg{1, 1, 0, false, {Side::Buy, OrderType::Limit, cfg.px_min, 1}, 0}, tr, rj);
+    CHECK(rj.empty());
+    CHECK(core.state(0).open_buy == 1);
+    core.apply(SeqMsg{2, 2, 0, false, {Side::Buy, OrderType::Limit, cfg.px_min - 1, 1}, 0}, tr, rj);
+    REQUIRE(rj.size() == 1);
+    CHECK(rj[0].reason == 2);
+}
+
+// Fees are 0 in every match today. If they are ever switched on:
+TEST_CASE("core: the taker and the maker each pay their own fee rate") {
+    MatchConfig cfg = default_config(1);
+    cfg.taker_fee_bps = 10;
+    cfg.maker_fee_bps = 3;
+    cfg.position_limit = 1'000;
+    MatchCore core(cfg);
+    core.init_agents(2);
+    std::vector<Trade> tr;
+    std::vector<RejectRecord> rj;
+    core.apply(SeqMsg{1, 1, 0, false, {Side::Sell, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
+    core.apply(SeqMsg{2, 2, 1, false, {Side::Buy, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
+    CHECK(core.state(0).cash == 1'000'000 - 300);      // the maker sold 100 at 10,000 and pays 3 basis points of 1,000,000
+    CHECK(core.state(1).cash == -1'000'000 - 1'000);   // the taker bought them and pays 10 basis points
 }
 
 // clamp_config guards the two int64 outcome factors that are mutable from the
