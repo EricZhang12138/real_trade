@@ -142,6 +142,24 @@ TEST_CASE("fuzz: 20k adversarial messages hold every invariant, deterministicall
     }
 }
 
+// Golden regression for the match core under rough input
+// (docs/real-time-only-design.md, D-R4). The test above only compares this
+// fingerprint with a second run of itself, so a change to what the core does
+// with a message changed both runs alike and no test noticed. The L0 golden
+// does notice such a change, but only along the paths the house bots walk, and
+// they send nothing that is refused at the limits.
+//
+// Re-pin only on purpose, and write down why, as for the L0 golden in
+// test_determinism.cpp. Pinned Jan 2, 2027: Apple clang 17 on the Mac and gcc
+// on GitHub's Linux (x86) printed this same number before it was pinned.
+TEST_CASE("golden: the match core after 20,000 made-up messages is pinned") {
+    bool ok = false;
+    const std::uint64_t f = run_gauntlet(1234, 20'000, &ok);
+    CHECK(ok);
+    constexpr std::uint64_t GOLDEN = 3487144187601357933ULL;
+    CHECK(f == GOLDEN);
+}
+
 // clamp_config guards the two int64 outcome factors that are mutable from the
 // Python binding but outside the px/qty reject envelope. Without the clamp,
 // notional*fee_bps with fee_bps=INT64_MAX is signed overflow (UB — CI runs this

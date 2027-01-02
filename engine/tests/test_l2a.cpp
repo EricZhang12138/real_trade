@@ -3,9 +3,12 @@
 #include "tp/l2a_engine.hpp"
 #include "tp/log.hpp"
 #include "tp/market.hpp"
+#include "tp/rng.hpp"
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -31,12 +34,9 @@ tp::L2aTapeEvent msg_ev(std::int64_t ts, tp::Seq seq, tp::AgentId a, tp::NewOrde
     return e;
 }
 
-} // namespace
-
-TEST_CASE("l2a: replay of a hand-built tape is deterministic and settles correctly") {
-    tp::MatchConfig cfg = tp::default_config(7);
-    const std::vector<std::string> names = {"alice", "bob"};
-
+// Five events written by hand: alice bids, bob sells into her, the price moves,
+// alice cancels what is left.
+tp::L2aTape hand_built_tape() {
     tp::L2aTape tape;
     tape.events.push_back(tick_ev(1'000, 10'000));
     tape.events.push_back(msg_ev(1'500, 1, 0, {tp::Side::Buy, tp::OrderType::Limit, 9'999, 5}));
@@ -48,6 +48,109 @@ TEST_CASE("l2a: replay of a hand-built tape is deterministic and settles correct
         e.msg = tp::SeqMsg{2'100, 3, 0, true, tp::NewOrder{}, 1};
         tape.events.push_back(e);
     }
+    return tape;
+}
+
+// A long recording of a match that nobody played: every event comes from one
+// seeded stream, with no clock and no thread. It is what a real match could
+// have recorded. Times and sequence numbers go up, every message is from a
+// real seat with a side and a type that exist and a size above zero (the door
+// of a real match lets nothing else through), and the price moves as the
+// match's own seeded market moves it. Past the door the players are rough:
+// prices and sizes on both sides of every limit, and cancels of orders that
+// are gone, someone else's, or were never there.
+struct MadeUpRecording {
+    tp::L2aTape tape;
+    int price_moves = 0;
+    int orders = 0, cancels = 0;
+    int trades = 0;          // fills
+    int refused = 0;         // orders the core turned down
+    int cancels_that_hit = 0;
+    int dropped_own = 0;     // resting orders removed so that a seat does not trade with itself
+    int two_sided = 0;       // price moves that found both a bid and an ask in the book
+};
+
+MadeUpRecording made_up_recording(const tp::MatchConfig& cfg, int seats, int events) {
+    MadeUpRecording out;
+    tp::Rng rng = tp::make_stream(cfg.seed, "made-up-recording");
+    tp::Market market = tp::Market::of(cfg);
+    // Stands in for the engine while the recording is made: a player cancels
+    // orders it was told are resting, so something has to know which ones are.
+    tp::MatchCore core(cfg);
+    core.init_agents(seats);
+    std::vector<tp::Trade> trades;
+    std::vector<tp::RejectRecord> rejects;
+    std::vector<tp::OrderId> dropped;
+
+    std::int64_t ts = 0;
+    tp::Seq seq = 1;
+    for (int i = 0; i < events; ++i) {
+        ts += 1 + static_cast<std::int64_t>(rng.below(2'000));
+        if (i % 20 == 0) {   // a price move
+            const tp::Price fair = market.advance();
+            core.set_fair(fair);
+            const tp::BookSnapshot snap = core.book().snapshot();
+            if (!snap.bids.empty() && !snap.asks.empty()) ++out.two_sided;
+            out.tape.events.push_back(tick_ev(ts, fair));
+            ++out.price_moves;
+            continue;
+        }
+
+        tp::SeqMsg m;
+        m.ts = ts;
+        m.seq = seq++;
+        m.agent = static_cast<tp::AgentId>(rng.below(static_cast<std::uint64_t>(seats)));
+        const std::vector<tp::OpenOrder> mine = core.book().orders_of(m.agent);
+        if (rng.below(5) == 0) {
+            m.is_cancel = true;
+            if (!mine.empty() && rng.below(4) != 0)   // one of its own resting orders
+                m.cancel_id = mine[static_cast<std::size_t>(rng.below(mine.size()))].id;
+            else                                      // gone, someone else's, or never there
+                m.cancel_id = static_cast<tp::OrderId>(
+                                  rng.below(static_cast<std::uint64_t>(core.next_oid()) + 10)) - 5;
+            ++out.cancels;
+        } else {
+            m.order.side = rng.below(2) ? tp::Side::Buy : tp::Side::Sell;
+            const std::uint64_t type = rng.below(10);
+            m.order.type = type == 0 ? tp::OrderType::Market
+                         : type == 1 ? tp::OrderType::Ioc : tp::OrderType::Limit;
+            switch (rng.below(16)) {
+            case 0: m.order.px = 0; break;
+            case 1: m.order.px = -static_cast<tp::Price>(rng.below(1'000)); break;
+            case 2: m.order.px = cfg.px_max - 10 + static_cast<tp::Price>(rng.below(20)); break;   // both sides of the highest price
+            default: m.order.px = market.fair() - 6 + static_cast<tp::Price>(rng.below(13));       // around the price
+            }
+            switch (rng.below(16)) {
+            case 0: m.order.qty = cfg.qty_max - 10 + static_cast<tp::Qty>(rng.below(20)); break;          // both sides of the largest size
+            case 1: m.order.qty = cfg.position_limit - 10 + static_cast<tp::Qty>(rng.below(20)); break;  // both sides of the position limit
+            default: m.order.qty = 1 + static_cast<tp::Qty>(rng.below(10));
+            }
+            ++out.orders;
+        }
+
+        trades.clear();
+        rejects.clear();
+        dropped.clear();
+        core.apply(m, trades, rejects, &dropped);
+        out.trades += static_cast<int>(trades.size());
+        out.refused += static_cast<int>(rejects.size());
+        out.dropped_own += static_cast<int>(dropped.size());
+        if (m.is_cancel && core.book().orders_of(m.agent).size() < mine.size()) ++out.cancels_that_hit;
+
+        tp::L2aTapeEvent e;
+        e.ts = ts;
+        e.msg = m;
+        out.tape.events.push_back(e);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("l2a: replay of a hand-built tape is deterministic and settles correctly") {
+    tp::MatchConfig cfg = tp::default_config(7);
+    const std::vector<std::string> names = {"alice", "bob"};
+    const tp::L2aTape tape = hand_built_tape();
 
     tp::MatchLog log1, log2;
     const tp::MatchResult r1 = tp::l2a_replay(cfg, names, tape, &log1);
@@ -64,6 +167,53 @@ TEST_CASE("l2a: replay of a hand-built tape is deterministic and settles correct
             CHECK(o.position == 3);
         }
     CHECK(found_alice);
+}
+
+// Golden regression for real time (docs/real-time-only-design.md, D-R4). A
+// real-time match cannot be played again from its seed, so what is pinned is
+// the replay of a recording: the same recording must give the same log, byte
+// for byte, on every machine and after every change. Before Jan 2, 2027 a
+// replay was only ever compared with the live run or with a second replay. A
+// change to what the log says, or to what the core does with a message,
+// changes both sides alike, and no test noticed.
+//
+// Re-pin only on purpose, and write down why, as for the L0 golden in
+// test_determinism.cpp. Pinned Jan 2, 2027 with Apple clang 17; gcc on Linux
+// (x86 and ARM) must give the same numbers.
+TEST_CASE("golden: the replay of the hand-built recording is pinned") {
+    tp::MatchLog log;
+    tp::l2a_replay(tp::default_config(7), {"alice", "bob"}, hand_built_tape(), &log);
+    std::printf("    [golden-L2] hand-built recording hash=%llu\n", (unsigned long long)log.hash());
+    constexpr std::uint64_t GOLDEN = 16927473116291581158ULL;
+    CHECK(log.hash() == GOLDEN);
+}
+
+// The hand-built recording has five events: no refused order, no market order,
+// nothing on the ask side. This one has 20,000, and the checks before the hash
+// say what is in it, so that a pin of a recording in which nothing happens
+// cannot pass for a net.
+TEST_CASE("golden: the replay of a long made-up recording is pinned") {
+    const tp::MatchConfig cfg = tp::default_config(42);
+    const std::vector<std::string> names = {"ann", "ben", "cat", "dan"};
+    const MadeUpRecording m = made_up_recording(cfg, 4, 20'000);
+    CHECK(m.tape.events.size() == 20'000);
+    CHECK(m.price_moves == 1'000);
+    CHECK(m.trades > 0);
+    CHECK(m.refused > 0);
+    CHECK(m.cancels_that_hit > 0);
+    CHECK(m.dropped_own > 0);
+    CHECK(m.two_sided > 0);
+
+    tp::MatchLog log, again;
+    const tp::MatchResult r = tp::l2a_replay(cfg, names, m.tape, &log);
+    tp::l2a_replay(cfg, names, m.tape, &again);
+    CHECK(again.hash() == log.hash());
+    std::printf("    [golden-L2] made-up recording: %d orders, %d cancels (%d hit), %d trades, "
+                "%d refused, %d dropped own, %d of %d price moves two-sided, volume %lld, hash=%llu\n",
+                m.orders, m.cancels, m.cancels_that_hit, m.trades, m.refused, m.dropped_own,
+                m.two_sided, m.price_moves, (long long)r.total_volume, (unsigned long long)log.hash());
+    constexpr std::uint64_t GOLDEN = 17372707520340870119ULL;
+    CHECK(log.hash() == GOLDEN);
 }
 
 TEST_CASE("l2a: live shm match replays to an identical tape hash") {

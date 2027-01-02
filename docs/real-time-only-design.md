@@ -1,7 +1,8 @@
 # Real time only: taking L0 and L1 out
 
-Jan 1, 2027 · **Proposed. Nothing is removed yet.** For the owner to sign off. The three decisions marked ❓ are
-the owner's; each says what I recommend. Measured on the Mac (see Checked).
+Jan 1, 2027 · **Agreed by the owner on Jan 2** ("yes to all three decisions": D-R1, D-R2, D-R3). **Nothing is
+removed yet.** Done so far, both on Jan 2: step 0 (`main` is tagged `four-tiers`) and step 1 (real time has
+pinned fingerprints). Measured on the Mac and the Jetson (see Checked).
 
 ## Problem
 
@@ -32,16 +33,16 @@ Lines of code in files that exist only for L0 and L1, counted on `main` at `eec6
 - **The real-time modes do not need the other two.** They share the match core, the book, the market and the
   random numbers. Their house bots are their own code (`l2_house.hpp`) and take one helper from `bots.hpp`.
 - **What only L0 and L1 have: the two golden hashes.** No real-time test is pinned. A replay is compared with
-  the live run, or with a second replay, inside the same test run.
+  the live run, or with a second replay, inside the same test run. (True on Jan 1. Step 1 changed it: D-R4.)
 
 ## Design
 
 | id | decision | why |
 |---|---|---|
-| **D-R1** ❓ | **Players write C++, and the site has real-time leagues only.** L0, L1 and Python strategies go. | The owner's direction. A Python strategy cannot play real time as built. Recommended: yes, if the owner accepts the first point under Limits. |
-| **D-R2** ❓ | **Delete, do not hide.** Before the first deletion `main` gets the tag `four-tiers`. | Hidden code still has to be kept building and passing. The tag brings all of it back with one command. Recommended. |
-| **D-R3** ❓ | **The round-based simulator stays in the engine as our own tool:** the L0 driver, its house bots, `run_match` and their tests. No league, no Python, nothing on the site. | It holds the only pinned fingerprint of matching, market and house bots together. A match of 2,000 steps takes 0.01 s; a real-time match takes 20 s and never comes out the same twice. Cutting a third of the code without it is cutting without a net. It can go later, in one step. Recommended. |
-| **D-R4** | **Real time gets pinned fingerprints of its own, before anything is cut:** the replay of the hand-built recording (`test_l2a.cpp`) and the state after the 20,000-message stream (`test_fuzz.cpp`). | Both are deterministic and need neither L0 nor L1, but today each is only compared with a second run of itself. After this change real time is the product. |
+| **D-R1** | **Players write C++, and the site has real-time leagues only.** L0, L1 and Python strategies go. | The owner's direction. A Python strategy cannot play real time as built. **Agreed Jan 2.** What it costs is the first point under Limits. |
+| **D-R2** | **Delete, do not hide.** Before the first deletion `main` gets the tag `four-tiers`. | Hidden code still has to be kept building and passing. The tag brings all of it back with one command. **Agreed Jan 2;** the tag is on `b1f85d7`. |
+| **D-R3** | **The round-based simulator stays in the engine as our own tool:** the L0 driver, its house bots, `run_match` and their tests. No league, no Python, nothing on the site. | It holds the only pinned fingerprint of matching, market and house bots together. A match of 2,000 steps takes 0.01 s; a real-time match takes 20 s and never comes out the same twice. Cutting a third of the code without it is cutting without a net. It can go later, in one step. **Agreed Jan 2.** |
+| **D-R4** | **Real time gets pinned fingerprints of its own, before anything is cut:** the replay of the hand-built recording and of a long made-up one (`test_l2a.cpp`), and the state after the 20,000-message stream (`test_fuzz.cpp`). | All three are deterministic and need neither L0 nor L1, but before step 1 each was only compared with a second run of itself. After this change real time is the product. The long recording was added while doing step 1: the hand-built one has five events, and it noticed 4 of 13 one-line breaks (see Checked). |
 | **D-R5** | **L1 goes completely:** the driver, the event queue, wake-ups, the meter's hooks in `Agent`, its log records, its tests and its golden hash. | Nothing else uses them: only `l1_engine.*`, the kit's binding and two lines of `bots.hpp` (checked). |
 | **D-R6** | **The website stops using the kit and the sandbox.** What is left: accounts, upload (which compiles on the L2a machine), compete, rounds, the two boards, match pages, logs. | `arena/l2a.py` (79 lines) already does the whole exchange with the L2a machine. The site becomes plain Python with nothing compiled in it. |
 | **D-R7** | **The site has to know where the L2a machine is** (`TP_L2A_CMD`). In development it defaults to this machine; in production it must be set, or the site refuses to start. `TP_L2A_FENCE=off` is never a default: on a Mac it is typed by hand. The rule that production runs gVisor goes; the rule that it keeps the fence on stays. | Today L2a is an extra that is off unless switched on. It becomes the only league. The one unsafe switch stays something a person writes. |
@@ -65,11 +66,11 @@ merged.
 
 | step | what | afterwards |
 |---|---|---|
-| 0 | tag `main` as `four-tiers` | everything as it is today can be brought back |
-| 1 | pin the real-time fingerprints (D-R4) | a net under real time before anything is cut |
+| 0 | tag `main` as `four-tiers`. **Done Jan 2** (`b1f85d7`) | everything as it is today can be brought back: `git checkout four-tiers` |
+| 1 | pin the real-time fingerprints (D-R4). **Done Jan 2** | a net under real time before anything is cut |
 | 2 | the website plays real time only (D-R6 to D-R11) | the site no longer imports the kit |
 | 3 | delete the Python side: `kit/`, the sandbox, the meter, their tests; CI without the kit | no code for Python strategies is left |
-| 4 | the engine: L1 out, shared files and tests cut down (D-R5); the simulator stays (D-R3) | about 20 of the 127 engine tests go with L1 |
+| 4 | the engine: L1 out, shared files and tests cut down (D-R5); the simulator stays (D-R3) | about 20 of the 130 engine tests go with L1 |
 | 5 | the guide, README, `TODO.md`, tier docs, the diagram (D-R12) | |
 
 Before each is asked about: the engine tests on the Mac and on the Jetson, in the normal build and under the
@@ -77,8 +78,9 @@ thread and address checkers; the website tests; and a review by someone who did 
 lines and see whether a test notices.
 
 **Must keep holding through every step:** the L0 golden hash (`9225908678382226453`), the pinned order-id
-scramble, the two new fingerprints of step 1, the 35 checks of `test_l2a_league.py`, and the fence tests on the
-Jetson.
+scramble, the three fingerprints of step 1 (the hand-built recording `16927473116291581158`, the long recording
+`17372707520340870119`, the core after the message stream `3487144187601357933`), the 35 checks of
+`test_l2a_league.py`, and the fence tests on the Jetson.
 
 ## Limits
 
