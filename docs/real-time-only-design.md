@@ -1,7 +1,8 @@
 # Real time only: taking L0 and L1 out
 
-Jan 1, 2027 · **Proposed. Nothing is removed yet.** For the owner to sign off. The three decisions marked ❓ are
-the owner's; each says what I recommend. Measured on the Mac (see Checked).
+Jan 1, 2027 · **Agreed by the owner on Jan 2** ("yes to all three decisions": D-R1, D-R2, D-R3). **Nothing is
+removed yet.** Done so far, both on Jan 2: step 0 (`main` is tagged `four-tiers`) and step 1 (real time has
+pinned fingerprints). Measured on the Mac and the Jetson (see Checked).
 
 ## Problem
 
@@ -32,16 +33,16 @@ Lines of code in files that exist only for L0 and L1, counted on `main` at `eec6
 - **The real-time modes do not need the other two.** They share the match core, the book, the market and the
   random numbers. Their house bots are their own code (`l2_house.hpp`) and take one helper from `bots.hpp`.
 - **What only L0 and L1 have: the two golden hashes.** No real-time test is pinned. A replay is compared with
-  the live run, or with a second replay, inside the same test run.
+  the live run, or with a second replay, inside the same test run. (True on Jan 1. Step 1 changed it: D-R4.)
 
 ## Design
 
 | id | decision | why |
 |---|---|---|
-| **D-R1** ❓ | **Players write C++, and the site has real-time leagues only.** L0, L1 and Python strategies go. | The owner's direction. A Python strategy cannot play real time as built. Recommended: yes, if the owner accepts the first point under Limits. |
-| **D-R2** ❓ | **Delete, do not hide.** Before the first deletion `main` gets the tag `four-tiers`. | Hidden code still has to be kept building and passing. The tag brings all of it back with one command. Recommended. |
-| **D-R3** ❓ | **The round-based simulator stays in the engine as our own tool:** the L0 driver, its house bots, `run_match` and their tests. No league, no Python, nothing on the site. | It holds the only pinned fingerprint of matching, market and house bots together. A match of 2,000 steps takes 0.01 s; a real-time match takes 20 s and never comes out the same twice. Cutting a third of the code without it is cutting without a net. It can go later, in one step. Recommended. |
-| **D-R4** | **Real time gets pinned fingerprints of its own, before anything is cut:** the replay of the hand-built recording (`test_l2a.cpp`) and the state after the 20,000-message stream (`test_fuzz.cpp`). | Both are deterministic and need neither L0 nor L1, but today each is only compared with a second run of itself. After this change real time is the product. |
+| **D-R1** | **Players write C++, and the site has real-time leagues only.** L0, L1 and Python strategies go. | The owner's direction. A Python strategy cannot play real time as built. **Agreed Jan 2.** What it costs is the first point under Limits. |
+| **D-R2** | **Delete, do not hide.** Before the first deletion `main` gets the tag `four-tiers`. | Hidden code still has to be kept building and passing. The tag brings all of it back with one command. **Agreed Jan 2;** the tag is on `b1f85d7`. |
+| **D-R3** | **The round-based simulator stays in the engine as our own tool:** the L0 driver, its house bots, `run_match` and their tests. No league, no Python, nothing on the site. | It holds the only pinned fingerprint of matching, market and house bots together. A match of 2,000 steps takes 0.01 s; a real-time match takes 20 s and never comes out the same twice. Cutting a third of the code without it is cutting without a net. It can go later, in one step. **Agreed Jan 2.** |
+| **D-R4** | **Real time gets pinned tests of its own, before anything is cut.** In `test_l2a.cpp`: the log of the hand-built recording, line by line, and the replay of a long made-up recording (20,000 events) with what is in it counted and pinned. In `test_fuzz.cpp`: the state of the core after the 20,000-message stream. Beside them, four small tests: what a maker earned (live and in the replay), the rank of equal profits, the lowest price, the two fee rates. | All of it is deterministic and needs neither L0 nor L1. Before step 1 the hash of a replay was only compared with the live run's or with a second replay's, so a change to the log or to the core moved both alike. After this change real time is the product. The long recording and the small tests are not in the design as first written: the hand-built recording has five events, and a review found more that no test noticed (see Checked). |
 | **D-R5** | **L1 goes completely:** the driver, the event queue, wake-ups, the meter's hooks in `Agent`, its log records, its tests and its golden hash. | Nothing else uses them: only `l1_engine.*`, the kit's binding and two lines of `bots.hpp` (checked). |
 | **D-R6** | **The website stops using the kit and the sandbox.** What is left: accounts, upload (which compiles on the L2a machine), compete, rounds, the two boards, match pages, logs. | `arena/l2a.py` (79 lines) already does the whole exchange with the L2a machine. The site becomes plain Python with nothing compiled in it. |
 | **D-R7** | **The site has to know where the L2a machine is** (`TP_L2A_CMD`). In development it defaults to this machine; in production it must be set, or the site refuses to start. `TP_L2A_FENCE=off` is never a default: on a Mac it is typed by hand. The rule that production runs gVisor goes; the rule that it keeps the fence on stays. | Today L2a is an extra that is off unless switched on. It becomes the only league. The one unsafe switch stays something a person writes. |
@@ -65,11 +66,11 @@ merged.
 
 | step | what | afterwards |
 |---|---|---|
-| 0 | tag `main` as `four-tiers` | everything as it is today can be brought back |
-| 1 | pin the real-time fingerprints (D-R4) | a net under real time before anything is cut |
+| 0 | tag `main` as `four-tiers`. **Done Jan 2** (`b1f85d7`) | everything as it is today can be brought back: `git checkout four-tiers` |
+| 1 | pin the real-time fingerprints (D-R4). **Done Jan 2** | a net under real time before anything is cut |
 | 2 | the website plays real time only (D-R6 to D-R11) | the site no longer imports the kit |
 | 3 | delete the Python side: `kit/`, the sandbox, the meter, their tests; CI without the kit | no code for Python strategies is left |
-| 4 | the engine: L1 out, shared files and tests cut down (D-R5); the simulator stays (D-R3) | about 20 of the 127 engine tests go with L1 |
+| 4 | the engine: L1 out, shared files and tests cut down (D-R5); the simulator stays (D-R3) | about 20 of the 134 engine tests go with L1 |
 | 5 | the guide, README, `TODO.md`, tier docs, the diagram (D-R12) | |
 
 Before each is asked about: the engine tests on the Mac and on the Jetson, in the normal build and under the
@@ -77,8 +78,9 @@ thread and address checkers; the website tests; and a review by someone who did 
 lines and see whether a test notices.
 
 **Must keep holding through every step:** the L0 golden hash (`9225908678382226453`), the pinned order-id
-scramble, the two new fingerprints of step 1, the 35 checks of `test_l2a_league.py`, and the fence tests on the
-Jetson.
+scramble, the three fingerprints of step 1 (the hand-built recording `16927473116291581158`, the long recording
+`3159807493385755207`, the core after the message stream `3487144187601357933`), the 35 checks of
+`test_l2a_league.py`, and the fence tests on the Jetson.
 
 ## Limits
 
@@ -121,3 +123,39 @@ Jan 1, 2027, on the Mac, from a clean copy of `main` at `eec6e12`:
 | the log of the 5-second match | 9.7 MB, 1.2 MB compressed |
 
 **Not run:** anything inside the fence, and anything between two machines. The Jetson was not connected.
+
+Jan 2, 2027, for step 1, measured at `0087816` (the commit after it changes only this file):
+
+| what | result |
+|---|---|
+| the engine tests on the Mac: normal build, thread checker, address checkers | 134 of 134 each (127 before step 1) |
+| the same three builds on the Jetson | 135 of 135 each. In the normal build the six fence tests ran |
+| GitHub's five checks (Linux, x86) | pass |
+| GitHub's six checks after CI moved to ARM the same day, with `main` merged in (ARM with gcc 13, x86 with gcc 15) | pass, with the same three numbers on GitHub's ARM machine |
+| the three pinned numbers on the Mac (ARM, Apple clang 17), on GitHub (x86, gcc 15) and on the Jetson (ARM, gcc 11) | the same |
+| the long recording, replayed by a matcher the reviewer wrote from scratch, with its own log writer | the same number, the same file line for line, the same counts |
+| the website tests | GitHub's two Python checks. Step 1 changes nothing of the website |
+
+**Breaks.** One line of the engine is broken, the whole test program is run on the Mac, the line is put back.
+
+| the tests as of | breaks | noticed by no test |
+|---|---|---|
+| `main` before step 1 | 13, mine | 7 |
+| the first version of step 1 | 48, the reviewer's | 10 |
+| the second version | 6 more, the reviewer's | 4 |
+| step 1 as it is | 32: my 16 and 16 of the reviewer's | 1 |
+
+- **What no test noticed before step 1:** fields of the real-time log (a refused order's reason, the ask sizes at
+  a price move, the order type, the cancelled id, the side); the log file losing its message lines or carrying
+  the wrong hash; what a maker earned and the maker's volume, live and in the replay; the rank of equal profits;
+  an order exactly at the largest size or the highest price; the taker's fee rate.
+- **21 of the 32 are noticed only by step 1's tests.** The long recording notices 21 of the 32, the hand-built
+  log 6, the pinned state of the core 3. The four small tests and the checks of the maker's numbers notice 12,
+  nine of them noticed by nothing else.
+- **The 1 still not noticed:** `round_div` rounding a tie up instead of to even. Only fees and the pull to `mu`
+  use it, and both are off. It is in [TODO.md](../TODO.md), with what else the review left open. (One more of
+  the reviewer's 10, taking a clamp out of the config, changes nothing for any limit up to 1e12 and was left.)
+- **The review came in two rounds,** by a reviewer who did not write the change. The first found the 10; the
+  second found that four of the new tests could not tell what they were named for. Both are fixed.
+
+**Not run:** the website tests on the Jetson, and anything between two machines.

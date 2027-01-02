@@ -142,6 +142,65 @@ TEST_CASE("fuzz: 20k adversarial messages hold every invariant, deterministicall
     }
 }
 
+// Golden regression for the match core under rough input
+// (docs/real-time-only-design.md, D-R4). The test above only compares this
+// fingerprint with a second run of itself, so a change to what the core does
+// with a message changed both runs alike and no test noticed. The L0 golden
+// does notice such a change, but only along the paths the house bots walk, and
+// they send nothing that is refused at the limits.
+//
+// Re-pin only on purpose, and write down why, as for the L0 golden in
+// test_determinism.cpp. Pinned Jan 2, 2027: Apple clang 17 on the Mac and gcc
+// on GitHub's Linux (x86) printed this same number before it was pinned.
+TEST_CASE("golden: the match core after 20,000 made-up messages is pinned") {
+    bool ok = false;
+    const std::uint64_t f = run_gauntlet(1234, 20'000, &ok);
+    CHECK(ok);
+    std::printf("    [golden-core] seed 1234 fingerprint=%llu\n", (unsigned long long)f);
+    constexpr std::uint64_t GOLDEN = 3487144187601357933ULL;
+    CHECK(f == GOLDEN);
+}
+
+// Two rules of the core, each said by name. The long recording in test_l2a.cpp
+// walks both sides of the lowest price as well; the fee rates had no test.
+TEST_CASE("core: a limit order at the lowest price is accepted, and one below it is refused") {
+    const MatchConfig cfg = default_config(1);
+    MatchCore core(cfg);
+    core.init_agents(1);
+    std::vector<Trade> tr;
+    std::vector<RejectRecord> rj;
+    core.apply(SeqMsg{1, 1, 0, false, {Side::Buy, OrderType::Limit, cfg.px_min, 1}, 0}, tr, rj);
+    CHECK(rj.empty());
+    CHECK(core.state(0).open_buy == 1);
+    core.apply(SeqMsg{2, 2, 0, false, {Side::Buy, OrderType::Limit, cfg.px_min - 1, 1}, 0}, tr, rj);
+    REQUIRE(rj.size() == 1);
+    CHECK(rj[0].reason == 2);
+}
+
+// Fees are 0 in every match today. If they are ever switched on:
+TEST_CASE("core: the taker and the maker each pay their own fee rate") {
+    MatchConfig cfg = default_config(1);
+    cfg.taker_fee_bps = 10;
+    cfg.maker_fee_bps = 3;
+    cfg.position_limit = 1'000;
+    MatchCore core(cfg);
+    core.init_agents(2);
+    std::vector<Trade> tr;
+    std::vector<RejectRecord> rj;
+    core.apply(SeqMsg{1, 1, 0, false, {Side::Sell, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
+    core.apply(SeqMsg{2, 2, 1, false, {Side::Buy, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
+    CHECK(core.state(0).cash == 1'000'000 - 300);      // the maker sold 100 at 10,000 and pays 3 basis points of 1,000,000
+    CHECK(core.state(1).cash == -1'000'000 - 1'000);   // the taker bought them and pays 10 basis points
+
+    // The other way round, so that "the taker" cannot be taken for "the buyer".
+    MatchCore other(cfg);
+    other.init_agents(2);
+    other.apply(SeqMsg{1, 1, 0, false, {Side::Buy, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
+    other.apply(SeqMsg{2, 2, 1, false, {Side::Sell, OrderType::Limit, 10'000, 100}, 0}, tr, rj);
+    CHECK(other.state(0).cash == -1'000'000 - 300);    // the maker bought
+    CHECK(other.state(1).cash == 1'000'000 - 1'000);   // the taker sold
+}
+
 // clamp_config guards the two int64 outcome factors that are mutable from the
 // Python binding but outside the px/qty reject envelope. Without the clamp,
 // notional*fee_bps with fee_bps=INT64_MAX is signed overflow (UB — CI runs this
