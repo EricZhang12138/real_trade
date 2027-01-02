@@ -131,6 +131,7 @@ Jan 2, 2027, for step 1, measured at `0087816` (the commit after it changes only
 | the engine tests on the Mac: normal build, thread checker, address checkers | 134 of 134 each (127 before step 1) |
 | the same three builds on the Jetson | 135 of 135 each. In the normal build the six fence tests ran |
 | GitHub's five checks (Linux, x86) | pass |
+| GitHub's six checks after CI moved to ARM the same day, with `main` merged in (ARM with gcc 13, x86 with gcc 15) | pass, with the same three numbers on GitHub's ARM machine |
 | the three pinned numbers on the Mac (ARM, Apple clang 17), on GitHub (x86, gcc 15) and on the Jetson (ARM, gcc 11) | the same |
 | the long recording, replayed by a matcher the reviewer wrote from scratch, with its own log writer | the same number, the same file line for line, the same counts |
 | the website tests | GitHub's two Python checks. Step 1 changes nothing of the website |
