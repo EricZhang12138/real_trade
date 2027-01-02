@@ -123,3 +123,38 @@ Jan 1, 2027, on the Mac, from a clean copy of `main` at `eec6e12`:
 | the log of the 5-second match | 9.7 MB, 1.2 MB compressed |
 
 **Not run:** anything inside the fence, and anything between two machines. The Jetson was not connected.
+
+Jan 2, 2027, for step 1, measured at `0087816` (the commit after it changes only this file):
+
+| what | result |
+|---|---|
+| the engine tests on the Mac: normal build, thread checker, address checkers | 134 of 134 each (127 before step 1) |
+| the same three builds on the Jetson | 135 of 135 each. In the normal build the six fence tests ran |
+| GitHub's five checks (Linux, x86) | pass |
+| the three pinned numbers on the Mac (ARM, Apple clang 17), on GitHub (x86, gcc 15) and on the Jetson (ARM, gcc 11) | the same |
+| the long recording, replayed by a matcher the reviewer wrote from scratch, with its own log writer | the same number, the same file line for line, the same counts |
+| the website tests | GitHub's two Python checks. Step 1 changes nothing of the website |
+
+**Breaks.** One line of the engine is broken, the whole test program is run on the Mac, the line is put back.
+
+| the tests as of | breaks | noticed by no test |
+|---|---|---|
+| `main` before step 1 | 13, mine | 7 |
+| the first version of step 1 | 48, the reviewer's | 10 |
+| the second version | 6 more, the reviewer's | 4 |
+| step 1 as it is | 32: my 16 and 16 of the reviewer's | 1 |
+
+- **What no test noticed before step 1:** fields of the real-time log (a refused order's reason, the ask sizes at
+  a price move, the order type, the cancelled id, the side); the log file losing its message lines or carrying
+  the wrong hash; what a maker earned and the maker's volume, live and in the replay; the rank of equal profits;
+  an order exactly at the largest size or the highest price; the taker's fee rate.
+- **21 of the 32 are noticed only by step 1's tests.** The long recording notices 21 of the 32, the hand-built
+  log 6, the pinned state of the core 3. The four small tests and the checks of the maker's numbers notice 12,
+  nine of them noticed by nothing else.
+- **The 1 still not noticed:** `round_div` rounding a tie up instead of to even. Only fees and the pull to `mu`
+  use it, and both are off. It is in [TODO.md](../TODO.md), with what else the review left open. (One more of
+  the reviewer's 10, taking a clamp out of the config, changes nothing for any limit up to 1e12 and was left.)
+- **The review came in two rounds,** by a reviewer who did not write the change. The first found the 10; the
+  second found that four of the new tests could not tell what they were named for. Both are fixed.
+
+**Not run:** the website tests on the Jetson, and anything between two machines.
